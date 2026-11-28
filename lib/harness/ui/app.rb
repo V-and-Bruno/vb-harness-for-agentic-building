@@ -372,9 +372,16 @@ module Harness
 
       # @return [Hash]
       def state
+        mode = File.file?(@config_path) ? Modes.current(JSON.parse(File.read(@config_path, encoding: "UTF-8"))) : nil
         { "configured" => !@config.nil?, "configPath" => @config_path, "chats" => chat_list,
           "models" => @conversation ? @conversation.models : [], "reasons" => State::Reasons::TEXT,
           "appearance" => Appearance.load(@home).to_json_hash,
+          "mode" => mode,
+          "probe" => @probe_mutex.synchronize { @probe_state } }
+      rescue JSON::ParserError
+        { "configured" => !@config.nil?, "configPath" => @config_path, "chats" => chat_list,
+          "models" => @conversation ? @conversation.models : [], "reasons" => State::Reasons::TEXT,
+          "appearance" => Appearance.load(@home).to_json_hash, "mode" => nil,
           "probe" => @probe_mutex.synchronize { @probe_state } }
       end
 
