@@ -40,6 +40,7 @@ module Harness
       STATIC = { "/app.css" => ["app.css", "text/css; charset=utf-8"], "/app.js" => ["app.js", "text/javascript; charset=utf-8"],
                  "/fonts/InterVariable.woff2" => ["fonts/InterVariable.woff2", "font/woff2"],
                  "/fonts/InterVariable-Italic.woff2" => ["fonts/InterVariable-Italic.woff2", "font/woff2"],
+                 "/fonts/NewsreaderVariable.woff2" => ["fonts/NewsreaderVariable.woff2", "font/woff2"],
                  "/fonts/OFL.txt" => ["fonts/OFL.txt", "text/plain; charset=utf-8"],
                  "/favicon.png" => ["favicon.png", "image/png"] }.freeze
       MODES = %w[chat build].freeze
