@@ -33,6 +33,37 @@ module Harness
     Plan = Data.define(:action, :command, :target)
 
     CREATE_ASTRO = ->(name) { ["npm", "create", "astro@latest", name, "--", "--template", "minimal", "--install", "--no-git", "--yes"] }
+    CREATE_NEXT = ->(name) { ["npx", "--yes", "create-next-app@latest", name, "--ts", "--eslint", "--app", "--no-tailwind", "--src-dir", "--import-alias", "@/*", "--use-npm", "--yes"] }
+    CREATE_VITE = ->(name) { ["npm", "create", "vite@latest", name, "--", "--template", "react-ts"] }
+    TEMPLATES = %w[astro nextjs vite blank].freeze
+
+    # Open the OS's native folder picker dialog (user-initiated, I3). Never browses the disk from the web app.
+    # @param env [Hash{String=>String}]
+    # @return [String, nil] the chosen folder path, or nil when cancelled
+    # @raise [ConfigError] when no native folder picker is available on this platform
+    def self.pick_folder(env:)
+      argv = if Exec.windows?
+               ["powershell", "-NoProfile", "-STA", "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; " \
+                "$d.Description = 'Choose a project folder'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }"]
+             elsif RUBY_PLATFORM.include?("darwin")
+               ["osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")']
+             else
+               ["zenity", "--file-selection", "--directory", "--title=Choose a project folder"]
+             end
+      r = run_fixed(argv, chdir: Dir.pwd, env: env.to_h, timeout: 120, max_output: 4096)
+      picked = r.stdout.strip
+      picked.empty? ? nil : picked
+    rescue CommandNotFoundError
+      raise ConfigError, "no native folder picker found on this computer; paste the folder's full path instead"
+    end
+
+    # Single Exec.run call site for fixed project commands (starter templates and native OS folder picker, I3/I4).
+    # @param argv [Array<String>]
+    # @return [Exec::Result]
+    def self.run_fixed(argv, chdir:, env:, timeout: 900, max_output: 65_536)
+      Exec.run(argv, chdir: chdir, env: env, timeout: timeout, max_output: max_output)
+    end
 
     # @param home [String] the harness folder (next to config.json)
     # @param config_path [String]
@@ -151,11 +182,13 @@ module Harness
       Gates::Suggest.lines(found.stack)
     end
 
-    # Remember a folder outside projects/ by name.
+    # Remember a folder outside projects/ by name. When add_checks is true and no built-in stack matches yet,
+    # also add the suggested checks so non-Astro projects are ready to build right away.
     # @param path [String] absolute
+    # @param add_checks [Boolean]
     # @return [Project]
     # @raise [ParseError] when the folder cannot be used
-    def link(path)
+    def link(path, add_checks: false)
       problem = path_problem(path)
       raise ParseError, problem if problem
 
@@ -163,11 +196,45 @@ module Harness
       raise ParseError, "that folder is part of the harness itself; link a project folder" if inside?(real, @home)
 
       existing = list.find { |p| p.linked && same_dir?(p.path, real) }
-      return existing if existing
+      if existing
+        add_checks(real) if add_checks && stack_for(real).nil? && Gates::Suggest.for(real)
+        return existing
+      end
 
       name = unique(File.basename(real).gsub(/[^A-Za-z0-9._-]/, "-").sub(/\A[^A-Za-z0-9]+/, "")[0, 64])
       update_config { |cfg| (cfg["projects"] ||= []) << { "name" => name, "path" => real } }
+      add_checks(real) if add_checks && stack_for(real).nil? && Gates::Suggest.for(real)
       Project.new(name: name, path: real, linked: true)
+    end
+
+    # @param path [String] a local folder that is not yet a git repository
+    # @return [Plan]
+    # @raise [ParseError]
+    def init_git_plan(path)
+      problem = path_problem(path)
+      raise ParseError, problem if problem
+
+      real = File.realpath(path)
+      raise ParseError, "that folder is part of the harness itself" if inside?(real, @home)
+
+      Plan.new(action: "Initialize Git repository", command: "git init -b main && git add -A && git commit -m \"Initial commit\"",
+               target: display(real))
+    end
+
+    # Turn a plain folder into a git repository with an initial commit so builds can branch safely (I11).
+    # @param path [String]
+    # @return [Status]
+    # @raise [ParseError, GitError]
+    def init_git(path)
+      init_git_plan(path)
+      real = File.realpath(path)
+      gitignore = File.join(real, ".gitignore")
+      File.write(gitignore, "node_modules/\ndist/\n.next/\n.astro/\n") unless File.exist?(gitignore)
+      g = git(with_identity: true)
+      g.run(%w[init -q -b main], chdir: real)
+      g.run(%w[add -A], chdir: real)
+      g.run(["commit", "--no-verify", "-m", "Initial commit"], chdir: real)
+      status(real)
     end
 
     # @param name [String]
@@ -199,39 +266,76 @@ module Harness
     end
 
     # @param name [String]
+    # @param template [String] "astro", "nextjs", "vite", or "blank"
     # @return [Plan]
     # @raise [ParseError]
-    def create_plan(name)
+    def create_plan(name, template: "astro")
       name = new_name(name)
-      Plan.new(action: "create", command: "#{CREATE_ASTRO.call(name).join(' ')}   (in projects/), then " \
-                                          "#{ProjectSetup.astro_check_fix.command}, git init and a first commit",
-               target: "projects/#{name}")
+      raise ParseError, "unknown template #{template.inspect}" unless TEMPLATES.include?(template)
+
+      cmd = case template
+            when "astro"
+              "#{CREATE_ASTRO.call(name).join(' ')}   (in projects/), then " \
+                "#{ProjectSetup.astro_check_fix.command}, git init and a first commit"
+            when "nextjs"
+              "#{CREATE_NEXT.call(name).join(' ')}   (in projects/), then git init and a first commit"
+            when "vite"
+              "#{CREATE_VITE.call(name).join(' ')}   (in projects/), then npm install --ignore-scripts, git init and a first commit"
+            when "blank"
+              "create index.html, style.css, app.js and package.json (no downloads), git init and a first commit"
+            end
+      Plan.new(action: "create", command: cmd, target: "projects/#{name}")
     end
 
-    # A new Astro project in projects/<name>: npm's create-astro (a download and an install, I10), the packages
-    # astro check needs (so the first build's checks can run), then a git repository with a first commit. Only after
-    # the user confirmed the plan in the app.
+    # Create a new project in projects/<name> from a starter template. Only after the user confirmed the plan.
+    # @param name [String]
+    # @param template [String] "astro", "nextjs", "vite", or "blank"
     # @return [Project]
     # @raise [ParseError, GitError, ConfigError]
-    def create_astro(name)
-      plan = create_plan(name)
+    def create_project(name, template: "astro")
+      plan = create_plan(name, template: template)
       name = File.basename(plan.target)
       FileUtils.mkdir_p(@dir)
-      r = Exec.run(CREATE_ASTRO.call(name), chdir: @dir, env: @env.to_h, timeout: 900, max_output: 65_536)
-      raise ConfigError, "npm create astro failed: #{"#{r.stdout}\n#{r.stderr}".strip.lines.last(5).join.strip[0, 400]}" unless r.success?
-
       path = File.join(@dir, name)
-      ok, output = ProjectSetup.run(ProjectSetup.astro_check_fix, path, @env.to_h)
-      raise ConfigError, "installing #{ProjectSetup::ASTRO_CHECK_PACKAGES.join(', ')} failed: #{output.strip.lines.last(5).join.strip[0, 400]}" unless ok
+      case template
+      when "astro"
+        r = Projects.run_fixed(CREATE_ASTRO.call(name), chdir: @dir, env: @env.to_h)
+        raise ConfigError, "npm create astro failed: #{"#{r.stdout}\n#{r.stderr}".strip.lines.last(5).join.strip[0, 400]}" unless r.success?
 
-      File.write(File.join(path, ".gitignore"), "node_modules/\ndist/\n.astro/\n") unless File.exist?(File.join(path, ".gitignore"))
-      git.run(%w[init -q -b main], chdir: path)
-      git.run(%w[add -A], chdir: path)
-      git.run(["commit", "--no-verify", "-m", "New Astro project"], chdir: path)
+        ok, output = ProjectSetup.run(ProjectSetup.astro_check_fix, path, @env.to_h)
+        raise ConfigError, "installing #{ProjectSetup::ASTRO_CHECK_PACKAGES.join(', ')} failed: #{output.strip.lines.last(5).join.strip[0, 400]}" unless ok
+      when "nextjs"
+        r = Projects.run_fixed(CREATE_NEXT.call(name), chdir: @dir, env: @env.to_h)
+        raise ConfigError, "create-next-app failed: #{"#{r.stdout}\n#{r.stderr}".strip.lines.last(5).join.strip[0, 400]}" unless r.success?
+      when "vite"
+        r = Projects.run_fixed(CREATE_VITE.call(name), chdir: @dir, env: @env.to_h)
+        raise ConfigError, "npm create vite failed: #{"#{r.stdout}\n#{r.stderr}".strip.lines.last(5).join.strip[0, 400]}" unless r.success?
+
+        ins = Projects.run_fixed(%w[npm install --ignore-scripts], chdir: path, env: @env.to_h)
+        raise ConfigError, "npm install failed: #{"#{ins.stdout}\n#{ins.stderr}".strip.lines.last(5).join.strip[0, 400]}" unless ins.success?
+      when "blank"
+        FileUtils.mkdir_p(path)
+        File.write(File.join(path, "index.html"), "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>#{name}</title>\n  <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n  <main><h1>#{name}</h1><p>Edit this page with VB Harness.</p></main>\n  <script src=\"app.js\"></script>\n</body>\n</html>\n")
+        File.write(File.join(path, "style.css"), "body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 680px; line-height: 1.6; }\n")
+        File.write(File.join(path, "app.js"), "// Ready for your changes.\n")
+        File.write(File.join(path, "package.json"), JSON.pretty_generate({ "name" => name, "private" => true, "scripts" => { "check" => "node --check app.js" } }) + "\n")
+      end
+      File.write(File.join(path, ".gitignore"), "node_modules/\ndist/\n.next/\n.astro/\n") unless File.exist?(File.join(path, ".gitignore"))
+      unless Dir.exist?(File.join(path, ".git"))
+        g = git(with_identity: true)
+        g.run(%w[init -q -b main], chdir: path)
+        g.run(%w[add -A], chdir: path)
+        g.run(["commit", "--no-verify", "-m", "New #{template} project"], chdir: path)
+      end
+      add_checks(path) if stack_for(path).nil? && Gates::Suggest.for(path)
       find(name)
     rescue CommandNotFoundError
       raise ConfigError, "npm was not found: install Node.js first"
     end
+
+    # @param name [String]
+    # @return [Project]
+    def create_astro(name) = create_project(name, template: "astro")
 
     # A path for people: projects/<name>, ~/... for the home folder, the middle cut when long.
     # @param path [String]
@@ -323,8 +427,13 @@ module Harness
       raise ParseError, "set up a model provider first (Settings), then link projects"
     end
 
-    def git
+    def git(with_identity: false)
       env = Gates::Env.build(@env, allow: @config&.gate_env_allow || []).merge("GIT_TERMINAL_PROMPT" => "0")
+      if with_identity
+        name = @env["GIT_AUTHOR_NAME"] || "VB Harness"
+        email = @env["GIT_AUTHOR_EMAIL"] || "harness@localhost"
+        env = env.merge("GIT_AUTHOR_NAME" => name, "GIT_AUTHOR_EMAIL" => email, "GIT_COMMITTER_NAME" => name, "GIT_COMMITTER_EMAIL" => email)
+      end
       Repo::Git.new(env: env, cache_dir: File.join(@home, ".cache"), timeout: 600)
     end
   end

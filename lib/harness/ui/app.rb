@@ -110,7 +110,7 @@ module Harness
         ["GET", %r{\A/api/config\z}, :config_get], ["POST", %r{\A/api/config\z}, :config_post],
         ["POST", %r{\A/api/demo\z}, :demo],
         ["POST", %r{\A/api/providers/(custom|action|use)\z}, :provider_post], ["GET", %r{\A/api/projects\z}, :projects],
-        ["POST", %r{\A/api/projects/(validate|link|unlink|clone|create|fix)\z}, :project_post]
+        ["POST", %r{\A/api/projects/(validate|link|unlink|clone|create|fix|pick|init-git)\z}, :project_post]
       ].freeze
 
       # @return [Response]
@@ -189,19 +189,29 @@ module Harness
       def project_post(what, data)
         case what
         when "validate" then Response.json(projects!.status(data["path"]).to_json_hash)
+        when "pick" then Response.json({ "path" => Projects.pick_folder(env: @env) })
+        when "init-git"
+          plan = projects!.init_git_plan(data["path"])
+          return Response.json({ "confirm" => plan.to_h.transform_keys(&:to_s) }, status: 409) unless data["confirm"] == true
+
+          Response.json(projects!.init_git(data["path"]).to_json_hash)
         when "fix"
           project = projects!.find(data["name"].to_s)
           apply_fix(projects!.fixes_for(project.path), project.path, data)
-        when "link" then Response.json(project_json(projects!.link(data["path"])))
+        when "link"
+          project = projects!.link(data["path"], add_checks: data["addChecks"] == true)
+          load_config
+          Response.json(project_json(project))
         when "unlink"
           projects!.unlink(data["name"].to_s)
           load_config
           Response.json({ "ok" => true })
         when "clone", "create"
-          plan = what == "clone" ? projects!.clone_plan(data["url"], data["name"]) : projects!.create_plan(data["name"].to_s)
+          tpl = data["template"].to_s.empty? ? "astro" : data["template"].to_s
+          plan = what == "clone" ? projects!.clone_plan(data["url"], data["name"]) : projects!.create_plan(data["name"].to_s, template: tpl)
           return Response.json({ "confirm" => plan.to_h.transform_keys(&:to_s) }, status: 409) unless data["confirm"] == true
 
-          project = what == "clone" ? projects!.clone(data["url"], data["name"]) : projects!.create_astro(data["name"].to_s)
+          project = what == "clone" ? projects!.clone(data["url"], data["name"]) : projects!.create_project(data["name"].to_s, template: tpl)
           load_config
           Response.json(project_json(project))
         end

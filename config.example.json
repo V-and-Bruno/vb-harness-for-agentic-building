@@ -68,6 +68,54 @@
         "astro:content exists only inside Astro's own build: plain test code cannot import a file that imports it. Put logic that needs testing in a file that does not.",
         "node_modules cannot be read. Do not look for an API there, and do not write throwaway test files to find out what a package exports: use these facts and the code in the repository."
       ]
+    },
+    "nextjs": {
+      "detect": ["next.config.mjs", "next.config.ts", "next.config.js", "next.config.cjs"],
+      "framework": { "name": "Next.js", "lockfilePackage": "next" },
+      "docs": { "local": null, "online": false, "matchVersion": true },
+      "packageManager": "auto",
+      "dependencyDirs": ["node_modules"],
+      "preview": ["npx", "--offline", "--no", "--", "next", "dev", "-H", "127.0.0.1", "-p", "{port}"],
+      "gates": {
+        "lint": { "argv": ["npx", "--offline", "--no", "--", "eslint", "{files}"], "scope": "touched", "parser": "eslint", "costRank": 2 },
+        "typecheck": { "argv": ["npx", "--offline", "--no", "--", "tsc", "--noEmit"], "scope": "project", "parser": "tsc", "costRank": 3 },
+        "unit": { "argv": ["npx", "--offline", "--no", "--", "vitest", "run", "{tests}"], "scope": "tests", "parser": "vitest", "costRank": 4 },
+        "build": { "argv": ["npx", "--offline", "--no", "--", "next", "build"], "scope": "project", "when": "integration", "costRank": 8 }
+      },
+      "alwaysGates": ["lint", "typecheck"],
+      "protectedPaths": [".git/**", ".husky/**", ".env*", "**/*.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".github/**"],
+      "fixHints": [
+        { "match": "useState|useEffect|useRef|onClick|window is not defined", "hint": "In Next.js App Router, components that use hooks, event handlers, or browser globals need \"use client\"; at the very top of the file." },
+        { "match": "Cannot find module '@/", "hint": "Check tsconfig.json paths for the @/ alias (usually ./src/* or ./*) and verify the target file exists." }
+      ],
+      "reviewNotes": [
+        "In Next.js App Router, files under app/ are Server Components by default; add \"use client\"; on line 1 only for interactive components using hooks or browser APIs.",
+        "Use next/link for internal navigation and avoid mutating server-only state from client components.",
+        "node_modules cannot be read. Do not look for an API there; use the code in the repository."
+      ]
+    },
+    "vite": {
+      "detect": ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"],
+      "framework": { "name": "Vite", "lockfilePackage": "vite" },
+      "docs": { "local": null, "online": false, "matchVersion": true },
+      "packageManager": "auto",
+      "dependencyDirs": ["node_modules"],
+      "preview": ["npx", "--offline", "--no", "--", "vite", "--host", "127.0.0.1", "--port", "{port}"],
+      "gates": {
+        "lint": { "argv": ["npx", "--offline", "--no", "--", "eslint", "{files}"], "scope": "touched", "parser": "eslint", "costRank": 2 },
+        "typecheck": { "argv": ["npx", "--offline", "--no", "--", "tsc", "--noEmit"], "scope": "project", "parser": "tsc", "costRank": 3 },
+        "unit": { "argv": ["npx", "--offline", "--no", "--", "vitest", "run", "{tests}"], "scope": "tests", "parser": "vitest", "costRank": 4 },
+        "build": { "argv": ["npx", "--offline", "--no", "--", "vite", "build"], "scope": "project", "when": "integration", "costRank": 8 }
+      },
+      "alwaysGates": ["lint", "typecheck"],
+      "protectedPaths": [".git/**", ".husky/**", ".env*", "**/*.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".github/**"],
+      "fixHints": [
+        { "match": "process is not defined", "hint": "In Vite browser code, environment variables are read from import.meta.env.VITE_*, not process.env." }
+      ],
+      "reviewNotes": [
+        "Vite browser code reads public env vars from import.meta.env, not process.env.",
+        "node_modules cannot be read. Do not look for an API there; use the code in the repository."
+      ]
     }
   },
   "gateEnvAllow": [],
