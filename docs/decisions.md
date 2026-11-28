@@ -1130,3 +1130,16 @@ so they never saw it.
   subtle theme-adaptive ambient glow behind hero headings.
 - **Mobile-first refinements.** Added `env(safe-area-inset-bottom)` composer padding, `36px` touch targets for prompt
   bar pills, viewport-safe Effort popover positioning, and full-width stacked starter chips on narrow phones.
+
+## Prompt bar pill clipping and LM Studio RAM protection (0.1.84)
+
+- **Inline model pill no longer overflows.** Added `overflow: hidden` and flex ellipsis clipping on `.pb-pick` and
+  `.pb-pick.model-chip select` so long `provider · model` labels never overlap the adjacent Build Speed pill.
+- **Unload before loading in LM Studio.** Added `unload_all` (`lms unload --all`) to `Providers::Actions::LIST`, an
+  **Unload all (free RAM)** button in Settings → Models, and automatic unloading before loading a new model so users
+  do not accidentally stack multiple models in RAM.
+- **Smooth Effort slider drag & snap.** The Build Speed slider tracks pointer movement continuously without rebuilding
+  the DOM mid-drag, then smoothly snaps to the nearest detent (`Quick` / `Balanced` / `Careful`) on release.
+- **Visible image support & live context meter.** The `+ Picture` button stays visible in Chat mode (muted with an
+  explanatory tooltip when the current model cannot see images), and `GET /api/context` powers a live `used / total ctx`
+  meter in the top bar.

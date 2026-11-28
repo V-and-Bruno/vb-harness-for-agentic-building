@@ -95,7 +95,7 @@ module Harness
 
       ROUTES = [
         ["GET", %r{\A/\z}, :index], ["GET", %r{\A/theme\.css\z}, :theme], ["GET", %r{\A/api/state\z}, :state],
-        ["GET", %r{\A/api/probe\z}, :probe_status],
+        ["GET", %r{\A/api/probe\z}, :probe_status], ["GET", %r{\A/api/context\z}, :context_usage],
         ["GET", %r{\A/api/abilities\z}, :abilities], ["GET", %r{\A/api/chats\z}, :chat_list], ["GET", %r{\A/api/appearance\z}, :appearance],
         ["POST", %r{\A/api/appearance\z}, :appearance_post], ["POST", %r{\A/api/runs/([\w-]+)/resume\z}, :run_resume],
         ["POST", %r{\A/api/runs/([\w-]+)/fix\z}, :run_fix],
@@ -136,6 +136,7 @@ module Harness
         when :appearance_post then Response.json(Appearance.save(@home, body(req)).to_json_hash)
         when :state then Response.json(state)
         when :probe_status then Response.json(@probe_mutex.synchronize { @probe_state || {} })
+        when :context_usage then Response.json(context_usage(req.query))
         when :chat_list then Response.json(chat_list)
         when :abilities then Response.json(@conversation ? @conversation.abilities(model_choice(req.query.slice("profile", "model"))) : { "images" => false, "tools" => false })
         when :run_resume then Response.json({ "run" => builds_for(args[0]).resume(args[0]) })
@@ -520,6 +521,25 @@ module Harness
         Providers::Setup.update(path: @config_path, mode: mode, second: second, run_mode: data["runMode"]&.to_s)
         load_config
         Response.json(settings)
+      end
+
+      # Estimated context used in the open chat vs. the chosen model's context window.
+      # @return [Hash] {"used" => Integer, "total" => Integer|nil}
+      def context_usage(query)
+        return { "used" => 0, "total" => nil } unless @conversation
+
+        choice = model_choice(query.slice("profile", "model"))
+        total = @conversation.context_tokens(choice)
+        used = 0
+        if !query["chat"].to_s.empty?
+          chat = begin
+            @chats.get(query["chat"].to_s)
+          rescue ConfigError
+            nil
+          end
+          used = @conversation.used_tokens(chat) if chat
+        end
+        { "used" => used, "total" => total }
       end
 
       # @return [Hash] the probe results, in plain words too
