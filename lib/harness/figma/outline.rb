@@ -109,7 +109,12 @@ module Harness
       # @return [String, nil]
       def self.radius(node)
         r = node["cornerRadius"]
-        r.is_a?(Numeric) && r.positive? ? "radius #{number(r)}" : nil
+        return "radius #{number(r)}" if r.is_a?(Numeric) && r.positive?
+
+        corners = node["rectangleCornerRadii"]
+        return nil unless corners.is_a?(Array) && corners.size == 4 && corners.all?(Numeric) && corners.any?(&:positive?)
+
+        "radius #{corners.map { |c| number(c) }.join(' ')}"
       end
       private_class_method :radius
 

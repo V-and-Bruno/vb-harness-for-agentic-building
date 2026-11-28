@@ -29,7 +29,7 @@ module Harness
       def self.from(match)
         url = match[0].sub(/[.,;:!?]+\z/, "")
         node = URI.decode_www_form_component(url[/[?&]node-id=([^&#]+)/, 1].to_s).tr("-", ":")
-        unless node.match?(/\A\d+:\d+\z/)
+        unless node.match?(/\AI?\d+:\d+(?:;\d+:\d+)*\z/)
           raise ConfigError, "this Figma link does not name a frame: #{url}. In Figma, select the frame and use Copy link"
         end
 

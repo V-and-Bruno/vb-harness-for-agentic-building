@@ -75,6 +75,7 @@ class FigmaDesignsTest < Minitest::Test
     assert_equal [%w[AbC 1:2]], scan.call("https://figma.com/design/AbC/x?node-id=1-2")
     assert_equal [%w[AbC 12:34]], scan.call("https://www.figma.com/file/AbC/x?t=1&node-id=12%3A34")
     assert_equal [%w[Br4 1:2]], scan.call("https://www.figma.com/design/AbC/branch/Br4/x?node-id=1-2"), "a branch is its own file"
+    assert_equal [%w[AbC I1:2;3:4]], scan.call("https://www.figma.com/design/AbC/x?node-id=I1-2%3B3-4"), "component instance nodes work too"
     assert_empty scan.call("https://figma.com.example.test/design/AbC/x?node-id=1-2")
     assert_empty scan.call("http://www.figma.com/design/AbC/x?node-id=1-2"), "the token only ever goes over https"
   end
@@ -130,6 +131,8 @@ class FigmaDesignsTest < Minitest::Test
       '  Vector "Icon"',
       '  Rectangle "Photo": fill image'
     ], D::Outline.lines(card)
+    bubble = { "name" => "Bubble", "type" => "FRAME", "rectangleCornerRadii" => [16.0, 16.0, 4.0, 16.0] }
+    assert_equal ['Frame "Bubble": radius 16 16 4 16'], D::Outline.lines(bubble)
   end
 
   def test_unexpected_shapes_do_not_break_the_outline
