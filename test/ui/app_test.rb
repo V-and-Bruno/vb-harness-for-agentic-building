@@ -22,6 +22,7 @@ class UIAppTest < Minitest::Test
     case ARGV.join(" ")
     when "ls --json" then puts '[{"type":"llm","modelKey":"local/coder-7b"},{"type":"embedding","modelKey":"local/embed-v1"},{"modelKey":"bad key"}]'
     when /\\Aload -y / then puts "loaded \#{ARGV.last}"
+    when "unload --all" then puts "unloaded all"
     when /\\Apull / then puts "pulled \#{ARGV.last}"
     when "server start" then puts "server started"
     when "list" then puts "key=\#{ENV.key?('HARNESS_TEST_API_KEY')} host=\#{ENV['OLLAMA_HOST']}"
@@ -311,7 +312,12 @@ data: [DONE]
     assert_equal "Short recap.", compacted.json.dig("summary", "text")
     after = get("/api/context?profile=default&model=test-model&chat=#{id}").json["used"]
     assert_operator after, :<, before, "compacting frees estimated context"
+    assert_equal 0, get("/api/context?profile=default&model=test-model&chat=missing").json["used"], "unknown chat does not 500"
     assert_equal 400, post("/api/chats/#{id}/compact", {}).status, "nothing new to compact"
+    s = get("/api/settings").json
+    assert_equal({ "env" => "FIGMA_TOKEN", "set" => false }, s["figma"])
+    assert_equal "quick", post("/api/settings", { "mode" => "quick" }).json["mode"]
+    assert_equal "quick", get("/api/state").json["mode"]
   end
 
   def test_a_build_streams_its_events_replays_from_a_seq_and_shows_the_report
@@ -447,6 +453,7 @@ end
     ls = post("/api/providers/action", { "kind" => "lmstudio", "action" => "ls" }).json
     assert_equal ["local/coder-7b"], ls["models"], "names that fail the check never reach a button"
     assert_equal "loaded local/coder-7b", post("/api/providers/action", { "kind" => "lmstudio", "action" => "load", "model" => "local/coder-7b" }).json["output"]
+    assert_equal "unloaded all", post("/api/providers/action", { "kind" => "lmstudio", "action" => "unload_all" }).json["output"]
     assert_equal "pulled coder:7b", post("/api/providers/action", { "kind" => "ollama", "action" => "pull", "model" => "coder:7b" }).json["output"]
     assert_equal 400, post("/api/providers/action", { "kind" => "ollama", "action" => "pull", "model" => "x; rm -rf ~" }).status
     used = post("/api/providers/use", { "kind" => "ollama", "model" => "coder:7b" }).json

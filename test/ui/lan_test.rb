@@ -112,9 +112,11 @@ class UILanTest < Minitest::Test
     assert_equal 200, lan("GET", "/api/state", headers: cookie).status
     post = cookie.merge(origin).merge("x-harness-token" => @token)
     assert_equal 200, lan("POST", "/api/chats", headers: post, body: "{}").status
+    assert_equal 200, lan("POST", "/api/chats/c20260101-000000-abcdef/compact", headers: post, body: "{}").status
     assert_equal 200, lan("POST", "/api/runs/r20260101-000000-abcd/resume", headers: post, body: "{}").status
     %w[/api/settings /api/appearance /api/providers/use /api/providers/action /api/projects/link /api/projects/clone
-       /api/projects/fix /api/runs/r20260101-000000-abcd/fix /api/previews/start /api/lan/start /api/lan/stop /api/lan/code].each do |path|
+       /api/projects/pick /api/projects/init-git /api/projects/fix /api/runs/r20260101-000000-abcd/fix /api/previews/start
+       /api/lan/start /api/lan/stop /api/lan/code].each do |path|
       assert_equal 403, lan("POST", path, headers: post, body: "{}").status, path
     end
     %w[/api/providers /api/settings /api/doctor /api/lan /api/previews].each { |path| assert_equal 403, lan("GET", path, headers: cookie).status, path }

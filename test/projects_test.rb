@@ -149,6 +149,13 @@ class ProjectsTest < Minitest::Test
     assert_equal 409, C.post(port, "k" * 64, "/api/projects/create", { "name" => "my-site" }).status
     assert_equal 409, C.post(port, "k" * 64, "/api/projects/create", { "name" => "my-site", "confirm" => "true" }).status,
                  "only a JSON true confirms"
+    created = C.post(port, "k" * 64, "/api/projects/create", { "name" => "blank-http", "template" => "blank", "confirm" => true })
+    assert_equal [200, "blank-http"], [created.status, created.json["name"]]
+    plain = File.join(@tmp, "http-plain")
+    FileUtils.mkdir_p(plain)
+    assert_equal 409, C.post(port, "k" * 64, "/api/projects/init-git", { "path" => plain }).status
+    inited = C.post(port, "k" * 64, "/api/projects/init-git", { "path" => plain, "confirm" => true })
+    assert_equal [200, true], [inited.status, inited.json["git"]]
     assert_equal 400, C.post(port, "k" * 64, "/api/projects/clone", { "url" => "git@github.com:x/y.git", "confirm" => true }).status
     v = C.post(port, "k" * 64, "/api/projects/validate", { "path" => @tmp }).json
     assert_equal %w[branch clean display error fixes git name preview stack version], v.keys.sort, "validation describes one folder; it never lists one"

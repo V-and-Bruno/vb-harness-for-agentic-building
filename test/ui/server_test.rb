@@ -43,6 +43,7 @@ class UIServerTest < Minitest::Test
     assert_equal "nosniff", r.headers["x-content-type-options"]
     refute(r.headers.keys.any? { |k| k.start_with?("access-control-") }, "no CORS headers")
     assert_equal "font/woff2", C.request(@port, "GET", "/fonts/InterVariable.woff2").headers["content-type"]
+    assert_equal "font/woff2", C.request(@port, "GET", "/fonts/NewsreaderVariable.woff2").headers["content-type"]
     assert_equal 404, C.request(@port, "GET", "/../config.json").status
   end
 

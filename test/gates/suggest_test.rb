@@ -56,6 +56,17 @@ class SuggestTest < Minitest::Test
     assert_equal({ "typecheck" => %w[pnpm run typecheck], "build" => %w[pnpm run build] }, argv(out))
     assert_equal ["typecheck"], out.stack["alwaysGates"], "the build runs once, at the end"
     assert_equal ["node_modules"], out.stack["dependencyDirs"]
+    assert_equal %w[pnpm run dev -- --port {port}], out.stack["preview"], "dev script enables live Preview"
+  end
+
+  def test_config_example_ships_astro_nextjs_and_vite_stacks_with_preview
+    cfg = Harness::Config.load(File.join(TestSupport::ROOT, "config.example.json"))
+    %w[astro nextjs vite].each do |name|
+      stack = cfg.stacks[name]
+      assert stack, "missing built-in stack #{name}"
+      refute_empty stack.preview.to_a, "#{name} should define a preview command"
+      refute_empty stack.gates, "#{name} should define gates"
+    end
   end
 
   def test_a_typescript_project_without_scripts_gets_its_own_compiler
