@@ -523,6 +523,8 @@ kbd { font: inherit; font-size: 11.5px; border: 1px solid var(--border); border-
 .opt.on .oi { background: var(--accent); color: var(--on-accent); }
 .field-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .field-row .input { flex: 1 1 200px; }
+.tpl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 560px) { .tpl-grid { grid-template-columns: 1fr; } }
 .cmd { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-sidebar); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
 .cmd .mono { color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; }
 .validate { font-size: 13px; overflow-wrap: anywhere; }

@@ -1100,3 +1100,15 @@ so they never saw it.
 - **Prompt-first landing and `Enter` to send.** Once a model is connected, the home view focuses the prompt bar with
   quick starter chips (Demo, New project, Link a folder). `Enter` sends (`Shift+Enter` for a new line), with a setting
   in Settings → How runs work for anyone who prefers `Ctrl+Enter`.
+
+## Multi-stack projects, native folder picker, and zero-friction linking (0.1.81)
+
+- **Native OS Browse… button.** `POST /api/projects/pick` opens the host OS's native folder picker via `Harness::Exec`
+  (Windows Forms `FolderBrowserDialog`, macOS `osascript`, Linux `zenity`), returning the chosen path without the web
+  app browsing the disk (I3, I15). LAN devices cannot call `/api/projects/*`.
+- **Next.js and Vite as first-class stacks alongside Astro.** `config.example.json` ships built-in `nextjs` and `vite`
+  stacks with live `preview` commands, gates, `fixHints`, and `reviewNotes`. `Gates::Suggest` also populates `preview`
+  when a Node project defines a `dev` script.
+- **Starter templates, auto-checks on Link, and one-click `git init`.** New projects offer Astro, Next.js, Vite +
+  React, or a zero-download Blank HTML/JS starter. Linking a folder with suggested checks can enable them in one step,
+  and non-git folders offer a confirmed **Initialize Git & link** action.

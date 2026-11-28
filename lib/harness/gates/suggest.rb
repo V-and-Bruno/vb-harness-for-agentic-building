@@ -43,6 +43,8 @@ module Harness
         labels = parts.map { |p| p[:label] }
         stack = { "framework" => { "name" => labels.first }, "dependencyDirs" => parts.flat_map { |p| p[:dirs] || [] },
                   "gates" => gates, "alwaysGates" => gates.reject { |_, g| g["when"] == "integration" }.keys, "protectedPaths" => PROTECTED }
+        preview = parts.filter_map { |p| p[:preview] }.first
+        stack["preview"] = preview if preview
         Found.new(label: labels.join(" and "), stack: stack)
       end
 
@@ -71,7 +73,8 @@ module Harness
         return nil if gates.empty?
 
         installs = %w[dependencies devDependencies].any? { |k| pkg[k].is_a?(Hash) && !pkg[k].empty? }
-        { label: dependency?(pkg, "typescript") ? "TypeScript" : "JavaScript", gates: gates, dirs: installs ? ["node_modules"] : [] }
+        preview = scripts["dev"].is_a?(String) ? [manager, "run", "dev", "--", "--port", "{port}"] : nil
+        { label: dependency?(pkg, "typescript") ? "TypeScript" : "JavaScript", gates: gates, dirs: installs ? ["node_modules"] : [], preview: preview }
       end
 
       # @return [Hash, nil]

@@ -103,6 +103,30 @@ class ProjectsTest < Minitest::Test
     assert_includes create.command, "npm install --save-dev --ignore-scripts @astrojs/check typescript",
                     "the confirm dialog shows the extra install the first build's checks need"
     assert_raises(Harness::ParseError) { projects.create_plan("bad name") }
+    assert_includes projects.create_plan("my-next", template: "nextjs").command, "create-next-app"
+    assert_includes projects.create_plan("my-vite", template: "vite").command, "create vite"
+    assert_includes projects.create_plan("my-blank", template: "blank").command, "no downloads"
+    assert_raises(Harness::ParseError) { projects.create_plan("my-x", template: "unknown") }
+  end
+
+  def test_blank_project_creation_init_git_and_auto_checks_on_link
+    created = projects.create_project("quick-site", template: "blank")
+    assert_equal "quick-site", created.name
+    assert File.file?(File.join(created.path, "index.html"))
+    assert_nil projects.status(created.path).error, "blank starter comes ready with git and checks"
+
+    plain = File.join(@tmp, "fresh-folder")
+    FileUtils.mkdir_p(plain)
+    File.write(File.join(plain, "package.json"), JSON.generate({ "scripts" => { "test" => "node -e 0", "dev" => "vite" } }))
+    plan = projects.init_git_plan(plain)
+    assert_includes plan.command, "git init"
+    initialized = projects.init_git(plain)
+    assert initialized.git
+    assert initialized.clean
+    linked = projects.link(plain, add_checks: true)
+    st = projects.status(linked.path)
+    assert_nil st.error
+    assert st.preview, "dev script auto-enables preview"
   end
 
   def start_app

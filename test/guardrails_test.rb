@@ -164,7 +164,7 @@ class GuardrailsTest < Minitest::Test
        lib/harness/ui/previews.rb].each do |file|
       assert_equal 1, sites.count { |s| s.start_with?("#{file}:") }, file
     end
-    assert_includes read("lib/harness/projects.rb"), "Exec.run(CREATE_ASTRO.call(name)", "the only command there is the fixed create command"
+    assert_includes read("lib/harness/projects.rb"), "def self.run_fixed(argv", "the only Exec.run site runs fixed template/picker commands"
     assert_includes read("lib/harness/project_setup.rb"), "Exec.run(argv, chdir: top", "a fix runs its own steps, in the project"
     assert_includes read("lib/harness/ui/previews.rb"), "Exec.start(argv, chdir: chdir", "Preview starts only the stack's argv"
     refute_match(/Exec\.start\(/, read("lib/harness/gates/runner.rb"), "gates never leave a process running")
