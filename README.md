@@ -65,7 +65,8 @@ one click shows it in your browser. Setup takes about 30 minutes, once.
    installing it, from the official source: winget on Windows, Apple's Command Line Tools and
    [Homebrew](https://brew.sh/) on a Mac. If it can't install one, it opens the official download page. Then the
    app opens in your browser. Keep that small window open while you use the app; closing it stops VB Harness.
-6. **In the app:** **Models** finds LM Studio, choose **Use**. Then **Add project → New Astro site**, switch the text
+6. **In the app:** **Models** finds LM Studio, choose **Use** (or the one-click **Use <model>** on the start page).
+   Then **Add project → New project → Astro**, switch the text
    box to **Build**, describe your website ("a page for my bakery with opening hours and a menu…") and choose
    **Start build**. When it's done, **Preview** shows your site.
 
@@ -104,15 +105,20 @@ ruby exe/harness
 The app opens in your browser on a start page with three steps: connect a model, add a project, describe what to
 build. To see a whole build before setting anything up, choose **Try the demo** there (or run
 `ruby exe/harness demo`): a scripted model builds a tiny sample project, with a failed check, its fix and a review,
-in under a minute. Then **Connect** opens **Settings → Models**, where you choose **Use** on a model. Switch the text
-box to **Build**, pick your project, describe the feature, and choose **Start build**. If the project is not set up
+in under a minute. If LM Studio or Ollama is already running with a model loaded, the start page offers
+**Use <model>**: one click and the text box is ready, while the harness measures the model in the background. With
+LM Studio installed but stopped, **Start LM Studio & load** starts it, loads your first downloaded chat model and
+connects. A `llama-server` (or any OpenAI-compatible server) on port 8080 is one click on **Check localhost:8080**;
+no other port is ever scanned unless you ask. Otherwise **Connect** opens **Settings → Models**, where you choose
+**Use** on a model. Switch the text box to **Build**, pick your project, describe the feature, and choose **Start build**. If the project is not set up
 yet (dependencies not installed, a generated folder missing, a package its checks need), a card in the chat, just
 above the text box, says so and offers a **Fix** button: it shows the exact command in the card, runs it after you
 confirm, shows its output there, and you build. The one
 thing it leaves to you is uncommitted changes: commit or stash them. **Preview** next to the project runs its dev
 server (for Astro, `astro dev`) on `127.0.0.1` and opens it; a finished build has a Preview of what it made.
 
-> **📱 New: use the harness from your phone.** `ruby exe/harness ui --lan` lets a phone on your home network chat,
+> **📱 Use the harness from your phone.** **Settings → How runs work → Phone (LAN mode)** (or
+> `ruby exe/harness ui --lan`) lets a phone on your home network chat,
 > start builds, answer the planner and watch progress, while your computer does the work. Read
 > [Use it from your phone (LAN mode)](#use-it-from-your-phone-lan-mode) first: it is off by default, needs a pairing
 > code, and is for trusted networks only.
@@ -216,7 +222,13 @@ ruby exe/harness
 This starts the local app on `http://127.0.0.1:4567/` and, on first start, opens your browser on the start page.
 The sidebar lists your chats, newest first; a chat that started a build shows its state there (**Building**,
 **Needs you**, **Failed**, **Stopped** or ✓), so a waiting build is easy to spot. The model in use and whether it is
-working sit at the bottom of the sidebar, next to **Settings**.
+working sit at the bottom of the sidebar, next to **Settings**. The sidebar folds away with its toggle (the app
+remembers your choice), and on a phone the layout stacks.
+
+Once a model is connected, the home screen puts the text box first, with starter chips (**Try 20s demo**, **New
+project**, **Link a folder**). The bar under the text box holds the **model picker** and the **Build Speed** control
+(**Quick**, **Balanced** or **Careful**: drag or click; it is the same [mode](#configuration) as in Settings, set per
+build). The top bar shows how full the chat's context is, as `used / total ctx`.
 
 ![The start page: connect a model (done), add a project (done) and describe what to build, plus a card to watch a 20-second demo build](docs/media/app-home.png)
 
@@ -225,13 +237,21 @@ working sit at the bottom of the sidebar, next to **Settings**.
    enter its OpenAI-compatible URL under **Another server** and, if it needs a key, the *name* of the environment
    variable that holds the key (never the key itself). Choose **Use** on a model: the harness probes it and shows
    what it found as plain labels, for example "48K context · JSON mode: yes · tools: yes · thinking can be turned
-   off". **Plan & review** on any model makes it the model the planner, reviewer and verifier use, even on the same
+   off". The text box unlocks as soon as you choose **Use**; the measuring finishes in the background.
+   **Scan again** looks for local servers again without reloading the page, and **Check localhost:8080** looks for a
+   server on that one port. Embedding models are left out of the list, since they cannot chat.
+
+   **LM Studio and your RAM:** loading a model in LM Studio first unloads the ones already loaded, so two models never
+   fill your memory at once, and **Unload all (free RAM)** frees it in one click.
+
+   **Plan & review** on any model makes it the model the planner, reviewer and verifier use, even on the same
    server as the first. **Settings → How runs work** picks the [mode](#configuration) (Careful, Balanced or Quick)
    and the way of working (Pipeline or Agent).
 
    ![Settings → Models: the model in use with its probed abilities as labels and the planning-and-review picker; below, LM Studio and Ollama (not installed on this machine) with links to get one](docs/media/app-connect-a-model.png)
 2. **Chat.** Chat mode is a planning conversation: work out what to build, compare approaches, sketch the steps.
-   Ctrl+Enter (⌘+Enter on macOS) sends; Enter adds a line. Replies stream. When the model thinks first, you see
+   Enter sends and Shift+Enter adds a line; Ctrl+Enter (⌘+Enter on macOS) always sends too. If you would rather Enter
+   add a line, choose **Ctrl+Enter sends** in **Settings → How runs work**. Replies stream. When the model thinks first, you see
    **Thinking… 4s** with its latest line of thought as it works; afterwards it folds into **Thought for 12s** above
    the reply, and a click opens the whole thought process so you can judge how it got there. Chat changes no files. **Use as build request** under a reply copies it into the text box in
    Build mode, for you to edit and send: nothing starts until you do.
@@ -240,7 +260,15 @@ working sit at the bottom of the sidebar, next to **Settings**.
    read and search the files git tracks, and nothing else. Untracked files and files that look like secrets stay out of
    its reach, it changes nothing, and what it looked at is listed above the reply. What it reads goes to your model
    server, so it starts at **Reads no project**. A Figma link you type is opened for you with your `FIGMA_TOKEN`. With a
-   model that sees images, **Picture** (or paste) adds a screenshot to your message. The harness measures both abilities.
+   model that sees images, **Picture** (or paste) adds a screenshot to your message. The harness measures both
+   abilities; with a text-only model, **Picture** stays visible but muted, and its tooltip says why.
+
+   **A long chat** fills the model's context; the `used / total ctx` meter in the top bar shows how much. To make room,
+   click the meter, choose **Compact chat** in the chat's **…** menu, or type `/compact`: the earlier turns are
+   summed up in a short summary, which the model gets instead of them, and the chat goes on.
+
+   **When a local model fails** (not reachable, too slow, or out of context or thinking room), the error offers
+   **Open Models** and **Retry in Quick mode**, in Chat and on a failed build card.
 
    ![A planning chat: asked about a Badge component for an Astro site, the local model thought for 7 seconds (folded under "Thought for 7s") and replies with an approach and a sketch of the component; under the reply, Use as build request](docs/media/app-chat.png)
 3. **Build.** Switch the text box to **Build**, pick a project (or **Add project**), describe the feature, and choose
@@ -269,7 +297,8 @@ The app only listens on `127.0.0.1`, refuses other host names, and needs a per-s
 **Settings → Appearance** chooses the look: **System** (follows your computer's light or dark setting), **Dark** or
 **Light**. Each look has a few colour presets, and you can pick your own colours for the background, cards, text,
 accent and the three status colours. The app shows the text contrast as you go and warns when it gets hard to read.
-Only colours change; the font and layout stay the same. The choice is saved in `appearance.json` next to
+Only colours change; the fonts and layout stay the same. The fonts (Inter for text, Newsreader for headings) ship
+with the harness, so the app loads nothing from the internet. The choice is saved in `appearance.json` next to
 `config.json`.
 
 ![Settings → Appearance: System, Dark or Light, colour presets for the dark look, and a colour picker for each of the seven colours with a text contrast check](docs/media/app-appearance.png)
@@ -307,7 +336,9 @@ everywhere else, a profile names the environment variable that holds its key.
 | Alt+M | Switch the text box between Chat and Build |
 | Alt+S | Open Settings, or go back from Settings |
 | / | Go to the text box (when you are not already typing) |
-| Ctrl+Enter | Send; Enter alone adds a line |
+| Enter | Send (Shift+Enter adds a line); with **Ctrl+Enter sends** chosen in Settings, Enter adds a line |
+| Ctrl+Enter | Send, always |
+| `/compact` + Enter | In Chat: sum up the earlier turns to free context |
 | Esc | Close a dialog, the chat menu or the report |
 
 On macOS, Alt is the Option key, and ⌘+Enter also sends. New chat is Alt+N because Ctrl+Shift+N belongs to the
@@ -318,19 +349,23 @@ browser (it opens a private window).
 > **Off by default. Only on a network you trust.** LAN mode opens the app to other devices on your local network.
 > Read the precautions below before you turn it on.
 
+Turn it on in the app: **Settings → How runs work → Phone (LAN mode)**, **Use from your phone**. Or start the app
+with it:
+
 ```bash
 ruby exe/harness ui --lan                # your computer's private address, found for you
 ruby exe/harness ui --lan 192.168.1.20   # or name it
 ```
 
-The terminal prints an address such as `http://192.168.1.20:4567/` and a 6-digit code; the app on the computer shows
-the same in a banner at the top. Open the address on your phone, type the code, and the phone gets the full app: chat,
+The card in Settings (and the terminal, with `--lan`) shows an address such as `http://192.168.1.20:4567/` and a
+6-digit code, with **New code** and **Stop sharing**; the app on the computer also shows them in a banner at the top. Open the address on your phone, type the code, and the phone gets the full app: chat,
 start builds, answer the planner's questions, send the agent notes, stop and resume, read reports. The app is laid out
 for phones.
 
 What protects it:
 
-- **Off unless you ask, every time.** Only `--lan` turns it on, for that run of the app. It is never saved.
+- **Off unless you ask, every time.** Only the Settings card or `--lan` turns it on, for that run of the app. It is
+  never saved, and only the computer itself (`127.0.0.1`) can turn it on or off: a phone cannot.
 - **Private addresses only.** It listens on a `10.x`, `172.16–31.x` or `192.168.x` address, never on every interface
   (`0.0.0.0`) and never on a public address. The app on `127.0.0.1` stays as it is.
 - **Pairing.** A device sees nothing but the pairing page until it types the code. A code pairs one device, expires
@@ -350,7 +385,7 @@ Precautions:
   messages, the code the model writes and the session cookie. That is why trusted networks only.
 - **Never forward the port** on your router or expose it to the internet, and do not put it behind a public tunnel.
 - **Allow it on private networks only** if your firewall asks (on Windows: Private, not Public).
-- **Stop sharing when you are done**: the banner's **Stop sharing**, or Ctrl+C in the terminal.
+- **Stop sharing when you are done**: **Stop sharing** in the banner or the Settings card, or Ctrl+C in the terminal.
 - **A paired phone can start builds**, and builds run your project's own checks (its commands) on your computer.
   Pair only devices you own.
 
@@ -429,11 +464,22 @@ your answers.
 In the app, Build mode works on **projects**. **Add project** (next to the project picker under the text box, or on
 the start page) offers three ways:
 
-- **Link an existing folder.** Paste its full path once. The harness checks it is the top folder of a git
-  repository and shows its branch, whether it is clean, and the detected stack and version, or exactly what is
-  wrong. Linked folders are stored by name in your `config.json`.
+- **Link an existing folder.** Choose **Browse…** to pick it in your computer's own folder dialog, or paste its full
+  path. The harness checks it is the top folder of a git repository and shows its branch, whether it is clean, and
+  the detected stack and version, or exactly what is wrong. If it finds checks the project already has, it says
+  "checks detected (will be enabled automatically)" and turns them on when you link. A folder that is not a git
+  repository yet gets **Initialize Git & link**: it shows the command, and runs `git init` only after you confirm.
+  Linked folders are stored by name in your `config.json`.
 - **Clone from a git URL.** A shallow clone of an `https://` URL into `projects/<name>`.
-- **New Astro project.** `npm create astro@latest` into `projects/<name>`, then a first commit.
+- **New project.** Pick a starter: **Astro**, **Next.js**, **Vite + React**, or **Blank HTML / JS**. The first three
+  run their official `create` command (`npm create astro@latest`, `npx create-next-app@latest`,
+  `npm create vite@latest`) into `projects/<name>`. **Blank HTML / JS** downloads nothing: it writes `index.html`,
+  `style.css`, `app.js` and `package.json`, ready in under a second. Each ends with `git init` and a first commit.
+
+**Built-in stacks.** Astro, Next.js and Vite each come with their checks, notes for the reviewer, and a **Preview**
+command, so they work as soon as you link or create one. A Node project of any other kind with a `dev` script in its
+`package.json` gets that script as its **Preview**. The Next.js and Vite stacks are in `config.example.json`, which a
+new `config.json` starts from; an older `config.json` can copy the `nextjs` and `vite` entries from it.
 
 **Not an Astro project?** The app finds the checks the project already has and offers **Set up checks**: `package.json`
 scripts, a Ruby `bin/check`, Rake or RSpec, Python tests, `go vet` and `go test`, `cargo check` and `cargo test`, or a
@@ -441,8 +487,9 @@ Makefile's `check` or `test`. You see the exact commands first; **Add these chec
 that project only, and nothing runs until you build. They decide which changes are kept, so a project with no checks
 needs at least one first.
 
-Clone and New Astro project download code, so the dialog first shows you the exact command and runs it only after
-you choose **Clone project** or **Create project**. The app never lists folders on your disk.
+Clone and New project (except Blank) download code, so the dialog first shows you the exact command and runs it only
+after you choose **Clone project** or **Create project**. The app never lists folders on your disk: **Browse…** opens
+your system's own dialog, and only the folder you choose comes back. A paired phone cannot add projects.
 
 ![The Add a project dialog: Link a folder, Clone from Git (selected) and New Astro site; for the clone, the exact git command it would run, and Cancel or Clone project](docs/media/app-projects.png)
 
@@ -555,13 +602,14 @@ Paste a link to a Figma frame into your request, and the run builds from that de
 Add a pricing section to the home page, matching https://www.figma.com/design/FILE/Name?node-id=1-2
 ```
 
-1. In Figma, select the frame and use **Copy link**. A link to a whole file is refused, because it doesn't say what to
-   build.
+1. In Figma, select the frame (or a component instance inside it) and use **Copy link**. A link to a whole file is
+   refused, because it doesn't say what to build.
 2. Create a Figma personal access token with read access to file content, and put it in the `FIGMA_TOKEN` env var. To
-   use another variable, set `"figmaTokenEnv"` in `config.json`.
+   use another variable, set `"figmaTokenEnv"` in `config.json`. **Settings → Models** shows whether that variable is
+   set, so you know before you build whether Figma links will work. It shows only connected or not, never the token.
 
 When the run starts, the harness reads each linked frame once and adds it to the run's `request.md` as a short outline:
-structure, sizes, spacing, colours, type and wording. Pipeline and agent modes both use it, so the model needs no image
+structure, sizes, spacing, colours, corner radii (each corner on its own when they differ), type and wording. Pipeline and agent modes both use it, so the model needs no image
 support and no Figma tools. A design that can't be read stops the run before any model is called, and the run shows the reason.
 
 **Limits:** the outline is text, so images and icons appear only as named placeholders, and it stops at 5,000
