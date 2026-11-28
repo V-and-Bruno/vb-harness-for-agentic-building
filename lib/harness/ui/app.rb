@@ -63,6 +63,8 @@ module Harness
         @pipeline_for = pipeline_for
         @chats = Chats.new(File.join(@home, "chats"))
         @previews = Previews.new
+        @probe_mutex = Mutex.new
+        @probe_state = nil
         @builds = Builds.new(runs_dir: File.join(@home, "runs"), pipeline: -> { @pipeline_for.call(config!, @home) },
                              fixes: ->(run) { run_fixes(run) })
         # Try the demo: its own folder, config and scripted model, so the user's config and runs are never touched.
@@ -92,6 +94,7 @@ module Harness
 
       ROUTES = [
         ["GET", %r{\A/\z}, :index], ["GET", %r{\A/theme\.css\z}, :theme], ["GET", %r{\A/api/state\z}, :state],
+        ["GET", %r{\A/api/probe\z}, :probe_status],
         ["GET", %r{\A/api/abilities\z}, :abilities], ["GET", %r{\A/api/chats\z}, :chat_list], ["GET", %r{\A/api/appearance\z}, :appearance],
         ["POST", %r{\A/api/appearance\z}, :appearance_post], ["POST", %r{\A/api/runs/([\w-]+)/resume\z}, :run_resume],
         ["POST", %r{\A/api/runs/([\w-]+)/fix\z}, :run_fix],
@@ -131,6 +134,7 @@ module Harness
         when :appearance then Response.json(Appearance.load(@home).to_json_hash)
         when :appearance_post then Response.json(Appearance.save(@home, body(req)).to_json_hash)
         when :state then Response.json(state)
+        when :probe_status then Response.json(@probe_mutex.synchronize { @probe_state || {} })
         when :chat_list then Response.json(chat_list)
         when :abilities then Response.json(@conversation ? @conversation.abilities(model_choice(req.query.slice("profile", "model"))) : { "images" => false, "tools" => false })
         when :run_resume then Response.json({ "run" => builds_for(args[0]).resume(args[0]) })
@@ -360,7 +364,8 @@ module Harness
       def state
         { "configured" => !@config.nil?, "configPath" => @config_path, "chats" => chat_list,
           "models" => @conversation ? @conversation.models : [], "reasons" => State::Reasons::TEXT,
-          "appearance" => Appearance.load(@home).to_json_hash }
+          "appearance" => Appearance.load(@home).to_json_hash,
+          "probe" => @probe_mutex.synchronize { @probe_state } }
       end
 
       # @return [Response]
@@ -514,8 +519,24 @@ module Harness
                              second: second)
         load_config
         name = Modes::SECOND if second
-        caps = @probe.call(@config.profiles[name], refresh: true)
-        { "profile" => name, "model" => caps.model_id, "summary" => plain_words(caps), "second" => second }
+        profile = @config.profiles[name]
+        if data["async"] == true
+          started = { "status" => "probing", "profile" => name, "model" => model, "second" => second }
+          @probe_mutex.synchronize { @probe_state = started }
+          probe = @probe
+          Thread.new do
+            caps = probe.call(profile, refresh: true)
+            done = { "status" => "done", "profile" => name, "model" => caps.model_id, "summary" => plain_words(caps), "second" => second }
+            @probe_mutex.synchronize { @probe_state = done }
+          rescue StandardError => e
+            @probe_mutex.synchronize { @probe_state = { "status" => "error", "profile" => name, "model" => model, "error" => e.message[0, 200], "second" => second } }
+          end
+          return started
+        end
+        caps = @probe.call(profile, refresh: true)
+        done = { "status" => "done", "profile" => name, "model" => caps.model_id, "summary" => plain_words(caps), "second" => second }
+        @probe_mutex.synchronize { @probe_state = done }
+        done
       end
 
       def custom_url(name, base)
