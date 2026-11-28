@@ -1143,3 +1143,10 @@ so they never saw it.
 - **Visible image support & live context meter.** The `+ Picture` button stays visible in Chat mode (muted with an
   explanatory tooltip when the current model cannot see images), and `GET /api/context` powers a live `used / total ctx`
   meter in the top bar.
+
+## On-demand chat compaction (0.1.85)
+
+- **Compact chat (`POST /api/chats/:id/compact`).** Users can compact a conversation on demand by clicking the top-bar
+  `used / total ctx` meter, choosing **Compact chat** in the chat menu, or typing `/compact`. It summarizes prior turns
+  into `chat["summary"]`, appends a quiet note, updates `Conversation#fit` to send the summary instead of compacted
+  turns, and drops the live context meter immediately.

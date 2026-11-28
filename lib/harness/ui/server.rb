@@ -26,7 +26,7 @@ module Harness
                    "X-Frame-Options" => "DENY", "Cross-Origin-Opener-Policy" => "same-origin",
                    "Cross-Origin-Resource-Policy" => "same-origin" }.freeze
       # What a paired LAN device may POST: chats, replies, builds, answers, notes, stop and resume, the demo.
-      LAN_POST = [%r{\A/api/chats\z}, %r{\A/api/chats/[\w-]+/(?:rename|delete|model|send)\z}, %r{\A/api/streams/\h{16}/stop\z},
+      LAN_POST = [%r{\A/api/chats\z}, %r{\A/api/chats/[\w-]+/(?:rename|delete|model|send|compact)\z}, %r{\A/api/streams/\h{16}/stop\z},
                   %r{\A/api/runs/[\w-]+/(?:answer|stop|note|resume)\z}, %r{\A/api/demo\z}].freeze
       # What a LAN device may not even read: model servers and their commands, settings, the setup check.
       LAN_GET_DENIED = %r{\A/api/(?:providers|settings|config|doctor|lan|previews)(?:/|\z)}
