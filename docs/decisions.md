@@ -1120,3 +1120,13 @@ so they never saw it.
   speed vs. thoroughness per build without leaving the chat. `GET /api/state` now includes `mode`.
 - **One-click recovery on local-model errors.** When a local model is unreachable, times out, or hits context/thinking
   limits, Chat errors and failed build cards offer direct **Open Models** or **Retry in Quick mode** actions.
+
+## Visual hierarchy, Newsreader display typography, collapsible sidebar, and mobile polish (0.1.83)
+
+- **Complementary typography (self-hosted, zero CDN).** Bundled the OFL variable `Newsreader` font locally for hero
+  and build-outcome headlines, paired with `Inter` for UI/body (`14.5px / 1.62`) and monospace for technical data.
+- **Balanced proportions and whitespace.** Narrowed the desktop sidebar from `370px` to `264px` and made it
+  collapsible (`localStorage` persisted), widened conversation rhythm, softened inner build-card borders, and added a
+  subtle theme-adaptive ambient glow behind hero headings.
+- **Mobile-first refinements.** Added `env(safe-area-inset-bottom)` composer padding, `36px` touch targets for prompt
+  bar pills, viewport-safe Effort popover positioning, and full-width stacked starter chips on narrow phones.
