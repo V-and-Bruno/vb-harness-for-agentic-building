@@ -114,7 +114,7 @@ class UILanTest < Minitest::Test
     assert_equal 200, lan("POST", "/api/chats", headers: post, body: "{}").status
     assert_equal 200, lan("POST", "/api/runs/r20260101-000000-abcd/resume", headers: post, body: "{}").status
     %w[/api/settings /api/appearance /api/providers/use /api/providers/action /api/projects/link /api/projects/clone
-       /api/projects/fix /api/runs/r20260101-000000-abcd/fix /api/previews/start /api/lan/stop /api/lan/code].each do |path|
+       /api/projects/fix /api/runs/r20260101-000000-abcd/fix /api/previews/start /api/lan/start /api/lan/stop /api/lan/code].each do |path|
       assert_equal 403, lan("POST", path, headers: post, body: "{}").status, path
     end
     %w[/api/providers /api/settings /api/doctor /api/lan /api/previews].each { |path| assert_equal 403, lan("GET", path, headers: cookie).status, path }
@@ -135,10 +135,16 @@ class UILanTest < Minitest::Test
   end
 
   def test_the_computer_controls_lan_mode_and_stop_turns_it_off
-    off = Harness::UI::Server.new(app: @app, port: 0, token: @token)
-    body = off.respond(Request.new(method: "GET", path: "/api/lan", query: {},
-                                   headers: { "host" => "127.0.0.1:#{off.port}" }, body: ""))
+    off = Harness::UI::Server.new(app: @app, port: 0, token: @token, listen_lan: false)
+    headers = { "host" => "127.0.0.1:#{off.port}", "x-harness-token" => @token, "origin" => "http://127.0.0.1:#{off.port}",
+                "content-type" => "application/json" }
+    body = off.respond(Request.new(method: "GET", path: "/api/lan", query: {}, headers: headers, body: ""))
     assert_equal({ "on" => false }, JSON.parse(body.body))
+    bad = off.respond(Request.new(method: "POST", path: "/api/lan/start", query: {}, headers: headers, body: '{"ip":"8.8.8.8"}'))
+    assert_equal 400, bad.status, "public IPs are refused"
+    started = off.respond(Request.new(method: "POST", path: "/api/lan/start", query: {}, headers: headers, body: JSON.generate({ "ip" => IP })))
+    assert_equal 200, started.status
+    assert_equal [true, "http://#{IP}:#{off.port}/"], JSON.parse(started.body).values_at("on", "url")
     off.stop
 
     view = JSON.parse(local("GET", "/api/lan").body)

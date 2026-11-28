@@ -48,8 +48,10 @@ module Harness
         @log = log
         @server = TCPServer.new(HOST, port)
         @port = @server.addr[1]
+        @listen_lan = listen_lan
+        @lan_mutex = Mutex.new
         @lan = lan && Lan.new(ip: lan.ip, port: @port)
-        @lan_server = @lan && listen_lan ? TCPServer.new(@lan.ip, @port) : nil
+        @lan_server = @lan && @listen_lan ? TCPServer.new(@lan.ip, @port) : nil
         @threads = []
       end
 
@@ -125,6 +127,7 @@ module Harness
       def lan_route(request)
         case [request.method, request.path]
         when ["GET", "/api/lan"] then Response.json(@lan ? @lan.to_json_hash : { "on" => false })
+        when ["POST", "/api/lan/start"] then start_lan(request)
         when ["POST", "/api/lan/code"]
           return Response.error(409, "LAN mode is off") unless @lan&.on?
 
@@ -134,6 +137,31 @@ module Harness
           stop_lan
           Response.json({ "on" => false })
         end
+      end
+
+      # Turn LAN mode on from this computer's browser (I15: private IPv4 only, never every interface, never saved).
+      # @return [Response]
+      def start_lan(request)
+        @lan_mutex.synchronize do
+          return Response.json(@lan.to_json_hash) if @lan&.on?
+
+          data = request.json
+          choice = data.is_a?(Hash) && !data["ip"].to_s.strip.empty? ? data["ip"].to_s.strip : nil
+          ip = choice || Lan.detect
+          return Response.error(400, "this computer has no private network address (10.x, 172.16-31.x or 192.168.x)") unless ip
+
+          lan = Lan.new(ip: ip, port: @port)
+          if @listen_lan
+            @lan_server = TCPServer.new(lan.ip, @port)
+            @lan_loop = Thread.new { accept(@lan_server, :lan) }
+          end
+          @lan = lan
+          Response.json(@lan.to_json_hash)
+        end
+      rescue ConfigError => e
+        Response.error(400, e.message)
+      rescue SystemCallError => e
+        Response.error(400, "cannot listen on #{ip}:#{@port} (#{e.message})")
       end
 
       # A request that came in on the LAN address.

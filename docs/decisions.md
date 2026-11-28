@@ -1150,3 +1150,15 @@ so they never saw it.
   `used / total ctx` meter, choosing **Compact chat** in the chat menu, or typing `/compact`. It summarizes prior turns
   into `chat["summary"]`, appends a quiet note, updates `Conversation#fit` to send the summary instead of compacted
   turns, and drops the live context meter immediately.
+
+## Figma instance links, per-corner radii, and token status (0.1.86)
+
+- **Component instance node IDs.** `Figma::Link.from` now accepts instance IDs (`I1:2;3:4`) in addition to top-level
+  frame IDs (`1:2`), while keeping `MAX_OUTLINE_CHARS = 5000` to protect small-context local models.
+- **Per-corner radii in outlines.** `Figma::Outline.radius` now emits `rectangleCornerRadii` when `cornerRadius` is
+  absent.
+- **Figma status in Settings → Models.** `GET /api/settings` exposes boolean presence of `figmaTokenEnv` (never the
+  value, I12) so users can see upfront whether Figma links are ready.
+- **Visual Phone (LAN mode) toggle.** Added `POST /api/lan/start` (localhost-only, private IPv4 only, never persisted)
+  and a **Phone (LAN mode)** card in **Settings → How runs work** so users can turn LAN sharing on and off from the UI
+  without restarting from the CLI.

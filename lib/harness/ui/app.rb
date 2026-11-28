@@ -483,6 +483,7 @@ module Harness
           "modes" => Modes::ALL.map { |id, (label, text, _)| { "id" => id, "label" => label, "text" => text } },
           "first" => cfg.fetch("roles", {}).fetch("implementer", "default"), "second" => Modes.second(cfg),
           "secondRoles" => Modes::SECOND_ROLES, "runMode" => cfg.fetch("mode", "pipeline"),
+          "figma" => { "env" => figma_env = cfg.fetch("figmaTokenEnv", "FIGMA_TOKEN"), "set" => !@env[figma_env].to_s.empty? },
           "profiles" => cfg.fetch("profiles", {}).map { |name, p| { "profile" => name, "model" => p["model"], "baseUrl" => p["baseUrl"] } } }
       end
 
