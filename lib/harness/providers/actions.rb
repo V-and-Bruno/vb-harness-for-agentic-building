@@ -19,7 +19,8 @@ module Harness
       TOOL_ENV = /\A(?:OLLAMA|LMS|LMSTUDIO|LM_STUDIO)_/i
       LIST = {
         "lmstudio" => { "server_start" => [%w[server start], false, 60], "ls" => [%w[ls --json], false, 30],
-                        "load" => [%w[load -y], true, 600], "ps" => [%w[ps], false, 30] },
+                        "load" => [%w[load -y], true, 600], "unload_all" => [%w[unload --all], false, 30],
+                        "ps" => [%w[ps], false, 30] },
         "ollama" => { "list" => [%w[list], false, 30], "pull" => [%w[pull], true, 3600], "ps" => [%w[ps], false, 30] }
       }.freeze
 

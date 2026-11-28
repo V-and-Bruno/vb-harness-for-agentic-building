@@ -91,6 +91,20 @@ module Harness
         { "images" => caps&.images == "native", "tools" => caps&.tool_calls == "native" }
       end
 
+      # @param choice [Hash, nil] {"profile", "model"}
+      # @return [Integer, nil]
+      def context_tokens(choice) = capabilities({ "model" => choice })&.context_tokens
+
+      # Estimated tokens currently used by a chat's messages.
+      # @param chat [Hash]
+      # @return [Integer]
+      def used_tokens(chat)
+        turns = Array(chat["messages"]).select { |m| %w[user assistant].include?(m["role"]) }
+        turns.sum do |m|
+          Model::Tokens.estimate("#{m['content']}#{m['design']}") + Model::Tokens::MESSAGE_OVERHEAD + (Array(m["images"]).size * IMAGE_TOKENS)
+        end
+      end
+
       # @param chat [Hash]
       # @return [Boolean] whether the chosen model can call tools
       def uses_tools?(chat) = capabilities(chat)&.tool_calls == "native"

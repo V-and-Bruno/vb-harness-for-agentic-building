@@ -201,7 +201,7 @@ class GuardrailsTest < Minitest::Test
 
   def test_i4_provider_actions_are_a_fixed_list_with_no_remote_writes
     actions = Harness::Providers::Actions::LIST
-    assert_equal({ "lmstudio" => %w[load ls ps server_start], "ollama" => %w[list ps pull] }, actions.transform_values { |a| a.keys.sort })
+    assert_equal({ "lmstudio" => %w[load ls ps server_start unload_all], "ollama" => %w[list ps pull] }, actions.transform_values { |a| a.keys.sort })
     args = actions.values.flat_map { |a| a.values.flat_map(&:first) }
     refute(args.any? { |a| a.match?(/push|rm|delete|cp|create|serve\z|run/) }, "no push, delete or run subcommands")
     ["x; rm -rf /", "a b", "$(id)", "x" * 201, "", "../model"].each do |bad|
