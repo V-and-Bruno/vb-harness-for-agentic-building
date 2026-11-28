@@ -293,6 +293,27 @@ data: [DONE]
     assert_equal "Earlier: they talked about prices.", get("/api/chats/#{id}").json.dig("summary", "text")
   end
 
+  def test_manual_compact_summarizes_the_chat_and_reduces_context_usage
+    @model = Fake.new do |body, _n|
+      if body["messages"].first["content"].start_with?("You summarize")
+        sse_reply({ "content" => "Short recap." })
+      else
+        sse_reply({ "content" => "ok" })
+      end
+    end
+    start(config: RR.raw_config(@model.base_url))
+    id = post("/api/chats", {}).json["id"]
+    stream = post("/api/chats/#{id}/send", { "text" => "Long discussion #{'word ' * 200}", "mode" => "chat" }).json["stream"]
+    get("/api/streams/#{stream}")
+    before = get("/api/context?profile=default&model=test-model&chat=#{id}").json["used"]
+    compacted = post("/api/chats/#{id}/compact", {})
+    assert_equal 200, compacted.status, compacted.body
+    assert_equal "Short recap.", compacted.json.dig("summary", "text")
+    after = get("/api/context?profile=default&model=test-model&chat=#{id}").json["used"]
+    assert_operator after, :<, before, "compacting frees estimated context"
+    assert_equal 400, post("/api/chats/#{id}/compact", {}).status, "nothing new to compact"
+  end
+
   def test_a_build_streams_its_events_replays_from_a_seq_and_shows_the_report
     task = F.task("T1", "Double the price", modify: ["src/lib/price.ts"])
     @model = F.server({ "plan" => [F.plan_reply([task], questions: [{ "text" => "Which currency?", "blocking" => true }]),

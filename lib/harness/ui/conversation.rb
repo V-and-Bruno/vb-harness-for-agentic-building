@@ -95,13 +95,48 @@ module Harness
       # @return [Integer, nil]
       def context_tokens(choice) = capabilities({ "model" => choice })&.context_tokens
 
-      # Estimated tokens currently used by a chat's messages.
+      # Estimated tokens currently used by a chat's active (uncompacted) messages plus any saved summary.
       # @param chat [Hash]
       # @return [Integer]
       def used_tokens(chat)
-        turns = Array(chat["messages"]).select { |m| %w[user assistant].include?(m["role"]) }
-        turns.sum do |m|
+        cached = chat["summary"]
+        upto = cached.is_a?(Hash) && cached["upTo"].is_a?(Integer) ? cached["upTo"] : -1
+        turns = Array(chat["messages"]).each_with_index.select { |m, i| i > upto && %w[user assistant].include?(m["role"]) }
+        total = turns.sum do |m, _|
           Model::Tokens.estimate("#{m['content']}#{m['design']}") + Model::Tokens::MESSAGE_OVERHEAD + (Array(m["images"]).size * IMAGE_TOKENS)
+        end
+        total += Model::Tokens.estimate(cached["text"].to_s) + Model::Tokens::MESSAGE_OVERHEAD if upto >= 0 && cached["text"]
+        total
+      end
+
+      # Compact the conversation on demand: summarize all turns so far into chat["summary"] and free context.
+      # @param chat_id [String]
+      # @return [Hash] the updated chat
+      # @raise [ParseError, ModelUnavailableError]
+      def compact(chat_id)
+        chat = @chats.get(chat_id)
+        cached = chat["summary"]
+        prev_upto = cached.is_a?(Hash) && cached["upTo"].is_a?(Integer) ? cached["upTo"] : -1
+        turns = Array(chat["messages"]).each_with_index.select { |m, i| i > prev_upto && %w[user assistant].include?(m["role"]) }
+        raise ParseError, "nothing new to compact yet" if turns.empty?
+
+        profile, model = choice(chat)
+        parts = []
+        parts << "Previous summary:\n#{cached['text']}" if prev_upto >= 0 && !cached["text"].to_s.empty?
+        parts.concat(turns.map { |m, _| "#{m['role']}: #{m['content']}" })
+        transcript = parts.join("\n\n")
+        prompt = [{ "role" => "system", "content" => Prompts.render("chat_summary") },
+                  { "role" => "user", "content" => Untrusted.fence(transcript[-(SUMMARY_TOKENS * 20)..] || transcript) }]
+        text = +""
+        @stream.call(profile: profile, model: model, messages: prompt, max_tokens: SUMMARY_TOKENS) do |piece|
+          text << piece.text if piece.kind == "text"
+        end
+        raise ModelUnavailableError, "the model returned an empty summary" if text.strip.empty?
+
+        upto = turns.last[1]
+        @chats.update(chat_id) do |c|
+          c["summary"] = { "upTo" => upto, "text" => text.strip }
+          c["messages"] << { "role" => "note", "content" => "Compacted earlier messages into a summary to free context." }
         end
       end
 
@@ -291,7 +326,9 @@ module Harness
         context = @probe.call(profile).context_tokens
         budget = context - profile.max_output_tokens - Model::Tokens.estimate(system) - SUMMARY_TOKENS
         budget -= (context * TOOL_SHARE).to_i if reads
-        turns = chat["messages"].each_with_index.select { |m, _| %w[user assistant].include?(m["role"]) }
+        cached = chat["summary"]
+        compacted_upto = cached.is_a?(Hash) && cached["upTo"].is_a?(Integer) ? cached["upTo"] : -1
+        turns = chat["messages"].each_with_index.select { |m, i| i > compacted_upto && %w[user assistant].include?(m["role"]) }
         kept = []
         used = 0
         turns.reverse_each do |m, i|
@@ -303,7 +340,11 @@ module Harness
         end
         older = turns.take(turns.size - kept.size)
         out = [{ "role" => "system", "content" => system }]
-        out << { "role" => "system", "content" => "Summary of the earlier conversation:\n#{summary(chat, older, profile)}" } unless older.empty?
+        if !older.empty?
+          out << { "role" => "system", "content" => "Summary of the earlier conversation:\n#{summary(chat, older, profile)}" }
+        elsif compacted_upto >= 0 && !cached["text"].to_s.empty?
+          out << { "role" => "system", "content" => "Summary of the earlier conversation:\n#{cached['text']}" }
+        end
         sees = kept.any? { |m, _| m["images"] } && sees_images?(chat)
         out + kept.map { |m, _| { "role" => m["role"], "content" => content(m, sees) } }
       end

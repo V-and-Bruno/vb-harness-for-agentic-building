@@ -101,7 +101,7 @@ module Harness
         ["POST", %r{\A/api/runs/([\w-]+)/fix\z}, :run_fix],
         ["GET", %r{\A/api/previews\z}, :previews], ["POST", %r{\A/api/previews/(start|stop)\z}, :preview_post],
         ["POST", %r{\A/api/chats\z}, :chat_create], ["GET", %r{\A/api/chats/([\w-]+)\z}, :chat_get],
-        ["POST", %r{\A/api/chats/([\w-]+)/(rename|delete|model|send)\z}, :chat_action],
+        ["POST", %r{\A/api/chats/([\w-]+)/(rename|delete|model|send|compact)\z}, :chat_action],
         ["GET", %r{\A/api/streams/(\h{16})\z}, :stream], ["POST", %r{\A/api/streams/(\h{16})/stop\z}, :stream_stop],
         ["GET", %r{\A/api/runs/([\w-]+)/events\z}, :run_events], ["GET", %r{\A/api/runs/([\w-]+)/report\z}, :run_report],
         ["POST", %r{\A/api/runs/([\w-]+)/answer\z}, :run_answer], ["POST", %r{\A/api/runs/([\w-]+)/stop\z}, :run_stop],
@@ -404,6 +404,9 @@ module Harness
             c["messages"] << { "role" => "note", "content" => "Model switched to #{choice['profile']} · #{choice['model']}" } if switched
           end
           Response.json(chat)
+        when "compact"
+          config!
+          Response.json(@conversation.compact(id))
         else send_message(id, data)
         end
       end
