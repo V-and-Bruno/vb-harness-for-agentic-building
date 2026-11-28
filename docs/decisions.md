@@ -1086,3 +1086,17 @@ so they never saw it.
   send state, and a vanilla SVG arrow-to-stop morph while streaming. Loading stages (waiting/thinking in Chat, active
   build stage in `.nowbar`, scanning/probing models, setup checks, and preview startup) use a zero-dependency 3×3
   orbit lattice loader with live stopwatch and done/error marks, respecting `prefers-reduced-motion`.
+
+## Under-30s first prompt and non-invasive local server connect (0.1.80)
+
+- **Instant connect with background probing.** `POST /api/providers/use` accepts `"async": true`, writes `config.json`
+  and unlocks the prompt bar immediately, then probes model capabilities in a background thread exposed via
+  `GET /api/probe` and `GET /api/state`. Synchronous callers keep the existing response shape.
+- **Explicit local `:8080` button, never an unsolicited scan.** Users running `llama-server` or another OpenAI-compatible
+  server on `127.0.0.1:8080` get a one-click **Check localhost:8080** button on Welcome and in Settings → Models; no
+  extra port is probed unless clicked.
+- **One-click LM Studio start & load.** When LM Studio's CLI is installed and the server is stopped, Welcome offers
+  **Start LM Studio & load** to start the server, pick the first downloaded chat model, load it, and connect.
+- **Prompt-first landing and `Enter` to send.** Once a model is connected, the home view focuses the prompt bar with
+  quick starter chips (Demo, New project, Link a folder). `Enter` sends (`Shift+Enter` for a new line), with a setting
+  in Settings → How runs work for anyone who prefers `Ctrl+Enter`.

@@ -438,6 +438,19 @@ end
     custom = post("/api/providers/custom", { "baseUrl" => @lms.base_url, "keyEnv" => "sk-123" })
     assert_equal 400, custom.status, "a key typed where the env var name goes is refused"
     assert_equal 400, post("/api/providers/use", { "kind" => "custom", "baseUrl" => "file:///etc", "model" => "m" }).status
+    async_use = post("/api/providers/use", { "kind" => "ollama", "model" => "coder:7b", "async" => true }).json
+    assert_equal ["probing", "ollama", "coder:7b"], async_use.values_at("status", "profile", "model")
+    probed = nil
+    Timeout.timeout(10) do
+      loop do
+        probed = get("/api/probe").json
+        break if probed["status"] != "probing"
+
+        sleep 0.05
+      end
+    end
+    assert_equal "done", probed["status"]
+    assert_match(/context/, probed["summary"])
   end
 
   # Try the demo: a whole build by a scripted model, in a chat like any build, with no config of the user's.
