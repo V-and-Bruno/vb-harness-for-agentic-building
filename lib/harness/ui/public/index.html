@@ -31,7 +31,6 @@
         <h1 id="view-title" class="title">VB Harness</h1>
         <span id="view-sub" class="sub"></span>
         <span class="grow"></span>
-        <label id="model-box" class="chip model-chip"><span id="chip-dot" class="dot ok"></span><select id="model-picker" aria-label="Model"></select><span data-icon="down"></span></label>
         <div class="menu-wrap">
           <button id="chat-menu" class="btn ghost icon-only" type="button" aria-label="Chat actions" aria-haspopup="menu" aria-expanded="false"><span data-icon="more"></span></button>
           <div id="chat-menu-list" class="menu" role="menu" hidden>
@@ -45,6 +44,7 @@
       <section id="project-notice" class="project-notice" hidden aria-live="polite"></section>
       <footer id="composer-wrap" class="composer-wrap">
         <div id="composer" class="composer">
+          <div id="effort-menu" class="pb-menu" role="dialog" aria-label="Build speed and carefulness" hidden></div>
           <div id="pictures" class="pictures" hidden></div>
           <textarea id="input" rows="1" placeholder="Ask anything: plan a feature, compare approaches…" aria-label="Message"></textarea>
           <div class="composer-row">
@@ -52,6 +52,8 @@
               <button type="button" data-mode="chat" class="on" role="radio" aria-checked="true"><span data-icon="chat"></span>Chat</button>
               <button type="button" data-mode="build" role="radio" aria-checked="false"><span data-icon="build"></span>Build</button>
             </div>
+            <label id="model-box" class="pb-pick model-chip" hidden><span id="chip-dot" class="dot ok"></span><select id="model-picker" aria-label="Model"></select><span data-icon="down"></span></label>
+            <button id="effort-btn" class="pb-pick" type="button" hidden aria-haspopup="dialog" aria-expanded="false" title="Build speed vs. thoroughness"><span data-icon="spark"></span><span id="effort-label">Balanced</span></button>
             <div id="project-box" class="project-box" hidden>
               <label class="project-chip"><span data-icon="folder"></span><select id="project-picker" aria-label="Project"></select><span id="project-state" class="pstate"></span></label>
               <button id="project-add" class="btn ghost sm" type="button"><span data-icon="plus"></span>Add project</button>

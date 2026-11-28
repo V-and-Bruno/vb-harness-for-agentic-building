@@ -1112,3 +1112,11 @@ so they never saw it.
 - **Starter templates, auto-checks on Link, and one-click `git init`.** New projects offer Astro, Next.js, Vite +
   React, or a zero-download Blank HTML/JS starter. Linking a folder with suggested checks can enable them in one step,
   and non-git folders offer a confirmed **Initialize Git & link** action.
+
+## Inline prompt bar controls and local-model error recovery (0.1.82)
+
+- **Inline Model and Build Speed/Carefulness controls.** Moved the model picker into the prompt bar toolbar and added
+  a floating 3-step Build Speed popover (**Quick / Balanced / Careful**) right in the prompt bar so users can trade
+  speed vs. thoroughness per build without leaving the chat. `GET /api/state` now includes `mode`.
+- **One-click recovery on local-model errors.** When a local model is unreachable, times out, or hits context/thinking
+  limits, Chat errors and failed build cards offer direct **Open Models** or **Retry in Quick mode** actions.
