@@ -37,6 +37,7 @@
           <button id="chat-menu" class="btn ghost icon-only" type="button" aria-label="Chat actions" aria-haspopup="menu" aria-expanded="false"><span data-icon="more"></span></button>
           <div id="chat-menu-list" class="menu" role="menu" hidden>
             <button id="compact-chat" type="button" role="menuitem"><span data-icon="spark"></span>Compact chat</button>
+            <button id="clear-chat" type="button" role="menuitem"><span data-icon="refresh"></span>Clear chat</button>
             <button id="rename-chat" type="button" role="menuitem"><span data-icon="note"></span>Rename</button>
             <button id="delete-chat" type="button" role="menuitem" class="danger"><span data-icon="x"></span>Delete chat</button>
           </div>
@@ -57,18 +58,20 @@
             </div>
             <label id="model-box" class="pb-pick model-chip" hidden><span id="chip-dot" class="dot ok"></span><select id="model-picker" aria-label="Model"></select><span data-icon="down"></span></label>
             <button id="effort-btn" class="pb-pick" type="button" hidden aria-haspopup="dialog" aria-expanded="false" title="Build speed vs. thoroughness"><span data-icon="spark"></span><span id="effort-label">Balanced</span></button>
-            <div id="project-box" class="project-box" hidden>
-              <label class="project-chip"><span data-icon="folder"></span><select id="project-picker" aria-label="Project"></select><span id="project-state" class="pstate"></span></label>
-              <button id="project-add" class="btn ghost sm" type="button"><span data-icon="plus"></span>Add project</button>
-              <button id="project-preview" class="btn ghost sm" type="button" hidden><span data-icon="play"></span>Preview</button>
-            </div>
             <label id="reads-box" class="project-chip" hidden title="Let Chat look through a project's files (only files git tracks; nothing is changed)"><span data-icon="folder"></span><select id="reads-picker" aria-label="Project Chat may read"></select></label>
-            <button id="picture-add" class="btn ghost sm" type="button" hidden title="Attach a picture (or paste one)"><span data-icon="plus"></span>Picture</button>
+            <button id="picture-add" class="btn ghost sm" type="button" hidden data-tip="Attach a picture (or paste one)"><span data-icon="plus"></span>Picture</button>
             <input id="picture-file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
             <span class="grow"></span>
             <span id="send-hint" class="kbd"></span>
             <button id="stop" class="btn sm" type="button" hidden><span data-icon="stop"></span>Stop</button>
             <button id="send" class="send" type="button" aria-label="Send"><span data-icon="up"></span><span id="send-label"></span></button>
+          </div>
+          <div id="project-tray" class="project-tray" aria-hidden="true">
+            <div id="project-box" class="project-box">
+              <label class="project-chip"><span data-icon="folder"></span><select id="project-picker" aria-label="Project"></select><span id="project-state" class="pstate"></span></label>
+              <button id="project-add" class="btn ghost sm" type="button"><span data-icon="plus"></span>Add project</button>
+              <button id="project-preview" class="btn ghost sm" type="button" hidden><span data-icon="play"></span>Preview</button>
+            </div>
           </div>
         </div>
         <div id="composer-note" class="composer-note" aria-live="polite"></div>

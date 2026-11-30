@@ -44,8 +44,11 @@ module Harness
     def self.pick_folder(env:)
       argv = if Exec.windows?
                ["powershell", "-NoProfile", "-STA", "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; " \
-                "$d.Description = 'Choose a project folder'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }"]
+                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::EnableVisualStyles(); " \
+                "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; Opacity = 0; ShowInTaskbar = $true; Width = 1; Height = 1; StartPosition = 'CenterScreen' }; " \
+                "$o.Show(); $o.Activate(); " \
+                "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a project folder'; " \
+                "try { if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) } } finally { $o.Dispose() }"]
              elsif RUBY_PLATFORM.include?("darwin")
                ["osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")']
              else

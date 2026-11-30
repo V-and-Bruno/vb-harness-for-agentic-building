@@ -96,6 +96,15 @@ module Harness
       end
 
       # @param id [String]
+      # @return [Hash] the cleared chat (messages and summary emptied; id, title and model kept)
+      def clear(id)
+        update(id) do |c|
+          c["messages"] = []
+          c["summary"] = nil
+        end
+      end
+
+      # @param id [String]
       # @return [void]
       def delete(id)
         get(id)

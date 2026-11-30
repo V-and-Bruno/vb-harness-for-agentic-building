@@ -1162,3 +1162,17 @@ so they never saw it.
 - **Visual Phone (LAN mode) toggle.** Added `POST /api/lan/start` (localhost-only, private IPv4 only, never persisted)
   and a **Phone (LAN mode)** card in **Settings → How runs work** so users can turn LAN sharing on and off from the UI
   without restarting from the CLI.
+
+## `/clear`, Windows folder picker fix, and prompt/build UX polish (0.1.87)
+
+- **Clear chat (`POST /api/chats/:id/clear`).** Added `Chats#clear(id)` and allowed it on paired LAN devices too; clears
+  `messages` and `summary` (resetting context usage to `0`) while preserving chat title and model, and refuses with `409`
+  if a build is currently running. Triggerable via `/clear` in Chat mode or **Clear chat** in the `…` chat menu.
+- **Windows folder picker foreground fix.** `Projects.pick_folder` now passes a `TopMost` owner `Form` with
+  `EnableVisualStyles()` to `FolderBrowserDialog.ShowDialog($o)` so the native picker opens in front of the browser
+  instead of hiding behind it, with an `"Opening…"` state on the **Browse…** button.
+- **Prompt bar & Build card polish.** Added smooth `max-height` transitions for the Build Speed description and the
+  Chat ↔ Build `#project-tray` drawer, a slow conic-gradient border beam on `.composer.is-working` only while streaming
+  or building, a prompt-page architectural mesh background, an opaque custom `[data-tip]` Vision tooltip on `+ Picture`,
+  a friendly `"VB Harness restarted — reload this page to reconnect."` banner on `403 missing or wrong token`, and a
+  calmer Build card (inline borderless sub-steps + green/lavender shield guardrails meter instead of red).
