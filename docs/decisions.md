@@ -1193,3 +1193,9 @@ so they never saw it.
   modified by the model; files are rejected in Build mode.
 - **Vision-model gate for PDFs.** Both the browser UI and `POST /api/chats/:id/send` require a vision-capable model
   (`sees_images?`) for `.pdf` attachments and validate every extracted image through `Conversation.images`.
+
+## 60 FPS HD animated WebP previews for GitHub README (0.1.90)
+
+- **Upgraded README previews to 1280×720 @ 60 fps.** Replaced the 6 fps previews with full 60 fps animated WebPs
+  (`intro-preview.webp` 7.85 MB, `first-run-preview.webp` 7.59 MB, `recording-preview.webp` 6.24 MB), tuned under
+  GitHub's 10 MB animated-image autoplay limit.
