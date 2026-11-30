@@ -8,9 +8,9 @@ make the model smarter: it breaks your request into small tasks, has the model w
 and keeps a change only when your type check, lint, build and tests pass and an independent review can't prove it
 wrong.
 
-[![VB Harness intro video: make free local models ship verified web code, connect LM Studio in one click, choose Quick/Balanced/Careful built-in eval modes, watch isolated worktree checks catch and auto-fix a type error while the evidence gate drops unproven claims, and preview the finished Astro site alongside Phone LAN mode](docs/media/intro-poster.png)](docs/media/intro.mp4)
+[![VB Harness intro video: make free local models ship verified web code, connect LM Studio in one click, choose Quick/Balanced/Careful built-in eval modes, watch isolated worktree checks catch and auto-fix a type error while the evidence gate drops unproven claims, and preview the finished Astro site alongside Phone LAN mode](docs/media/intro-preview.webp)](docs/media/intro.mp4)
 
-*36-second overview (1080p, 120 fps) — click to watch. Also see the [28-second proof-first build walkthrough](docs/media/recording.mp4).*
+*36-second overview (1080p, 120 fps) — click for full-resolution MP4. Also see the [28-second proof-first build walkthrough](docs/media/recording.mp4).*
 
 - **Your checks decide, not the model.** Every change runs your type check, lint, build and tests. A change that
   breaks one goes back to the model with the exact errors, and only a green change is committed.
@@ -46,9 +46,9 @@ decisions.
 You don't need to write code: you describe the website in plain words, a model on your own computer builds it, and
 one click shows it in your browser. Setup takes about 30 minutes, once.
 
-[![First-run walkthrough: connect LM Studio in one click, pick Astro/Next.js/Vite/Blank or Browse for a folder with auto-detected checks, describe your page, start a verified build, and open live preview](docs/media/first-run-poster.png)](docs/media/first-run.mp4)
+[![First-run walkthrough: connect LM Studio in one click, pick Astro/Next.js/Vite/Blank or Browse for a folder with auto-detected checks, describe your page, start a verified build, and open live preview](docs/media/first-run-preview.webp)](docs/media/first-run.mp4)
 
-*Zero to first verified build in 24 seconds (1080p, 120 fps) — click to watch.*
+*Zero to first verified build in 24 seconds (1080p, 120 fps) — click for full-resolution MP4.*
 
 1. **Install LM Studio** from [lmstudio.ai](https://lmstudio.ai/). It runs AI models on your computer.
    Pick a video for the next two steps: a [quick LM Studio setup](https://www.youtube.com/watch?v=396Xg5ZSL80), or

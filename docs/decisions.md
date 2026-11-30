@@ -1182,3 +1182,14 @@ so they never saw it.
 - **Hero intro video & refreshed demos.** Added `docs/media/intro.mp4` (36s, 1080p @ 120 fps) plus refreshed
   `docs/media/first-run.mp4` (24s) and `docs/media/recording.mp4` (28s) with crisp PNG posters, replacing the older
   pre-0.1.79 recordings and large animated WebP previews. Updated `README.md` to open with the intro video.
+
+## Read-only `.csv`, `.xlsx`, and `.pdf` attachments (0.1.89)
+
+- **Deterministic parsing, never left to weak local models.** Added `Harness::UI::Attachments` (pure Ruby RFC-4180 CSV
+  parser, sheet formatter, strict char/row/col budgets, `Untrusted.fence` wrapping, zero new gems/requires) and
+  zero-dependency browser parsers for `.xlsx` (OOXML ZIP via `DecompressionStream("deflate-raw")`) and `.pdf` (stream
+  text + embedded JPEG/Flate image extraction via `DecompressionStream("deflate")`).
+- **Read-only guarantee.** Attached spreadsheets and PDFs are parsed in-memory and never written to the project repo or
+  modified by the model; files are rejected in Build mode.
+- **Vision-model gate for PDFs.** Both the browser UI and `POST /api/chats/:id/send` require a vision-capable model
+  (`sees_images?`) for `.pdf` attachments and validate every extracted image through `Conversation.images`.

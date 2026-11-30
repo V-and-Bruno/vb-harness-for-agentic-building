@@ -103,7 +103,8 @@ module Harness
         upto = cached.is_a?(Hash) && cached["upTo"].is_a?(Integer) ? cached["upTo"] : -1
         turns = Array(chat["messages"]).each_with_index.select { |m, i| i > upto && %w[user assistant].include?(m["role"]) }
         total = turns.sum do |m, _|
-          Model::Tokens.estimate("#{m['content']}#{m['design']}") + Model::Tokens::MESSAGE_OVERHEAD + (Array(m["images"]).size * IMAGE_TOKENS)
+          file_text = Array(m["files"]).map { |f| f["content"].to_s }.join("\n")
+          Model::Tokens.estimate("#{m['content']}#{m['design']}#{file_text}") + Model::Tokens::MESSAGE_OVERHEAD + (Array(m["images"]).size * IMAGE_TOKENS)
         end
         total += Model::Tokens.estimate(cached["text"].to_s) + Model::Tokens::MESSAGE_OVERHEAD if upto >= 0 && cached["text"]
         total
@@ -332,7 +333,8 @@ module Harness
         kept = []
         used = 0
         turns.reverse_each do |m, i|
-          cost = Model::Tokens.estimate("#{m['content']}#{m['design']}") + Model::Tokens::MESSAGE_OVERHEAD + (Array(m["images"]).size * IMAGE_TOKENS)
+          file_text = Array(m["files"]).map { |f| f["content"].to_s }.join("\n")
+          cost = Model::Tokens.estimate("#{m['content']}#{m['design']}#{file_text}") + Model::Tokens::MESSAGE_OVERHEAD + (Array(m["images"]).size * IMAGE_TOKENS)
           break if used + cost > budget && !kept.empty?
 
           kept.unshift([m, i])
@@ -353,7 +355,8 @@ module Harness
       # @param sees [Boolean] whether the model sees pictures (a chat may have switched to one that does not)
       # @return [String, Array<Hash>] text, or text and pictures
       def content(message, sees)
-        text = [message["content"].to_s, message["design"], message["designError"] && "[The design the user linked to could not be read: #{message['designError']}]"].compact.join("\n\n")
+        file_parts = Array(message["files"]).filter_map { |f| f["content"] if f.is_a?(Hash) && f["content"] }
+        text = [message["content"].to_s, *file_parts, message["design"], message["designError"] && "[The design the user linked to could not be read: #{message['designError']}]"].compact.join("\n\n")
         images = Array(message["images"])
         return text if images.empty?
         return "#{text}\n\n#{UNSEEN}".strip unless sees

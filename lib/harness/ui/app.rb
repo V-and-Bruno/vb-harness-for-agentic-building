@@ -23,6 +23,7 @@ require_relative "../providers/detect"
 require_relative "../providers/setup"
 require_relative "../state/reasons"
 require_relative "appearance"
+require_relative "attachments"
 require_relative "builds"
 require_relative "chat_tools"
 require_relative "chats"
@@ -420,11 +421,14 @@ module Harness
         text = data["text"].to_s
         mode = MODES.include?(data["mode"]) ? data["mode"] : "chat"
         images = Conversation.images(data["images"])
+        raw_files = data["files"]
+        has_files = raw_files.is_a?(Array) && !raw_files.empty?
         raise ParseError, "pictures go to Chat: ask for a description there, then build from it" if mode == "build" && !images.empty?
-        raise ParseError, "the message is empty" if text.strip.empty? && images.empty?
+        raise ParseError, "files go to Chat (read-only): inspect them there, then build from a summary" if mode == "build" && has_files
+        raise ParseError, "the message is empty" if text.strip.empty? && images.empty? && !has_files
 
         config!
-        @chats.get(id)
+        chat = @chats.get(id)
         if mode == "build"
           project = projects!.find(data["project"].to_s)
           status = projects!.status(project.path, name: project.name)
@@ -436,10 +440,18 @@ module Harness
           Response.json({ "run" => run })
         else
           reads = data["reads"].nil? ? nil : projects!.find(data["reads"].to_s).name
-          raise ParseError, "this model cannot look things up: it does not call tools" if reads && !@conversation.uses_tools?(@chats.get(id))
-          raise ParseError, "this model cannot see pictures" unless images.empty? || @conversation.sees_images?(@chats.get(id))
+          raise ParseError, "this model cannot look things up: it does not call tools" if reads && !@conversation.uses_tools?(chat)
+          sees = @conversation.sees_images?(chat)
+          raise ParseError, "this model cannot see pictures" unless images.empty? || sees
 
-          @chats.append(id, { "role" => "user", "content" => text, "mode" => "chat", "images" => images.empty? ? nil : images, "reads" => reads }
+          parsed = Attachments.parse(raw_files, sees_images: sees, validate_images: Conversation.method(:images))
+          all_images = Conversation.images(images + parsed["images"])
+          files = parsed["files"]
+
+          @chats.append(id, { "role" => "user", "content" => text, "mode" => "chat",
+                              "images" => all_images.empty? ? nil : all_images,
+                              "files" => files.empty? ? nil : files,
+                              "reads" => reads }
                            .compact.merge(@conversation.design(text)))
           Response.json({ "stream" => @conversation.prepare(id) })
         end
