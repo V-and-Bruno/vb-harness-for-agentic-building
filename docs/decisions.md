@@ -1176,3 +1176,9 @@ so they never saw it.
   or building, a prompt-page architectural mesh background, an opaque custom `[data-tip]` Vision tooltip on `+ Picture`,
   a friendly `"VB Harness restarted — reload this page to reconnect."` banner on `403 missing or wrong token`, and a
   calmer Build card (inline borderless sub-steps + green/lavender shield guardrails meter instead of red).
+
+## 120 FPS intro video and refreshed product walkthroughs (0.1.88)
+
+- **Hero intro video & refreshed demos.** Added `docs/media/intro.mp4` (36s, 1080p @ 120 fps) plus refreshed
+  `docs/media/first-run.mp4` (24s) and `docs/media/recording.mp4` (28s) with crisp PNG posters, replacing the older
+  pre-0.1.79 recordings and large animated WebP previews. Updated `README.md` to open with the intro video.
