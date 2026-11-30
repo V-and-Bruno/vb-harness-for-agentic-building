@@ -8,9 +8,9 @@ make the model smarter: it breaks your request into small tasks, has the model w
 and keeps a change only when your type check, lint, build and tests pass and an independent review can't prove it
 wrong.
 
-[![A screen recording of a build in the app, sped up and labelled: a request for a one-page bakery site is typed into Build mode, the model reads the project and plans four tasks, each task is written on its own branch and passes the type check, the review drops two unproven claims, the finished card reads Built 4 of 4 parts, the report shows what was made in plain words, one commit per task and an open question about missing styles, and the preview shows the plain page that was built](docs/media/recording-preview.webp)](docs/media/recording.mp4)
+[![VB Harness intro video: make free local models ship verified web code, connect LM Studio in one click, choose Quick/Balanced/Careful built-in eval modes, watch isolated worktree checks catch and auto-fix a type error while the evidence gate drops unproven claims, and preview the finished Astro site alongside Phone LAN mode](docs/media/intro-poster.png)](docs/media/intro.mp4)
 
-*A 41-minute build by a local 9B model, sped up to 85 s.*
+*36-second overview (1080p, 120 fps) — click to watch. Also see the [28-second proof-first build walkthrough](docs/media/recording.mp4).*
 
 - **Your checks decide, not the model.** Every change runs your type check, lint, build and tests. A change that
   breaks one goes back to the model with the exact errors, and only a green change is committed.
@@ -46,9 +46,9 @@ decisions.
 You don't need to write code: you describe the website in plain words, a model on your own computer builds it, and
 one click shows it in your browser. Setup takes about 30 minutes, once.
 
-[![A screen recording of a first run on Windows, sped up and labelled: VB Harness is downloaded from GitHub as a ZIP, Smart App Control blocks the double-clicked start file, a terminal in the folder starts the app with ruby exe\harness and the browser opens on it, a local model is connected by its address, a new Astro site is added, a request for a bakery welcome page is typed, the type check and site build pass, and the card reads Built 1 of 1 part, saved on its own branch, followed by the plain page it built](docs/media/first-run-preview.webp)](docs/media/first-run.mp4)
+[![First-run walkthrough: connect LM Studio in one click, pick Astro/Next.js/Vite/Blank or Browse for a folder with auto-detected checks, describe your page, start a verified build, and open live preview](docs/media/first-run-poster.png)](docs/media/first-run.mp4)
 
-*A first run on Windows, from download to a change ready to merge, sped up to 68 s.*
+*Zero to first verified build in 24 seconds (1080p, 120 fps) — click to watch.*
 
 1. **Install LM Studio** from [lmstudio.ai](https://lmstudio.ai/). It runs AI models on your computer.
    Pick a video for the next two steps: a [quick LM Studio setup](https://www.youtube.com/watch?v=396Xg5ZSL80), or
