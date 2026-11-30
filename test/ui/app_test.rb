@@ -76,6 +76,11 @@ class UIAppTest < Minitest::Test
     post("/api/chats/#{id}/send", { "text" => "hello", "mode" => "chat" })
     switched = post("/api/chats/#{id}/model", { "profile" => "default", "model" => "model-b" }).json
     assert_equal "Model switched to default · model-b", switched["messages"].last["content"]
+    cleared = post("/api/chats/#{id}/clear").json
+    assert_empty cleared["messages"]
+    assert_nil cleared["summary"]
+    assert_equal "Pricing", cleared["title"]
+    assert_equal 0, get("/api/context?profile=default&model=model-b&chat=#{id}").json["used"]
     assert_equal 400, post("/api/chats/#{id}/model", { "profile" => "nope", "model" => "x" }).status
     assert_equal [id], get("/api/chats").json.map { |c| c["id"] }
     assert_equal 200, post("/api/chats/#{id}/delete").status
