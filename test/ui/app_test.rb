@@ -579,4 +579,44 @@ end
     assert_equal 400, post("/api/settings", { "second" => "nope" }).status
     assert_equal "careful", get("/api/settings").json["mode"], "changing models leaves the mode alone"
   end
+
+  def test_chat_accepts_read_only_csv_and_xlsx_and_gates_pdf_to_vision_models
+    seen = []
+    @model = Fake.new(models: [{ "id" => "text-only" }]) do |body, _n|
+      seen << body
+      if body["stream"]
+        sse_reply({ "content" => "Parsed!" })
+      elsif Array(body["messages"]&.last&.fetch("content", nil)).any? { |p| p.is_a?(Hash) && p["type"] == "image_url" }
+        Fake.error(400, "images not supported")
+      else
+        Fake.ok("OK")
+      end
+    end
+    start(config: RR.raw_config(@model.base_url))
+    id = post("/api/chats", { "model" => { "profile" => "default", "model" => "text-only" } }).json["id"]
+
+    # CSV and XLSX work on a text-only model and reach the model as read-only fenced tables.
+    csv = { "kind" => "csv", "name" => "menu.csv", "text" => "Item,Price\nBread,5\n" }
+    xlsx = { "kind" => "xlsx", "name" => "hours.xlsx", "sheets" => [{ "name" => "Main", "rows" => [["Day", "Open"], ["Mon", "07:00"]] }] }
+    res = post("/api/chats/#{id}/send", { "text" => "Summarize these", "mode" => "chat", "files" => [csv, xlsx] })
+    assert_equal 200, res.status
+    events = get("/api/streams/#{res.json['stream']}").events
+    assert_equal "done", events.last.first
+    sent = seen.reverse.find { |b| b["stream"] }["messages"].last["content"]
+    assert_includes sent, "| Item | Price |"
+    assert_includes sent, "### Sheet: Main"
+    assert_includes sent, "Read-only parsed attachment"
+
+    # PDF is rejected on a text-only model.
+    png = "data:image/png;base64,#{["\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR"].pack('m0')}"
+    pdf = { "kind" => "pdf", "name" => "brochure.pdf", "pages" => 1, "text" => "Bakery spec", "images" => [png] }
+    rejected = post("/api/chats/#{id}/send", { "text" => "Read this", "mode" => "chat", "files" => [pdf] })
+    assert_equal 400, rejected.status
+    assert_match(/vision-capable model/i, rejected.json["error"])
+
+    # Files are rejected in Build mode.
+    in_build = post("/api/chats/#{id}/send", { "text" => "Build", "mode" => "build", "files" => [csv] })
+    assert_equal 400, in_build.status
+    assert_match(/read-only/i, in_build.json["error"])
+  end
 end
