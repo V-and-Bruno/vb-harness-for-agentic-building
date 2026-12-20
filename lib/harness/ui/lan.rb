@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "securerandom"
@@ -21,7 +21,7 @@ module Harness
       COOKIE = "harness_session"
       SESSION = /\A\h{64}\z/
 
-      attr_reader :ip, :port
+      attr_reader :ip
 
       # @param ip [String] a private IPv4 address of this computer
       # @param port [Integer]
@@ -39,6 +39,14 @@ module Harness
         new_code
       end
 
+      # @return [Integer]
+      def port = @mutex.synchronize { @port }
+
+      # Update the listening port after binding to port 0.
+      # @param port [Integer]
+      # @return [void]
+      def bind_port(port) = @mutex.synchronize { @port = port }
+
       # @param ip [String]
       # @return [Boolean] whether ip is a dotted IPv4 address in 10/8, 172.16/12 or 192.168/16
       def self.private_ipv4?(ip)
@@ -50,13 +58,19 @@ module Harness
       end
 
       # @param addresses [Array<String>] candidate IPv4 addresses (defaults to this computer's)
+      # @return [Array<String>] all private IPv4 addresses detected
+      def self.detect_all(addresses = Socket.ip_address_list.select(&:ipv4?).map(&:ip_address))
+        addresses.select { |a| private_ipv4?(a) }.uniq
+      end
+
+      # @param addresses [Array<String>] candidate IPv4 addresses (defaults to this computer's)
       # @return [String, nil] the first private one
       def self.detect(addresses = Socket.ip_address_list.select(&:ipv4?).map(&:ip_address))
-        addresses.find { |a| private_ipv4?(a) }
+        detect_all(addresses).first
       end
 
       # @return [String] the address to open on the phone
-      def url = "http://#{@ip}:#{@port}/"
+      def url = "http://#{@ip}:#{port}/"
 
       # @return [Boolean] false after stop
       def on? = @mutex.synchronize { @on }
@@ -116,8 +130,10 @@ module Harness
       def to_json_hash
         @mutex.synchronize do
           left = (@expires - @clock.call).ceil
-          { "on" => @on, "url" => url, "code" => @code, "codeSecondsLeft" => left.positive? ? left : 0,
-            "locked" => @failures >= MAX_FAILURES, "devices" => @sessions.size }
+          { "on" => @on, "ip" => @ip, "url" => "http://#{@ip}:#{@port}/", "code" => @code,
+            "codeSecondsLeft" => left.positive? ? left : 0,
+            "locked" => @failures >= MAX_FAILURES, "devices" => @sessions.size,
+            "interfaces" => self.class.detect_all }
         end
       end
 

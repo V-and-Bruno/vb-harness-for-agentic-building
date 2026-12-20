@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -80,11 +80,20 @@ module Harness
           raise
         end
         store.update_run({ "identity" => State::Identity.current(@config), "review" => @config.review, "mode" => @config.mode })
-        request = with_design(store, request)
+        begin
+          request = with_design(store, request)
+        rescue ConfigError
+          remove_worktree(setup.worktree)
+          raise
+        end
         next dry_run_result(store, setup, request, plan_hash) if dry_run
 
         red = Array(store.read_run["baselineFailing"])
-        next red_baseline_stop(store, red, setup.baseline) if @config.require_green_baseline && !red.empty?
+        if @config.require_green_baseline && !red.empty?
+          saved_plan = persist_given_plan(store, plan_hash) if plan_hash
+          remove_worktree(setup.worktree)
+          next red_baseline_stop(store, red, setup.baseline, plan_path: saved_plan)
+        end
 
         client = Run.observe(@client_factory.call(store), setup.events)
         store.update_run({ "planOnly" => plan_only })
@@ -92,7 +101,8 @@ module Harness
         if plan_hash
           # A hand-written plan with its request: the plan is run as given, and the request is still the context
           # the implementer, fixer and reviewers see for exact values (a field run lost it with --from-plan alone).
-          planned(store, setup, client, check_given(setup, client, Plan::PlanParser.parse(plan_hash)), stop: stop)
+          parsed = Plan::PlanParser.parse(plan_hash, root: setup.worktree.root)
+          planned(store, setup, client, check_given(setup, client, parsed, request: request), stop: stop)
         else
           plan_and_run(store, setup, client, request, [], stop: stop)
         end
@@ -119,9 +129,9 @@ module Harness
         end
 
         warnings = State::Identity.check!(run["identity"], State::Identity.current(@config), accept: accept_changes)
+        setup = Run.reattach(config: @config, store: store, parent_env: @env, cache_dir: @cache_dir)
         pairs = Array(run["answers"]) + questions.zip(answers)
         store.update_run({ "answers" => pairs, "questions" => [], "status" => "planning" })
-        setup = Run.reattach(config: @config, store: store, parent_env: @env, cache_dir: @cache_dir)
         identity_changed(store, setup, warnings)
         client = Run.observe(@client_factory.call(store), setup.events)
         plan_and_run(store, setup, client, request_of(store), pairs, stop: stop)
@@ -157,10 +167,10 @@ module Harness
           next plan_and_run(store, setup, client, request_of(store), Array(run["answers"]), stop: stop)
         end
 
-        plan = Plan::PlanParser.parse(JSON.parse(File.read(store.plan_path, encoding: "UTF-8")))
+        plan = Plan::PlanParser.parse(JSON.parse(File.read(store.plan_path, encoding: "UTF-8")), root: setup.worktree.root)
         if %w[planned plan_rejected].include?(status)
           store.update_run({ "planOnly" => false })
-          next planned(store, setup, client, check_given(setup, client, plan), stop: stop)
+          next planned(store, setup, client, check_given(setup, client, plan, request: store.read_request), stop: stop)
         end
 
         execute(store, setup, client, plan, resume: true, stop: stop)
@@ -180,41 +190,43 @@ module Harness
     # requireGreenBaseline: the run stops after intake, before any model call, and says which gates were red and,
     # for each, the first problem it reported, in words a newcomer can act on.
     # @return [Result]
-    def red_baseline_stop(store, red, baseline = {})
+    def red_baseline_stop(store, red, baseline = {}, plan_path: nil)
       lines = red.map do |g|
         first = baseline[g]&.diagnostics&.first
         where = first&.file ? "#{first.file}#{first.line ? ":#{first.line}" : ''}: " : ""
         "- #{g}: #{where}#{first&.message.to_s.lines.map(&:strip).reject(&:empty?).first.to_s[0, 200]}"
       end
+      plan_note = plan_path ? "\nYour plan was saved to #{plan_path}." : ""
       message = "Your project's own checks already fail before any change, so this careful run stops here " \
-                "(requireGreenBaseline):\n#{lines.join("\n")}\nFix them in the project, or choose Balanced " \
+                "(requireGreenBaseline):\n#{lines.join("\n")}#{plan_note}\nFix them in the project, or choose Balanced " \
                 "(Settings → How runs work): it builds anyway and judges each task only on new problems."
       store.update_run({ "status" => "failed", "exitCode" => 2, "error" => message })
       Result.new(run_id: store.run_id, status: "failed", exit_code: 2, outcome: nil, questions: [], issues: [],
-                 plan_path: nil, error: message)
+                 plan_path: plan_path, error: message)
     end
 
     # Plan with the model, then go on as planned. A planner that never produced a usable plan ends the run "failed"
     # with the reason, so status, the report and --json say what happened instead of leaving it "planning".
     # @return [Result]
     def plan_and_run(store, setup, client, request, answers, stop: nil)
-      result = plan_with_model(setup, client, request, answers)
-      planned(store, setup, client, result, stop: stop)
+      result, map = plan_with_model(setup, client, request, answers)
+      planned(store, setup, client, result, stop: stop, map: map)
     rescue ModelOutputError => e
-      message = "planning failed: #{e.message}"[0, 500]
+      message = "planning failed: #{e.message}. Check your planner model/profile, simplify the request, or pass --from-plan."[0, 500]
       store.update_run({ "status" => "failed", "exitCode" => 1, "error" => message })
       Result.new(run_id: store.run_id, status: "failed", exit_code: 1, outcome: nil, questions: [], issues: [],
                  plan_path: nil, error: message)
     end
 
-    # @return [Plan::Planner::Result]
+    # @return [Array(Plan::Planner::Result, Repo::Map)]
     def plan_with_model(setup, client, request, answers)
       findings = if @config.mode == "agent" && @config.agent.investigate
                    Agent::Investigator.call(client: client, config: @config, setup: setup, request: request)
                  end
-      Plan::Planner.new(client: client, config: @config, events: setup.events, cache_dir: @cache_dir)
-                   .call(request: request, root: setup.worktree.root, stack: setup.stack, answers: answers,
-                         unavailable: Plan::Checks.unavailable(setup.baseline), findings: findings)
+      planner = Plan::Planner.new(client: client, config: @config, events: setup.events, cache_dir: @cache_dir)
+      result = planner.call(request: request, root: setup.worktree.root, stack: setup.stack, answers: answers,
+                            unavailable: Plan::Checks.unavailable(setup.baseline), findings: findings)
+      [result, planner.map]
     end
 
     # A dry run: intake and the baseline have run; a given plan is checked too, except against the context budget,
@@ -223,8 +235,8 @@ module Harness
     # with requireGreenBaseline.
     # @return [Result]
     def dry_run_result(store, setup, request, plan_hash)
-      plan = plan_hash && Plan::PlanParser.parse(plan_hash)
-      issues = plan ? check_given(setup, nil, plan, budget: nil).issues : []
+      plan = plan_hash && Plan::PlanParser.parse(plan_hash, root: setup.worktree.root)
+      issues = plan ? check_given(setup, nil, plan, budget: nil, request: request).issues : []
       store.write_request(request) if request
       red = Array(store.read_run["baselineFailing"])
       found = {
@@ -251,8 +263,9 @@ module Harness
     # A plan from a file (or edited after --plan-only) is checked like a planner's, without replanning.
     # @param budget [Integer, nil, false] the implementer's context budget; false (the default) asks the model's
     #   profile for it, nil skips that check (a dry run calls no model)
+    # @param request [String, nil] optional request text so uncovered named paths are checked
     # @return [Plan::Planner::Result]
-    def check_given(setup, client, plan, budget: false)
+    def check_given(setup, client, plan, budget: false, request: nil)
       if budget == false
         impl_system = Prompts.render("implement_system", rules: Prompts.render("edit_rules", files: "", tests: [], deletes: [], rewrite_bytes: @config.limits.whole_file_rewrite_max_bytes))
         budget = Task::Gather.budget(client: client, config: @config, role: :implementer, system: impl_system,
@@ -261,7 +274,7 @@ module Harness
       issues = Plan::Checks.run(plan, root: setup.worktree.root, max_files: @config.limits.max_files_per_task,
                                       protected: setup.stack.protected_paths, gates: setup.stack.gates.keys, budget: budget,
                                       unavailable: Plan::Checks.unavailable(setup.baseline),
-                                      test_gates: Plan::Checks.test_gates(setup.stack))
+                                      test_gates: Plan::Checks.test_gates(setup.stack), request: request)
       issues.each do |i|
         setup.events.emit(stage: "plan.check", kind: "rejected", task: i.task, reason: i.reason, detail: i.message[0, 300])
       end
@@ -270,12 +283,13 @@ module Harness
 
     # After planning: stop on problems, on blocking questions or for --plan-only; otherwise run the tasks.
     # @return [Result]
-    def planned(store, setup, client, result, stop: nil)
+    def planned(store, setup, client, result, stop: nil, map: nil)
       State.write_json(store.plan_path, result.plan.to_json_hash)
       unless result.issues.empty?
-        store.update_run({ "status" => "plan_rejected", "exitCode" => 1 })
+        message = "plan rejected (#{result.issues.size} problem(s)); edit #{store.plan_path} and run harness resume #{store.run_id}"
+        store.update_run({ "status" => "plan_rejected", "exitCode" => 1, "error" => message })
         return Result.new(run_id: store.run_id, status: "plan_rejected", exit_code: 1, outcome: nil, questions: [],
-                          issues: result.issues, plan_path: store.plan_path)
+                          issues: result.issues, plan_path: store.plan_path, error: message)
       end
 
       blocking = result.plan.questions.select(&:blocking).map(&:text)
@@ -291,12 +305,12 @@ module Harness
                           plan_path: store.plan_path)
       end
 
-      execute(store, setup, client, result.plan, resume: false, stop: stop)
+      execute(store, setup, client, result.plan, resume: false, stop: stop, map: map)
     end
 
     # @return [Result]
-    def execute(store, setup, client, plan, resume:, stop: nil)
-      outcome = Run.new(config: @config, client: client, setup: setup, cache_dir: @cache_dir, stop: stop)
+    def execute(store, setup, client, plan, resume:, stop: nil, map: nil)
+      outcome = Run.new(config: @config, client: client, setup: setup, cache_dir: @cache_dir, stop: stop, map: map)
                    .execute(plan, resume: resume)
       Result.new(run_id: store.run_id, status: store.read_run["status"], exit_code: outcome.exit_code, outcome: outcome,
                  questions: [], issues: [], plan_path: store.plan_path)
@@ -317,12 +331,31 @@ module Harness
     # @return [State::RunStore]
     # @raise [ConfigError]
     def store_for(run_id)
-      raise ConfigError, "run id #{run_id.inspect}: expected letters, digits, - or _" unless run_id.to_s.match?(Repo::Worktree::RUN_ID)
+      unless run_id.to_s.match?(Repo::Worktree::RUN_ID)
+        raise ConfigError, "run id #{run_id.inspect}: expected 1-64 characters starting with a letter or digit (letters, digits, - or _)"
+      end
 
       store = State::RunStore.new(runs_dir: @runs_dir, run_id: run_id)
       raise ConfigError, "no run #{run_id} under #{File.basename(@runs_dir)}/" unless store.exist?
 
       store
+    end
+
+    # @return [String, nil] path where the given plan was persisted
+    def persist_given_plan(store, plan_hash)
+      data = Plan::PlanParser.parse(plan_hash).to_json_hash
+      State.write_json(store.plan_path, data)
+      store.plan_path
+    rescue ParseError
+      State.write_json(store.plan_path, plan_hash)
+      store.plan_path
+    end
+
+    # @return [void]
+    def remove_worktree(worktree)
+      worktree.remove(force: true)
+    rescue GitError
+      nil
     end
 
     # @return [Result]
@@ -335,7 +368,7 @@ module Harness
 
       Figma::Designs.new(env: @env, token_env: @config.figma_token_env, http: @figma_http).expand(request)
     rescue ConfigError => e
-      store.update_run({ "status" => "failed", "exitCode" => 1, "error" => e.message })
+      store.update_run({ "status" => "failed", "exitCode" => 1, "error" => e.message, "stage" => "intake" })
       raise
     end
 

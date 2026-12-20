@@ -1,11 +1,14 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
+require "set"
 require_relative "../agent/toolbox"
 require_relative "../errors"
+require_relative "../repo/filters"
 require_relative "../repo/git"
+require_relative "../repo/paths"
 require_relative "../untrusted"
 
 module Harness
@@ -37,9 +40,11 @@ module Harness
       # @param room [Integer] characters of results that fit the conversation
       # @raise [GitError] when git cannot list the project's files
       def initialize(root:, stack:, settings:, git:, room:)
-        tracked = git.run(%w[ls-files -z --cached], chdir: root).split("\0").map { |f| f.dup.force_encoding(Encoding::UTF_8).scrub }
-        @toolbox = Agent::Toolbox.new(root: root, protected: (stack&.protected_paths || []).reject { |p| lockfile?(p) } + SECRETS,
-                                      stack: stack, settings: settings, visible: tracked)
+        @root = File.realpath(root)
+        @tracked = git.run(%w[ls-files -z --cached], chdir: root).split("\0").map { |f| f.dup.force_encoding(Encoding::UTF_8).scrub }.sort
+        @tracked_set = Set.new(@tracked)
+        @protected = (stack&.protected_paths || []).reject { |p| lockfile?(p) } + SECRETS
+        @toolbox = Agent::Toolbox.new(root: root, protected: @protected, stack: stack, settings: settings, visible: @tracked)
         @room = room
         @steps = []
       end
@@ -60,9 +65,14 @@ module Harness
         return refuse(name, "error: there is no tool #{name.to_s[0, 40].inspect} here; Chat only reads") unless NAMES.include?(name)
         return refuse(name, "error: no more reading in this reply; answer with what you have") unless more?
 
-        out = @toolbox.call(name, args)
-        done = @toolbox.calls.last
-        @steps << Step.new(tool: name, target: (args["path"] || args["text"] || args["name"]).to_s[0, 120], ok: done.ok)
+        out, ok = case name
+                  when "search" then run_tracked_tool { search_tracked(args["text"], args["path"]) }
+                  when "find_symbol" then run_tracked_tool { find_symbol_tracked(args["name"]) }
+                  else
+                    res = @toolbox.call(name, args)
+                    [res, @toolbox.calls.last.ok]
+                  end
+        @steps << Step.new(tool: name, target: (args["path"] || args["text"] || args["name"]).to_s[0, 120], ok: ok)
         out = Untrusted.fence("error: this result does not fit; ask for fewer lines, or a narrower search") if out.size > @room
         @room -= out.size
         out
@@ -71,6 +81,80 @@ module Harness
       end
 
       private
+
+      def run_tracked_tool
+        text = yield
+        [Untrusted.fence(text), !text.start_with?("error:")]
+      rescue PathError => e
+        [Untrusted.fence("error: #{e.message}"), false]
+      end
+
+      # Search only git-tracked files (avoids Dir.glob("**/*") over node_modules).
+      def search_tracked(text, path)
+        needle = text.to_s
+        return "error: give the text to search for (at least 2 characters)" if needle.strip.length < 2
+
+        base = path.to_s.strip.empty? ? "" : Repo::Paths.normalize(path.to_s)
+        hits = []
+        tracked_files(base).each do |rel|
+          File.binread(File.join(@root, rel)).force_encoding(Encoding::UTF_8).scrub.each_line.with_index(1) do |line, n|
+            next unless line.include?(needle)
+
+            hits << "#{rel}:#{n}: #{line.chomp[0, 200]}"
+            break if hits.size >= Agent::Toolbox::SEARCH_HITS
+          end
+          break if hits.size >= Agent::Toolbox::SEARCH_HITS
+        end
+        return "no match for #{needle[0, 80].inspect}#{base.empty? ? '' : " in #{base}"}" if hits.empty?
+
+        "#{hits.size}#{hits.size >= Agent::Toolbox::SEARCH_HITS ? '+' : ''} matches:\n#{hits.join("\n")}"
+      end
+
+      def find_symbol_tracked(name)
+        name = name.to_s.strip
+        return "error: give a symbol name" unless name.match?(/\A[A-Za-z_$][\w$]{0,80}\z/)
+
+        pattern = /\b(?:def|class|module|function|const|let|var|type|interface|enum|struct|fn|func)\s+#{Regexp.escape(name)}\b/
+        out = []
+        tracked_files("").each do |rel|
+          File.binread(File.join(@root, rel)).force_encoding(Encoding::UTF_8).scrub.each_line.with_index(1) do |line, n|
+            out << "#{rel}:#{n}: #{line.strip[0, 200]}" if line.match?(pattern)
+          end
+          break if out.size >= 10
+        end
+        out.empty? ? "#{name}: no definition found" : out.first(10).join("\n")
+      end
+
+      def tracked_files(base)
+        start = base.empty? ? @root : Repo::Paths.resolve_in_worktree(@root, base, protected: @protected)
+        return [base].select { |rel| visible_file?(rel, start) } if File.file?(start)
+
+        prefix = base.empty? ? "" : "#{base}/"
+        @tracked.select do |rel|
+          next false unless prefix.empty? || rel.start_with?(prefix)
+          next false if rel.split("/").include?(".git") || generated?(rel) || Repo::Paths.protected?(rel, @protected)
+
+          full = File.join(@root, rel)
+          File.file?(full) && File.size(full) <= Agent::Toolbox::SEARCH_FILE_BYTES && visible_file?(rel, full)
+        end
+      end
+
+      def visible_file?(rel, full)
+        return false unless @tracked_set.include?(rel)
+        return true unless File.symlink?(full) || File.realpath(full) != File.join(@root, rel)
+
+        real = File.realpath(full)
+        return false unless real.start_with?("#{@root}/")
+
+        target = real.delete_prefix("#{@root}/")
+        @tracked_set.include?(target) && !Repo::Paths.protected?(target, @protected)
+      rescue SystemCallError
+        false
+      end
+
+      def generated?(rel)
+        Repo::Filters::GENERATED_DIRS.any? { |d| "#{rel}/".start_with?(d) || rel.include?("/#{d}") }
+      end
 
       # A lockfile is protected from writing; reading it is harmless.
       def lockfile?(pattern) = pattern.match?(/lock/i)

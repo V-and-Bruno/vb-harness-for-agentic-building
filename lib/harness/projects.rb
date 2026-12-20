@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -36,28 +36,46 @@ module Harness
     CREATE_NEXT = ->(name) { ["npx", "--yes", "create-next-app@latest", name, "--ts", "--eslint", "--app", "--no-tailwind", "--src-dir", "--import-alias", "@/*", "--use-npm", "--yes"] }
     CREATE_VITE = ->(name) { ["npm", "create", "vite@latest", name, "--", "--template", "react-ts"] }
     TEMPLATES = %w[astro nextjs vite blank].freeze
+    DEFAULT_GITIGNORE = <<~GITIGNORE
+      node_modules/
+      dist/
+      .next/
+      .astro/
+      .env
+      .env.*
+      !.env.example
+      *.pem
+      *.key
+      .DS_Store
+      Thumbs.db
+    GITIGNORE
 
     # Open the OS's native folder picker dialog (user-initiated, I3). Never browses the disk from the web app.
     # @param env [Hash{String=>String}]
     # @return [String, nil] the chosen folder path, or nil when cancelled
     # @raise [ConfigError] when no native folder picker is available on this platform
     def self.pick_folder(env:)
-      argv = if Exec.windows?
-               ["powershell", "-NoProfile", "-STA", "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::EnableVisualStyles(); " \
-                "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; Opacity = 0; ShowInTaskbar = $true; Width = 1; Height = 1; StartPosition = 'CenterScreen' }; " \
-                "$o.Show(); $o.Activate(); " \
-                "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a project folder'; " \
-                "try { if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) } } finally { $o.Dispose() }"]
-             elsif RUBY_PLATFORM.include?("darwin")
-               ["osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")']
-             else
-               ["zenity", "--file-selection", "--directory", "--title=Choose a project folder"]
-             end
-      r = run_fixed(argv, chdir: Dir.pwd, env: env.to_h, timeout: 120, max_output: 4096)
-      picked = r.stdout.strip
-      picked.empty? ? nil : picked
-    rescue CommandNotFoundError
+      candidates = if Exec.windows?
+                     [["powershell", "-NoProfile", "-STA", "-Command",
+                       "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " \
+                       "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::EnableVisualStyles(); " \
+                       "$o = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; Opacity = 0; ShowInTaskbar = $true; Width = 1; Height = 1; StartPosition = 'CenterScreen' }; " \
+                       "$o.Show(); $o.Activate(); " \
+                       "$d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Choose a project folder'; " \
+                       "try { if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) } } finally { $o.Dispose() }"]]
+                   elsif RUBY_PLATFORM.include?("darwin")
+                     [["osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")']]
+                   else
+                     [["zenity", "--file-selection", "--directory", "--title=Choose a project folder"],
+                      ["kdialog", "--getexistingdirectory", Dir.pwd, "--title", "Choose a project folder"]]
+                   end
+      candidates.each do |argv|
+        r = run_fixed(argv, chdir: Dir.pwd, env: env.to_h, timeout: 120, max_output: 4096)
+        picked = r.stdout.dup.force_encoding(Encoding::UTF_8).scrub.strip
+        return picked.empty? ? nil : picked
+      rescue CommandNotFoundError
+        next
+      end
       raise ConfigError, "no native folder picker found on this computer; paste the folder's full path instead"
     end
 
@@ -78,6 +96,8 @@ module Harness
       @config_path = config_path
       @config = config
       @env = env
+      @linked_sig = nil
+      @linked_cache = nil
     end
 
     # @return [Array<Project>] by name
@@ -220,7 +240,8 @@ module Harness
       real = File.realpath(path)
       raise ParseError, "that folder is part of the harness itself" if inside?(real, @home)
 
-      Plan.new(action: "Initialize Git repository", command: "git init -b main && git add -A && git commit -m \"Initial commit\"",
+      gi = File.exist?(File.join(real, ".gitignore")) ? "" : "create default .gitignore && "
+      Plan.new(action: "Initialize Git repository", command: "#{gi}git init -b main && git add -A && git commit -m \"Initial commit\"",
                target: display(real))
     end
 
@@ -232,7 +253,7 @@ module Harness
       init_git_plan(path)
       real = File.realpath(path)
       gitignore = File.join(real, ".gitignore")
-      File.write(gitignore, "node_modules/\ndist/\n.next/\n.astro/\n") unless File.exist?(gitignore)
+      File.write(gitignore, DEFAULT_GITIGNORE) unless File.exist?(gitignore)
       g = git(with_identity: true)
       g.run(%w[init -q -b main], chdir: real)
       g.run(%w[add -A], chdir: real)
@@ -323,7 +344,7 @@ module Harness
         File.write(File.join(path, "app.js"), "// Ready for your changes.\n")
         File.write(File.join(path, "package.json"), JSON.pretty_generate({ "name" => name, "private" => true, "scripts" => { "check" => "node --check app.js" } }) + "\n")
       end
-      File.write(File.join(path, ".gitignore"), "node_modules/\ndist/\n.next/\n.astro/\n") unless File.exist?(File.join(path, ".gitignore"))
+      File.write(File.join(path, ".gitignore"), DEFAULT_GITIGNORE) unless File.exist?(File.join(path, ".gitignore"))
       unless Dir.exist?(File.join(path, ".git"))
         g = git(with_identity: true)
         g.run(%w[init -q -b main], chdir: path)
@@ -376,6 +397,7 @@ module Harness
       (parts.size - 1).downto(1) do |n|
         anc = parts.first(n).join("/")
         anc = "/" if anc.empty?
+        anc = "#{anc}/" if anc.match?(/\A[A-Za-z]:\z/)
         return parts.drop(n).join("/") if File.directory?(anc) && File.identical?(anc, base)
       end
       nil
@@ -405,18 +427,32 @@ module Harness
 
     def unique(base)
       base = "project" if base.empty?
+      base = base[0, 64]
       names = list.map(&:name)
       return base unless names.include?(base)
 
-      (2..).each { |i| return "#{base}-#{i}" unless names.include?("#{base}-#{i}") }
+      (2..).each do |i|
+        suffix = "-#{i}"
+        candidate = "#{base[0, 64 - suffix.size]}#{suffix}"
+        return candidate unless names.include?(candidate)
+      end
     end
 
-    # Linked projects as config.json has them now (the app links folders while it runs).
+    # Linked projects as config.json has them now (cached by mtime and size).
     # @return [Hash{String=>String}]
     def linked_projects
       return @config&.projects || {} unless File.file?(@config_path)
 
-      Config.parse(JSON.parse(File.read(@config_path, encoding: "UTF-8")), env: @env).projects
+      st = File.stat(@config_path)
+      sig = [st.mtime, st.size]
+      return @linked_cache if @linked_sig == sig && @linked_cache
+
+      parsed = Config.parse(JSON.parse(File.read(@config_path, encoding: "UTF-8")), env: @env).projects
+      @linked_sig = sig
+      @linked_cache = parsed
+    rescue Errno::ENOENT
+      @linked_sig = nil
+      @linked_cache = {}
     rescue JSON::ParserError
       {}
     end
@@ -426,6 +462,8 @@ module Harness
       yield cfg
       Config.parse(cfg)
       State.write_json(@config_path, cfg)
+      @linked_sig = nil
+      @linked_cache = nil
     rescue Errno::ENOENT
       raise ParseError, "set up a model provider first (Settings), then link projects"
     end

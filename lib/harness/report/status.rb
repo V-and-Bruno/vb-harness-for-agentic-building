@@ -1,9 +1,10 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
 require_relative "../state/events"
+require_relative "../state/lock"
 require_relative "../state/reasons"
 require_relative "render"
 
@@ -42,7 +43,7 @@ module Harness
       # @param store [State::RunStore]
       # @return [Hash] the same view as data, for --json
       def self.json(store)
-        data = Render::Sources.load(store)
+        data = Render::Sources.load(store, include_events: false)
         { "run" => data.run_id, "status" => data.run["status"], "tasks" => data.states, "summary" => data.summary,
           "tokens" => tokens(data) }
       end
@@ -50,7 +51,23 @@ module Harness
       # @param store [State::RunStore]
       # @return [Boolean] whether the run has stopped changing (watch ends)
       def self.finished?(store)
-        FINISHED.include?(store.read_run["status"]) || store.read_run["status"] == "waiting" || store.read_run["status"] == "planned"
+        status = store.read_run["status"]
+        return true if FINISHED.include?(status) || status == "waiting" || status == "planned"
+        return false unless File.file?(store.lock_path)
+
+        holder = State.read_json(store.lock_path)
+        holder.is_a?(Hash) && holder["pid"].is_a?(Integer) && !State::Lock.alive?(holder["pid"])
+      rescue Errno::ENOENT, JSON::ParserError
+        false
+      end
+
+      # Plain-text single line for terminal output (no HTML entity escaping).
+      # @param text [Object]
+      # @param max [Integer]
+      # @return [String]
+      def self.single_line(text, max = 300)
+        s = text.to_s.gsub(/\s+/, " ").strip
+        s.size > max ? "#{s[0, max]}…" : s
       end
 
       # @return [String]
@@ -86,7 +103,7 @@ module Harness
       # @return [Array<String>]
       def self.task_lines(data, task, folded)
         state = data.states[task["id"]] || {}
-        title = Render.line(task["title"], TITLE_WIDTH).ljust(TITLE_WIDTH)
+        title = single_line(task["title"], TITLE_WIDTH).ljust(TITLE_WIDTH)
         head = "#{task['id'].ljust(5)} #{title} "
         case state["state"]
         when "done"
@@ -95,7 +112,7 @@ module Harness
           commit = state["commit"] ? "committed #{state['commit'][0, 7]}" : "no changes"
           ["#{head}#{DONE} #{commit.ljust(18)} gates #{passed}/#{gates.size}   fix #{state['fixRounds'].to_i}"]
         when "blocked" then ["#{head}#{BLOCKED} blocked: #{State::Reasons.text(state['reason'])} (tasks/#{task['id']}/blocked.patch)"]
-        when "skipped" then ["#{head}#{SKIPPED} skipped: #{Render.line(state['reason'], 60)}"]
+        when "skipped" then ["#{head}#{SKIPPED} skipped: #{single_line(state['reason'], 60)}"]
         when "pending", nil
           waiting = Array(task["dependsOn"]).reject { |d| data.states.dig(d, "state") == "done" }
           ["#{head}#{PENDING}#{waiting.empty? ? '' : " waiting on #{waiting.join(', ')}"}"]
@@ -123,11 +140,16 @@ module Harness
         t = data.summary["totals"]
         lines = ["Outputs  #{t['produced']} produced · #{t['accepted']} accepted · #{t['rejected']} rejected " \
                  "(#{(t['rejectionRate'] * 100).round}%)"]
-        stage_of = data.events.select { |e| e["kind"] == "rejected" && e["reason"] }.to_h { |e| [e["reason"], e["stage"]] }
-        data.summary["reasons"].sort_by { |code, n| [-n, code] }.first(REASON_ROWS).each do |code, n|
-          lines << "  #{n.to_s.rjust(3)}  #{State::Reasons.text(code).ljust(34)} #{stage_of[code]}"
+        stages_of = Hash.new { |h, k| h[k] = [] }
+        data.events.each do |e|
+          next unless e["kind"] == "rejected" && e["reason"] && e["stage"]
+
+          stages_of[e["reason"]] << e["stage"] unless stages_of[e["reason"]].include?(e["stage"])
         end
-        Array(data.run["questions"]).each { |q| lines << "Question: #{Render.line(q)} (answer with: harness answer #{data.run_id})" }
+        data.summary["reasons"].sort_by { |code, n| [-n, code] }.first(REASON_ROWS).each do |code, n|
+          lines << "  #{n.to_s.rjust(3)}  #{State::Reasons.text(code).ljust(34)} #{stages_of[code].join(', ')}"
+        end
+        Array(data.run["questions"]).each { |q| lines << "Question: #{single_line(q)} (answer with: harness answer #{data.run_id})" }
         lines
       end
 

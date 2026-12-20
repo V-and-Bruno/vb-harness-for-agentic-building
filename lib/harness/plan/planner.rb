@@ -1,8 +1,10 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
+require "securerandom"
+require "set"
 require_relative "../errors"
 require_relative "../model/client"
 require_relative "../model/tokens"
@@ -35,7 +37,7 @@ module Harness
             "type" => "object", "required" => %w[id title intent type files acceptance],
             "properties" => { "id" => { "type" => "string" }, "title" => { "type" => "string" }, "intent" => { "type" => "string" },
                               "type" => { "type" => "string", "enum" => COMMIT_TYPES },
-                              "files" => { "type" => "object", "properties" => { "create" => STRINGS, "modify" => STRINGS, "read" => STRINGS } },
+                              "files" => { "type" => "object", "properties" => { "create" => STRINGS, "modify" => STRINGS, "read" => STRINGS, "delete" => STRINGS } },
                               "dependsOn" => STRINGS, "acceptance" => { "type" => "array", "items" => ACCEPTANCE_SCHEMA } }
           } },
           "questions" => { "type" => "array", "items" => { "type" => "object", "required" => ["text"],
@@ -46,6 +48,9 @@ module Harness
       # plan: the last plan; rounds: replans used; issues: empty when the plan passed every check.
       Result = Data.define(:plan, :rounds, :issues)
 
+      # @return [Repo::Map, nil] the context map built or reused during the last call
+      attr_reader :map
+
       # @param client [Model::Client]
       # @param config [Config]
       # @param events [State::Events]
@@ -55,6 +60,7 @@ module Harness
         @config = config
         @events = events
         @cache_dir = cache_dir
+        @map = nil
       end
 
       # @param request [String] the user's feature request
@@ -63,17 +69,21 @@ module Harness
       # @param answers [Array<Array(String, String)>] [question, answer] pairs from harness answer
       # @param unavailable [Hash{String=>String}] gates the baseline could not run here, with why; never offered
       # @param findings [String, nil] what an investigating agent found in the repository (agent mode), model output
+      # @param map [Repo::Map, nil] optional pre-built context map to reuse
       # @return [Result]
       # @raise [ModelOutputError, ModelUnavailableError, ContextOverflowError]
-      def call(request:, root:, stack:, answers: [], unavailable: {}, findings: nil)
+      def call(request:, root:, stack:, answers: [], unavailable: {}, findings: nil, map: nil)
         @findings = findings
+        @nonce = SecureRandom.hex(6)
+        @map = map || Repo::Map.new(root: root, cache_dir: @cache_dir, protected: stack.protected_paths)
         @events.emit(stage: "plan", kind: "stage_started")
         test_gates = Checks.test_gates(stack)
         system = Prompts.render("planner_system", max_files: @config.limits.max_files_per_task,
                                                   gates: (stack.gates.keys - unavailable.keys).join(", "),
-                                                  tests: test_gates.empty? || !(test_gates - unavailable.keys).empty?,
+                                                  tests: !(test_gates - unavailable.keys).empty?,
                                                   max_create_lines: max_create_lines)
-        user = first_prompt(system, request, root, stack, answers)
+        base_user = first_prompt(system, request, root, stack, answers)
+        user = base_user
         check_budget = implementer_budget
         rounds = 0
         loop do
@@ -86,9 +96,7 @@ module Harness
             # a shorter plan (a field run lost its whole run to one truncated plan and one invalid JSON reply).
             rounds += 1
             @events.emit(stage: "plan", kind: "retried", detail: "replan #{rounds}: the reply could not be used (#{e.reason})")
-            user = "#{first_prompt(system, request, root, stack, answers)}
-
-" +
+            user = "#{base_user}\n\n" +
                    Prompts.render("planner_output_retry", reason: e.message[0, 300])
             next
           end
@@ -101,9 +109,9 @@ module Harness
 
           rounds += 1
           @events.emit(stage: "plan", kind: "retried", detail: "replan #{rounds}: #{issues.size} problems")
-          user = "#{first_prompt(system, request, root, stack, answers)}\n\n" +
-                 Prompts.render("planner_replan", plan: Untrusted.fence(JSON.pretty_generate(plan.to_json_hash)),
-                                                  issues: Untrusted.fence(issues.map { |i| "- #{i.message}" }.join("\n")))
+          user = "#{base_user}\n\n" +
+                 Prompts.render("planner_replan", plan: fence(JSON.pretty_generate(plan.to_json_hash)),
+                                                  issues: fence(issues.map { |i| "- #{i.message}" }.join("\n")))
         end
       end
 
@@ -141,22 +149,47 @@ module Harness
         return plan if idle.empty? || writers.empty?
 
         gone = idle.to_h { |t| [t.id, t] }
-        into = idle.to_h do |t|
-          after = plan.tasks.drop(plan.tasks.index(t) + 1)
-          target = writers.find { |w| w.depends_on.include?(t.id) } || after.find { |w| !gone.key?(w.id) } || writers.first
-          [t.id, target.id]
+        resolve_writer_deps = lambda do |ids, seen = Set.new|
+          ids.each_with_object([]) do |d, out|
+            next if seen.include?(d)
+
+            seen.add(d)
+            if gone.key?(d)
+              out.concat(resolve_writer_deps.call(gone[d].depends_on, seen))
+            else
+              out << d
+            end
+          end
         end
+        targets_for = lambda do |t, seen = Set.new|
+          next [] if seen.include?(t.id)
+
+          seen.add(t.id)
+          direct_writers = writers.select { |w| w.depends_on.include?(t.id) }.map(&:id)
+          next direct_writers unless direct_writers.empty?
+
+          down_idle = idle.select { |x| x.depends_on.include?(t.id) }
+          if down_idle.any?
+            found = down_idle.flat_map { |x| targets_for.call(x, seen) }.uniq
+            next found unless found.empty?
+          end
+          after = plan.tasks.drop(plan.tasks.index(t) + 1)
+          [(after.find { |w| !gone.key?(w.id) } || writers.first).id]
+        end
+        into = idle.to_h { |t| [t.id, targets_for.call(t)] }
         tasks = writers.map do |w|
-          mine = idle.select { |t| into[t.id] == w.id }
-          deps = w.depends_on.flat_map { |d| gone.key?(d) ? gone[d].depends_on : [d] }.uniq.reject { |d| d == w.id || gone.key?(d) }
+          mine = idle.select { |t| into[t.id].include?(w.id) }
+          deps = resolve_writer_deps.call(w.depends_on).uniq.reject { |d| d == w.id }
           next w.with(depends_on: deps) if mine.empty?
 
           read = (w.files.read + mine.flat_map { |t| t.files.read }).uniq - writes(w)
           intent = ([w.intent] + mine.map { |t| "First: #{t.intent}" }).join("\n")
-          w.with(depends_on: deps, intent: intent, files: w.files.with(read: read))
+          asserts = mine.flat_map { |t| t.acceptance.select { |a| a.kind == "assert" } }
+          acceptance = (w.acceptance + asserts.reject { |a| w.acceptance.include?(a) }).freeze
+          w.with(depends_on: deps, intent: intent, files: w.files.with(read: read), acceptance: acceptance)
         end
-        @events.emit(stage: "plan", kind: "accepted", subject: "inspection folded into the task that writes",
-                     detail: into.map { |from, to| "#{from} -> #{to}" }.join(", ")[0, 300])
+        detail = into.flat_map { |from, tos| tos.map { |to| "#{from} -> #{to}" } }.join(", ")[0, 300]
+        @events.emit(stage: "plan", kind: "accepted", subject: "inspection folded into the task that writes", detail: detail)
         plan.with(tasks: tasks)
       end
 
@@ -180,19 +213,24 @@ module Harness
       end
 
       # @return [String]
+      def fence(text)
+        @nonce ? Untrusted.fence(text, nonce: @nonce) : Untrusted.fence(text)
+      end
+
+      # @return [String]
       def first_prompt(system, request, root, stack, answers)
         budget = Harness::Task::Gather.budget(client: @client, config: @config, role: :planner, system: system, schema: SCHEMA)
         budget -= Model::Tokens.estimate(request)
-        map = Repo::Map.new(root: root, cache_dir: @cache_dir, protected: stack.protected_paths)
+        @map ||= Repo::Map.new(root: root, cache_dir: @cache_dir, protected: stack.protected_paths)
         sections = Overview.sections(root: root, request: request, budget: [budget * 2 / 3, 0].max, protected: stack.protected_paths,
-                                     map: map, summarize: Harness::Task::Summarizer.new(client: @client, config: @config))
+                                     map: @map, summarize: Harness::Task::Summarizer.new(client: @client, config: @config), nonce: @nonce)
         unless answers.empty?
           qa = answers.map { |q, a| "Q: #{q}\nA: #{a}" }.join("\n\n")
-          sections << "Answers to your earlier questions:\n#{Untrusted.fence(qa)}"
+          sections << "Answers to your earlier questions:\n#{fence(qa)}"
         end
         if @findings
           sections << "What an agent found by reading this repository before planning (its output, so check it against the " \
-                      "files above):\n#{Untrusted.fence(@findings)}"
+                      "files above):\n#{fence(@findings)}"
         end
         Prompts.render("planner_user", request: request, sections: sections)
       end

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # The app's project picker (DESIGN.md 11.3): pasted paths are validated, linked folders are stored by name in
@@ -228,5 +228,21 @@ class ProjectsTest < Minitest::Test
     assert_raises(Harness::PathError) { Harness::Repo::Paths.resolve_in_worktree(run["worktree"], "../repo/src/lib/price.ts") }
   ensure
     server&.stop
+  end
+
+  def test_init_git_discloses_and_writes_secret_gitignore_and_unique_stays_bounded
+    plain = File.join(@tmp, "plain-gi")
+    FileUtils.mkdir_p(plain)
+    plan = projects.init_git_plan(plain)
+    assert_includes plan.command, ".gitignore"
+    projects.init_git(plain)
+    gi = File.read(File.join(plain, ".gitignore"))
+    [".env", ".env.*", "!.env.example", "*.pem", "*.key", ".DS_Store"].each { |pat| assert_includes gi, pat }
+
+    long_name = "a" * 64
+    FileUtils.mkdir_p(File.join(@home, "projects", long_name))
+    uniq = projects.send(:unique, long_name)
+    assert_operator uniq.size, :<=, 64
+    assert_match(/-2\z/, uniq)
   end
 end

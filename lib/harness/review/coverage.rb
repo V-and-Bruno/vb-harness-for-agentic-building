@@ -1,7 +1,8 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
+require_relative "../ascii"
 require_relative "../errors"
 require_relative "../model/client"
 require_relative "../prompts"
@@ -61,9 +62,10 @@ module Harness
       # @param prepared [Prepared] the diff, as discovery saw it
       # @param subject [String] e.g. "task T1"
       # @param failures [Array<String>] gets a line when the check could not run
+      # @param chunk_nonce [String, nil] nonce reused from discovery for the chunk fence
       # @return [Array<Claim>] accepted claims, one for each gap
       # @raise [ModelUnavailableError]
-      def call(scope, prepared, subject, failures)
+      def call(scope, prepared, subject, failures, chunk_nonce: nil)
         # An empty change does nothing the request asks for, and a change whose every file was left out of review cannot
         # be compared with it: either way the check did not run, and the record says so rather than skipping quietly.
         if prepared.chunks.empty?
@@ -76,16 +78,19 @@ module Harness
         end
         # A gap read from part of a diff could be in the part not shown.
         if prepared.chunks.size != 1
-          @ctx.emit("review.discover", "skipped", subject: RUN, detail: "the diff is in #{prepared.chunks.size} parts, so the check would not see all of it")
+          detail = "the diff is in #{prepared.chunks.size} parts, so the check would not see all of it"
+          failures << "#{RUN}: not run: #{detail}"
+          @ctx.emit("review.discover", "skipped", subject: RUN, detail: detail)
           return []
         end
 
         chunk = prepared.chunks.first
+        diff_fence = chunk_nonce ? Untrusted.fence(chunk.text, nonce: chunk_nonce) : Untrusted.fence(chunk.text)
         system = Prompts.render("review_request_system")
         user = Prompts.render("review_request_user", framework: @ctx.framework.line, request: Untrusted.fence(scope.request),
                                                      task: scope.task && Untrusted.fence(scope.task),
                                                      others: scope.others.empty? ? nil : Untrusted.fence(scope.others.join("\n")),
-                                                     subject: subject, notes: @ctx.notes, diff: Untrusted.fence(chunk.text))
+                                                     subject: subject, notes: @ctx.notes, diff: diff_fence)
         problems = PromptCheck.problems("request", system: system, user: user, files: chunk.files.map(&:path))
         return failed("prompt check failed: #{problems.join('; ')}", "claim.failed_checks", failures) unless problems.empty?
 
@@ -110,13 +115,15 @@ module Harness
         []
       end
 
-      # The file the model names, or the first one in the diff: what is missing may belong in a file not shown.
+      # Keep normalized gap.file intact; fall back to files.first only when gap.file is blank.
       # @return [Claim]
       def claim(id, gap, files)
-        file = files.find { |f| f.path == gap.file } || files.first
-        added = file.code.find { |l| l.kind == "+" }
+        raw_path = gap.file.to_s.strip.tr("\\", "/").sub(%r{\A\.?/}, "").sub(%r{\A[ab]/}, "")
+        target_path = raw_path.empty? ? files.first.path : raw_path
+        matched_file = files.find { |f| Ascii.same?(f.path, target_path) }
+        added = matched_file&.code&.find { |l| l.kind == "+" }
         problem = "The request asks for this and the change does not do it: #{gap.requirement} #{gap.why}".strip
-        finding = Finding.new(file: file.path, line: added&.new_line || 1, severity: "high", confidence: "medium", problem: problem,
+        finding = Finding.new(file: target_path, line: added&.new_line || 1, severity: "high", confidence: "medium", problem: problem,
                               evidence: added&.text.to_s, mechanism: gap.why, preconditions: "", expected_actual: gap.requirement,
                               unverified: "", found_by: [RUN], on_added_line: !added.nil?)
         Claim.new(id: id, finding: finding, outcome: "accept", reason: "request.gap", reasons: [gap.why], severity: "high",

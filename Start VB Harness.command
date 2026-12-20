@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 #
 # Double-click this file to start VB Harness on macOS.
@@ -20,9 +20,16 @@ fail() { echo; say "$@"; echo; read -r -p "  Press Return to close this window. 
 # A new Terminal window may not know where Homebrew puts its tools. Homebrew's Ruby is listed last
 # so it comes first, ahead of the old Ruby that macOS ships.
 use_brew_paths() {
-  local dir
+  local dir rest
   for dir in /usr/local/bin /opt/homebrew/bin /usr/local/opt/ruby/bin /opt/homebrew/opt/ruby/bin; do
-    [[ -d $dir && ":$PATH:" != *":$dir:"* ]] && PATH="$dir:$PATH"
+    [[ -d $dir ]] || continue
+    rest=":$PATH:"
+    while [[ $rest == *":$dir:"* ]]; do
+      rest="${rest//:$dir:/:}"
+    done
+    rest="${rest#:}"
+    rest="${rest%:}"
+    PATH="$dir${rest:+:$rest}"
   done
   export PATH
 }
@@ -90,7 +97,7 @@ if ! git_ok; then
 fi
 
 if ! command -v node >/dev/null; then
-  say "Node.js is missing. It runs website projects: \"New Astro site\" needs it. You can skip it" \
+  say "Node.js is missing. It runs website projects (Astro, Next.js, Vite). You can skip it" \
       "if you only build other kinds of projects."
   brew_install "Node.js" node "https://nodejs.org/en/download"
   echo

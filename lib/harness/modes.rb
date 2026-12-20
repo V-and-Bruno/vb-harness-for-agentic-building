@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "errors"
@@ -18,15 +18,16 @@ module Harness
                   { "review" => "off", "requireGreenBaseline" => false, "maxFixRounds" => 2 }]
     }.freeze
     DEFAULT = "balanced"
-    # With a second model, these roles use it; the implementer, fixer and summarizer keep the first.
-    SECOND_ROLES = %w[planner reviewer verifier].freeze
+    DEFAULT_VALUES = { "review" => "full", "requireGreenBaseline" => false, "maxFixRounds" => 3 }.freeze
+    # With a second model, these roles use it; the implementer, fixer, summarizer and rescuer keep the first.
+    SECOND_ROLES = %w[planner reviewer verifier tester].freeze
     # The profile a second model is written to when it has none of its own.
     SECOND = "planning"
 
     # @param cfg [Hash] a raw config
     # @return [String, nil] the mode whose settings cfg has, nil when it matches none
     def self.current(cfg)
-      ALL.keys.find { |k| ALL[k][2].all? { |f, v| cfg[f] == v } }
+      ALL.keys.find { |k| ALL[k][2].all? { |f, v| cfg.fetch(f, DEFAULT_VALUES[f]) == v } }
     end
 
     # @param cfg [Hash] a raw config, changed in place
@@ -39,21 +40,31 @@ module Harness
     end
 
     # @param cfg [Hash] a raw config
+    # @return [String, nil] the implementer's profile name, falling back to "default" or the first profile
+    def self.primary(cfg)
+      roles = cfg["roles"].is_a?(Hash) ? cfg["roles"] : {}
+      return roles["implementer"] if roles["implementer"]
+
+      profiles = cfg["profiles"].is_a?(Hash) ? cfg["profiles"] : {}
+      profiles.key?("default") ? "default" : (profiles.keys.first || "default")
+    end
+
+    # @param cfg [Hash] a raw config
     # @return [String, nil] the profile the planner uses when it is not the implementer's, else nil
     def self.second(cfg)
       roles = cfg["roles"] || {}
       planner = roles["planner"]
-      planner && planner != roles.fetch("implementer", "default") ? planner : nil
+      planner && planner != primary(cfg) ? planner : nil
     end
 
-    # Points the planner, reviewer and verifier at a profile, or back at the implementer's with nil.
+    # Points the planner, reviewer, verifier and tester at a profile, or back at the implementer's with nil.
     # @param cfg [Hash] a raw config, changed in place
     # @param profile [String, nil]
     # @return [Hash] cfg
     # @raise [ParseError] when the profile is not configured
     def self.assign_second(cfg, profile)
       roles = cfg["roles"] ||= {}
-      target = profile || roles.fetch("implementer", "default")
+      target = profile || primary(cfg)
       raise ParseError, "no profile named #{target.to_s[0, 40].inspect}" unless cfg.fetch("profiles", {}).key?(target)
 
       SECOND_ROLES.each { |r| roles[r] = target }

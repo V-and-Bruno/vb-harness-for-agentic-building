@@ -24,6 +24,16 @@ git init -b main && git add -A && git commit -m "astro-mini"
 export HARNESS_EVAL_ASTRO=/path/to/astro-mini
 ```
 
+On Windows PowerShell:
+
+```powershell
+Copy-Item -Recurse eval\repos\astro-mini C:\path\to\astro-mini
+Set-Location C:\path\to\astro-mini
+npm install astro @astrojs/check typescript vitest
+git init -b main; git add -A; git commit -m "astro-mini"
+$env:HARNESS_EVAL_ASTRO = "C:\path\to\astro-mini"
+```
+
 `node_modules` is git-ignored there. The astro stack in `config.example.json` lists it in `dependencyDirs`, so each
 run's worktree gets it as hard links.
 

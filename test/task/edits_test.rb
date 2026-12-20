@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -183,5 +183,28 @@ class EditsTest < Minitest::Test
     set = T::EditSet.parse({ "edits" => [], "tests" => [{ "op" => "create", "path" => "tests/unit/x.test.ts", "content" => "t" }] })
     r = apply(set, create: %w[tests/unit/x.test.ts])
     assert_equal ["tests/unit/x.test.ts"], r.written
+  end
+
+  def test_invalid_utf8_file_is_rejected_without_crashing
+    write("src/bad.ts", "\xff\xfeinvalid".b)
+    r = apply(set(replace("src/bad.ts", "invalid", "ok")), modify: %w[src/bad.ts])
+    refute r.ok?
+    assert_equal "edit.invalid_encoding", r.rejections.first.reason
+  end
+
+  def test_duplicate_create_in_same_reply_gives_clear_message
+    dup = set({ "op" => "create", "path" => "src/new.ts", "content" => "a" },
+              { "op" => "create", "path" => "src/new.ts", "content" => "b" })
+    r = apply(dup)
+    refute r.ok?
+    assert_equal "edit.create_exists", r.rejections.first.reason
+    assert_includes r.rejections.first.message, "duplicate create in this reply"
+  end
+
+  def test_closest_lines_uses_longest_non_blank_line
+    write("src/long.ts", "const a = 1;\nexport function computeUniqueTotalValue(x) {\n  return x;\n}\n")
+    r = apply(set(replace("src/long.ts", "{\nexport function computeUniqueTotalValu(x) {\n}", "ok")), modify: %w[src/long.ts])
+    refute r.ok?
+    assert_includes r.rejections.first.message, "2: export function computeUniqueTotalValue(x) {"
   end
 end

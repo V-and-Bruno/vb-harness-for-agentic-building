@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -10,6 +10,7 @@ require_relative "config"
 require_relative "errors"
 require_relative "report/render"
 require_relative "repo/git"
+require_relative "state/lock"
 require_relative "state/run_store"
 
 module Harness
@@ -100,8 +101,57 @@ module Harness
       git.run(["commit", "--no-verify", "-m", "Demo project"], chdir: site)
       raw = config_hash(base_url)
       State.write_json(File.join(dir, "config.json"), raw)
+      prune_sites(dir, keep: 2)
       [site, Config.parse(raw, env: {})]
     end
+
+    # Remove stale old demo/site-* folders without touching active demo runs.
+    # @param dir [String] the demo's home
+    # @param keep [Integer] number of newest site-* folders to keep
+    # @return [void]
+    def self.prune_sites(dir, keep: 2)
+      return unless File.directory?(dir)
+
+      sites = Dir.glob(File.join(dir, "site-*")).select { |p| File.directory?(p) }.sort.reverse
+      return if sites.size <= keep
+
+      active = active_demo_repos(File.join(dir, "runs"))
+      sites.drop(keep).each do |old|
+        next if active.any? { |repo| same_path?(old, repo) }
+
+        FileUtils.rm_rf(old)
+      rescue SystemCallError
+        nil
+      end
+    end
+
+    def self.active_demo_repos(runs_dir)
+      return [] unless File.directory?(runs_dir)
+
+      Dir.children(runs_dir).filter_map do |id|
+        store = State::RunStore.new(runs_dir: runs_dir, run_id: id)
+        next unless File.file?(store.lock_path)
+
+        holder = State.read_json(store.lock_path)
+        next unless holder.is_a?(Hash) && holder["pid"].is_a?(Integer) && State::Lock.alive?(holder["pid"])
+
+        repo = store.read_run["repo"]
+        File.expand_path(repo) if repo.is_a?(String)
+      rescue Errno::ENOENT, JSON::ParserError
+        nil
+      end
+    end
+
+    def self.same_path?(a, b)
+      return true if File.exist?(a) && File.exist?(b) && File.identical?(a, b)
+
+      fa = File.expand_path(a)
+      fb = File.expand_path(b)
+      Exec.windows? ? Ascii.same?(fa, fb) : fa == fb
+    rescue SystemCallError
+      false
+    end
+    private_class_method :active_demo_repos, :same_path?
 
     # The demo's commits carry their own author, so the demo works before git knows who the user is.
     IDENTITY = { "GIT_AUTHOR_NAME" => "vb-harness demo", "GIT_AUTHOR_EMAIL" => "demo@example.invalid",

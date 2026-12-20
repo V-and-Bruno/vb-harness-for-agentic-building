@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Steering a running agent: notes reach it between turns, once; its question waits for the user's answer; the
@@ -53,8 +53,19 @@ class AgentSteeringTest < Minitest::Test
 
     quiet = Harness::Agent::Mailbox.new(store: s, events: events(s), task_id: "T1", timeout: 2, sleeper: ->(_) {})
     assert_match(/\ANo answer came within 2 seconds\. Decide yourself/, quiet.ask("Anything?"))
+    all_events = Harness::State::Events.read(s.events_path)
+    assert(all_events.any? { |e| e["kind"] == "skipped" && e["subject"] == "agent question timed out" })
+    assert(all_events.any? { |e| e["kind"] == "accepted" && e["detail"].to_s.start_with?("[answers agent question]") })
     assert_nil Harness::Agent::Mailbox.new(store: s, events: events(s), task_id: "T1", timeout: 0).asker, "askTimeoutSec 0 turns asking off"
     assert_raises(Harness::ParseError) { notes.add("   ") }
+
+    notes.add("Deferred until completion.")
+    inbox = box.inbox
+    peeked = inbox.peek
+    assert_equal 2, s.read_run["notesRead"], "peek does not advance notesRead"
+    assert_equal ["Deferred until completion."], peeked.map { |n| n["text"] }
+    inbox.commit(peeked)
+    assert_equal 3, s.read_run["notesRead"], "commit advances notesRead after completion succeeds"
 
     many = Harness::State::Notes.new(File.join(@tmp, "many")).tap { FileUtils.mkdir_p(File.join(@tmp, "many")) }
     8.times.map { |i| Thread.new { many.add("note #{i}") } }.each(&:join)

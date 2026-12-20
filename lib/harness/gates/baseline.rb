@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -20,16 +20,30 @@ module Harness
       end
 
       # Run every gate that does not need touched files (scope project or tests, both phases).
+      # Independent read-only gates run concurrently; result order follows cost_rank.
       # @param runner [Runner]
       # @param gates [Hash{String=>Gate}]
       # @return [Hash{String=>Result}]
       def self.run(runner, gates)
-        gates.values.reject { |g| g.scope == "touched" }.sort_by(&:cost_rank).to_h { |g| [g.name, runner.run(g)] }
+        ordered = gates.values.reject { |g| g.scope == "touched" }.sort_by(&:cost_rank)
+        return ordered.to_h { |g| [g.name, runner.run(g)] } if ordered.size <= 1
+
+        threads = ordered.map { |g| Thread.new { [g.name, runner.run(g)] } }
+        threads.to_h(&:value)
       end
 
       # Source files a trial run of a touched-files gate may check, most common kinds first.
-      PROBE_GLOBS = %w[src/**/*.ts src/**/*.js src/**/*.tsx src/**/*.jsx src/**/*.mjs src/**/*.astro src/**/*.vue src/**/*.svelte
-                       lib/**/*.rb app/**/*.rb **/*.py].freeze
+      PROBE_GLOBS = %w[src/**/*.ts src/**/*.tsx src/**/*.js src/**/*.jsx src/**/*.mjs src/**/*.cjs src/**/*.astro
+                       src/**/*.vue src/**/*.svelte lib/**/*.rb app/**/*.rb **/*.ts **/*.tsx **/*.js **/*.jsx
+                       **/*.rb **/*.py **/*.go **/*.rs **/*.java].freeze
+      GATE_EXTS = [
+        [/\b(?:eslint|prettier|tsc|biome|oxlint)\b|\.tsx?\b/i, /\.(?:[cm]?[jt]sx?|astro|vue|svelte)\z/i],
+        [/\bastro\b/i, /\.astro\z/i],
+        [/\brubocop|standardrb|ruby\b/i, /\.rb\z/i],
+        [/\bruff|flake8|black|mypy|pyright|python\b/i, /\.py\z/i],
+        [/\bgolangci|gofmt|go\b/i, /\.go\z/i],
+        [/\brustfmt|clippy|cargo\b/i, /\.rs\z/i]
+      ].freeze
 
       # Gates that check touched files never run at baseline, so a tool that cannot run here (not installed, no
       # configuration) was found out only when a task ran it: an eval run had every task sent back to fix a lint
@@ -43,24 +57,45 @@ module Harness
       # @return [Hash{String=>Result}] the gates that could not run
       def self.probe_touched(runner, gates, root:)
         touched = gates.values.select { |g| g.scope == "touched" }
-        sample = probe_file(root)
-        return {} if touched.empty? || sample.nil?
+        return {} if touched.empty?
+
+        candidates = probe_files(root)
+        return {} if candidates.empty?
 
         touched.sort_by(&:cost_rank).filter_map do |g|
+          sample = pick_probe_file(g, candidates)
           r = runner.run(g, files: [sample])
           [g.name, r.with(reason: "#{r.reason} (trial run at intake on #{sample})")] if r.status == "skipped"
         end.to_h
       end
 
-      # @return [String, nil] a relative path, or nil when the repository has no recognisable source file
-      def self.probe_file(root)
+      # @return [Array<String>] non-skipped candidate source files in priority order
+      def self.probe_files(root)
+        seen = {}
+        out = []
         PROBE_GLOBS.each do |glob|
-          found = Dir.glob(glob, base: root).reject { |p| p.split("/").include?("node_modules") }.min
-          return found if found
+          Dir.glob(glob, base: root).sort.each do |p|
+            next if seen[p] || Repo::Filters.skip_reason(p)
+
+            seen[p] = true
+            out << p
+          end
         end
-        nil
+        out
       end
-      private_class_method :probe_file
+
+      # @return [String] best matching candidate file for gate
+      def self.pick_probe_file(gate, candidates)
+        hay = "#{gate.name} #{gate.argv.join(' ')}"
+        GATE_EXTS.each do |gate_re, ext_re|
+          next unless hay.match?(gate_re)
+
+          match = candidates.find { |p| p.match?(ext_re) }
+          return match if match
+        end
+        candidates.first
+      end
+      private_class_method :probe_files, :pick_probe_file
 
       # @param path [String] runs/<runId>/baseline.json
       # @param results [Hash{String=>Result}]
@@ -85,8 +120,9 @@ module Harness
       def self.compare(current, baseline)
         return comparison(current, "skipped", []) if current.status == "skipped"
         return comparison(current, "pass", []) if current.passed?
+        return comparison(current, "timeout", current.diagnostics) if current.status == "timeout"
         return comparison(current, "regressed", current.diagnostics) unless baseline_failed?(baseline)
-        return same_status(current, baseline) if current.status == "timeout" || baseline.status == "timeout"
+        return comparison(current, "regressed", current.diagnostics) if baseline.status == "timeout"
         return same_exit(current, baseline) if unparsed?(current) && unparsed?(baseline)
 
         added = new_diagnostics(current.diagnostics, baseline.diagnostics)
@@ -113,13 +149,17 @@ module Harness
         [/\e\[[0-9;]*[A-Za-z]/, ""],                                                  # ANSI colours
         [/\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/, "<time>"], # ISO dates
         [/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/, "<time>"],                              # clock times like 03:08:43
-        [/\b\d+(?:\.\d+)?\s?(?:ms|s|sec|seconds|m|min)\b/, "<duration>"],              # "in 8.01s", "120ms"
+        [/\b\d+(?:\.\d+)?\s?(?:ms|sec|seconds|min)\b|\b\d+(?:\.\d+)?s\b/, "<duration>"], # "in 8.01s", "120ms"
         [/\b\d+(?:\.\d+)?\s?(?:B|kB|KB|KiB|MB|MiB)\b/, "<size>"],                      # build sizes
         [/\br\d{8}-\d{6}-\h{4}\b/, "<run>"],                                          # run ids
+        [/\b0x\h+\b/i, "<addr>"],                                                      # memory addresses
+        [/--seed[= ]\d+\b/, "--seed <seed>"],                                          # randomized test seeds
+        [/\bpid[=: ]\d+\b/i, "pid <pid>"],                                             # process ids
+        [/\blocalhost:\d+\b/i, "localhost:<port>"],                                    # ephemeral local ports
         [%r{(?:[A-Za-z]:)?[\\/][^\s:"'()]*(?:\.harness-worktrees|workspaces)[\\/][^\s:"'()]+}, "<worktree>"], # worktree paths
-        [%r{(?:[A-Za-z]:[\\/]|/(?:tmp|var|private|Users|home)/)[^\s:"'()]+}, "<path>"], # absolute and temp paths
+        [%r{(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|/(?:tmp|var|private|Users|home|opt|srv|root|app|workspace)/)[^\s:"'()]+}, "<path>"], # absolute and temp paths
         [/\.[A-Za-z0-9_-]{6,12}(?=\.(?:m?js|css|map)\b)/, ".<hash>"],                 # bundler hashes: index.BkZ3c9aQ.js
-        [/\b\h{8,}\b/, "<hash>"]                                                       # content hashes in file names
+        [/\b(?=[0-9a-f]*[a-f])\h{8,}\b/i, "<hash>"]                                   # hex hashes (never plain decimal integers)
       ].freeze
 
       # Text with timestamps, durations, sizes, run ids, paths and hashes replaced, so two runs of a failing tool
@@ -132,7 +172,7 @@ module Harness
 
       # @return [Array]
       def self.key(d)
-        d.code == "output" ? [d.file, d.code, normalize(d.message)] : d.key
+        [d.file, d.code, normalize(d.message)]
       end
 
       # Output no parser understood: only the fallback tail.
@@ -157,15 +197,10 @@ module Harness
       end
 
       # @return [Comparison]
-      def self.same_status(current, baseline)
-        comparison(current, current.status == baseline.status ? "baseline_same" : "regressed", current.diagnostics)
-      end
-
-      # @return [Comparison]
       def self.comparison(current, verdict, added)
         Comparison.new(gate: current.gate, verdict: verdict, new_diagnostics: added, current: current)
       end
-      private_class_method :baseline_failed?, :same_status, :comparison, :key, :unparsed?, :same_exit
+      private_class_method :baseline_failed?, :comparison, :key, :unparsed?, :same_exit
     end
   end
 end

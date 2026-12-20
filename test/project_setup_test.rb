@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # One-click setup: which fixes a project gets, that they come only from code and the stack's config, and that the
@@ -131,5 +131,18 @@ class ProjectSetupTest < Minitest::Test
     fix = PS.astro_check_fix
     assert_equal [%w[npm install --save-dev --ignore-scripts @astrojs/check typescript]], fix.steps
     refute fix.commit, "create_astro makes the first commit itself"
+  end
+
+  def test_dependency_changes_handles_renames_and_quoted_paths_and_run_scrubs_tail
+    assert_equal %w[package.json package-lock.json], PS.dependency_changes(" M \"package.json\"\nR  package-lock.json -> package-lock.json\n")
+    assert_nil PS.dependency_changes("R  src/a.js -> package.json\n"), "rename from non-dependency file is rejected"
+
+    noisy = [RbConfig.ruby, "-e", "$stdout.binmode; $stdout.write(\"\\xFF\" + 'a' * 5000 + 'ENDMARKER')"]
+    fix = PS::Fix.new(id: "noise", label: "Noise", steps: [noisy])
+    ok, out = PS.run(fix, @tmp, ENV.to_h.slice("PATH", "SystemRoot", "PATHEXT"))
+    assert ok
+    assert out.valid_encoding?
+    assert_operator out.size, :<=, 4000
+    assert out.end_with?("ENDMARKER\n") || out.end_with?("ENDMARKER"), "tail truncation keeps the end"
   end
 end

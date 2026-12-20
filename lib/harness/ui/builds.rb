@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -22,6 +22,8 @@ module Harness
       FINISHED = %w[done failed stopped plan_rejected].freeze
       POLL = 0.25
       PING = 15
+      MAX_FINISHED_JOBS = 64
+      FINISHED_JOB_TTL = 3600
 
       # @param runs_dir [String]
       # @param pipeline [#call] -> Pipeline (built when a run starts, so config changes apply)
@@ -155,7 +157,14 @@ module Harness
       # @return [Integer] the note's number
       # @raise [ConfigError, ParseError]
       def note(id, text)
-        State::Notes.new(store(id).dir).add(text.to_s)
+        s = store(id)
+        run = s.read_run
+        unless run["mode"] == "agent" && run["status"] == "running"
+          raise ConfigError, "run #{id} is #{run['status'] || 'not started'}#{run['mode'] == 'agent' ? '' : ' and not in agent mode'}; " \
+                             "only a running agent-mode run reads notes"
+        end
+
+        State::Notes.new(s.dir).add(text.to_s)
       end
 
       # @param id [String]
@@ -179,27 +188,45 @@ module Harness
         status = nil
         sent = nil
         idle = 0.0
+        reported = false
+        log_state = { offset: 0, size: nil, mtime: nil }
+        fix_key = nil
+        cached_fixes = {}
         until sse.closed?
-          fresh = State::Events.read(store.events_path, after: seq)
+          fresh = read_new_events(store.events_path, seq, log_state)
           fresh.each do |e|
             sse.event("event", e.merge("reasonText" => e["reason"] ? State::Reasons.text(e["reason"]) : nil), id: e["seq"])
             seq = e["seq"]
           end
           run = shown(id, store, store.read_run)
           plan = tasks(store)
-          job = @mutex.synchronize { @jobs[id] }
-          asked = job ? @mutex.synchronize { job[:stop] } : false
+          job_info = @mutex.synchronize do
+            j = @jobs[id]
+            j && { stop: j[:stop], error: j[:error], alive: j[:thread]&.alive? || false }
+          end
+          asked = job_info ? job_info[:stop] : false
+          job_error = job_info ? job_info[:error] : nil
+          running = job_info ? job_info[:alive] : false
+          if @fixes
+            key = [run["status"], run["repo"], run["worktree"], run["setupNeeds"]]
+            if key != fix_key
+              fix_key = key
+              cached_fixes = @fixes.call(run)
+            end
+          end
           # agentQuestion and mode: an agent-mode run's pending question, and whether notes can steer it.
           view = run.slice("status", "questions", "exitCode", "branch", "agentQuestion", "mode", "error").merge("tasks" => plan, "stopping" => asked)
-          view.merge!(@fixes.call(run)) if @fixes
+          view.merge!(cached_fixes) unless cached_fixes.empty?
           if view != sent
             status = run["status"]
             sent = view
             sse.event("run", view)
           end
-          sse.event("failed", { "error" => job[:error] }) if job && job[:error] && !job[:reported] && (job[:reported] = true)
-          running = job && job[:thread].alive?
-          break sse.event("end", { "status" => status }) if !running && (FINISHED.include?(status) || WAITING.include?(status) || job&.fetch(:error, nil))
+          if job_error && !reported
+            reported = true
+            sse.event("failed", { "error" => job_error })
+          end
+          break sse.event("end", { "status" => status }) if !running && (FINISHED.include?(status) || WAITING.include?(status) || job_error)
 
           idle = fresh.empty? ? idle + POLL : 0.0
           if idle >= PING
@@ -254,20 +281,74 @@ module Harness
         nil
       end
 
+      # Read only appended bytes from events.jsonl using byte offset + size/mtime tracking.
+      # @return [Array<Hash>]
+      def read_new_events(path, after, state)
+        return [] unless File.file?(path)
+
+        st = File.stat(path)
+        return [] if state[:size] == st.size && state[:mtime] == st.mtime
+
+        state[:offset] = 0 if st.size < state[:offset]
+        fresh = []
+        partial = false
+        File.open(path, "rb") do |f|
+          f.seek(state[:offset])
+          while (raw = f.gets)
+            line = raw.dup.force_encoding(Encoding::UTF_8)
+            begin
+              event = JSON.parse(line)
+            rescue JSON::ParserError
+              unless raw.end_with?("\n")
+                partial = true
+                break
+              end
+              state[:offset] += raw.bytesize
+              next
+            end
+            state[:offset] += raw.bytesize
+            fresh << event if event.is_a?(Hash) && event["seq"].to_i > after
+          end
+        end
+        unless partial
+          state[:size] = st.size
+          state[:mtime] = st.mtime
+        end
+        fresh
+      rescue Errno::ENOENT
+        []
+      end
+
+      # Remove stale finished jobs under @mutex so @jobs stays bounded.
+      def prune_jobs_locked
+        now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        finished = @jobs.select { |_, j| !j[:thread]&.alive? }
+        finished.each { |k, j| @jobs.delete(k) if j[:finished_at] && (now - j[:finished_at]) > FINISHED_JOB_TTL }
+        remaining = @jobs.select { |_, j| !j[:thread]&.alive? }
+        return if remaining.size <= MAX_FINISHED_JOBS
+
+        excess = remaining.sort_by { |_, j| j[:finished_at] || 0.0 }.first(remaining.size - MAX_FINISHED_JOBS)
+        excess.each { |k, _| @jobs.delete(k) }
+      end
+
       # Run the block in a thread; it gets a stop check (-> Boolean) to pass to the pipeline.
       # @return [void]
       def background(id)
         @mutex.synchronize do
+          prune_jobs_locked
           raise ConfigError, "run #{id} is busy" if @jobs[id]&.fetch(:thread)&.alive?
 
-          job = { error: nil, reported: false, stop: false }
+          job = { error: nil, stop: false, finished_at: nil }
           stop = -> { @mutex.synchronize { job[:stop] } }
           job[:thread] = Thread.new do
             yield stop
             @finished&.call(id)
           rescue StandardError => e
-            job[:error] = e.message[0, 500]
-            crashed(id, job[:error])
+            msg = e.message[0, 500]
+            @mutex.synchronize { job[:error] = msg }
+            crashed(id, msg)
+          ensure
+            @mutex.synchronize { job[:finished_at] = Process.clock_gettime(Process::CLOCK_MONOTONIC) }
           end
           @jobs[id] = job
         end

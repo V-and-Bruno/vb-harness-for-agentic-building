@@ -1,7 +1,8 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
+require "set"
 require_relative "../errors"
 require_relative "../model/client"
 require_relative "../prompts"
@@ -48,18 +49,27 @@ module Harness
             (batch + queue.flatten(1)).each { |id, f| out << conclude(id, f, nil, abstained(why)) }
             break
           end
-          verdicts = verify_batch(batch)
-          if verdicts.is_a?(String)
+          status, payload = verify_batch(batch)
+          if status == :prompt_check
+            out.concat(batch.map { |id, f| conclude(id, f, nil, abstained(payload)) })
+            next
+          elsif status == :error
             if batch.size > 1
-              @ctx.emit("review.verify", "split", detail: "#{verdicts[0, 200]}; retrying the #{batch.size} claims one at a time")
+              @ctx.emit("review.verify", "split", detail: "#{payload[0, 200]}; retrying the #{batch.size} claims one at a time")
               queue.unshift(*batch.map { |c| [c] })
             else
-              out.concat(batch.map { |id, f| conclude(id, f, nil, Decision.new(outcome: "abstain", reason: "verify.abstained", reasons: [verdicts], citations: [], code_quote_valid: false, framework_claim: false)) })
+              out.concat(batch.map { |id, f| conclude(id, f, nil, abstained(payload)) })
             end
             next
           end
+          verdicts = payload
+          missing = []
           batch.each_with_index do |(id, f), i|
             verdict, seen = verdicts[i]
+            if verdict.nil? && batch.size > 1
+              missing << [id, f]
+              next
+            end
             decision = Gate.decide(finding: f, verdict: verdict, seen: seen, evidence: ->(e) { @ctx.retriever&.get(e) },
                                    framework: @ctx.framework.name.to_s, typecheck_passed: typecheck_passed)
             why = decision.outcome == "accept" ? stop_reason(refuted) : nil
@@ -68,6 +78,10 @@ module Harness
             decision = challenge(id, f, decision) if decision.outcome == "accept"
             refuted = decision.outcome == "reject" ? refuted + 1 : 0
             out << conclude(id, f, verdict, decision)
+          end
+          unless missing.empty?
+            @ctx.emit("review.verify", "split", detail: "missing verdict for #{missing.map(&:first).join(',')}; retrying individually")
+            queue.unshift(*missing.map { |c| [c] })
           end
         end
         out
@@ -94,30 +108,42 @@ module Harness
                      framework_claim: false)
       end
 
-      # @return [Array<Array(Hash, String)>, String] per claim [verdict, code seen], or why the batch failed
+      # @return [Array(Symbol, Object)] [:ok, [[verdict, seen_by_file], ...]], [:prompt_check, why], or [:error, why]
       def verify_batch(batch)
         system = Prompts.render("verify_system", notes: @ctx.notes)
         claims = batch.each_with_index.map { |(_, f), i| claim_block(i + 1, f) }.join("\n\n")
         user = Prompts.render("verify_user", framework: @ctx.framework.line, count: batch.size,
                                              claims: Untrusted.fence(claims), prefetched: prefetch(batch))
         problems = PromptCheck.problems("verify", system: system, user: user, claims: batch.map { |_, f| f.problem })
-        return "verification prompt check failed: #{problems.join('; ')}" unless problems.empty?
+        return [:prompt_check, "verification prompt check failed: #{problems.join('; ')}"] unless problems.empty?
 
         @ctx.emit("review.verify", "stage_started", subject: batch.map(&:first).join(","))
         toolbox = @ctx.toolbox
         research = ToolLoop.run(client: @ctx.client, role: :verifier, system: system, user: user, label: "#{@ctx.label}.verify",
                                 toolbox: toolbox, max_calls: @ctx.config.limits.max_lookups)
         history = research.history + [{ "role" => "assistant", "content" => research.text.to_s.empty? ? "DONE" : research.text }]
+        use_schema = @ctx.client.capabilities(:verifier).structured_output == "json_schema"
         c = @ctx.client.complete(:verifier, Model::Messages.new(system: system, user: Prompts.render("verify_final"), history: history),
-                                 label: "#{@ctx.label}.verify", schema: Verify::VERDICT_SCHEMA,
+                                 label: "#{@ctx.label}.verify", schema: use_schema ? Verify::VERDICT_SCHEMA : nil,
                                  parser: ->(o) { Verify.parse_verdicts(o, batch.size) })
         @ctx.emit("review.verify", "stage_finished", detail: "#{toolbox.calls.size} lookups", tokens: { "in" => c.usage[:in], "out" => c.usage[:out] }, ms: c.ms)
-        batch.each_index.map do |i|
+        pairs = batch.each_index.map do |i|
           f = batch[i][1]
-          [c.value[i + 1], "#{Verify.excerpt_code(@files[f.file], f.line)}\n#{toolbox.seen}"]
+          [c.value[i + 1], seen_map(f, toolbox)]
         end
+        [:ok, pairs]
       rescue ModelOutputError, ContextOverflowError => e
-        "verification failed: #{e.message[0, 200]}"
+        [:error, "verification failed: #{e.message[0, 200]}"]
+      end
+
+      # @return [Hash{String=>String}] per-file code seen for one claim
+      def seen_map(finding, toolbox)
+        map = toolbox.seen_by_file.dup
+        if @files[finding.file]
+          excerpt = Verify.excerpt_code(@files[finding.file], finding.line)
+          map[finding.file] = map[finding.file] ? "#{excerpt}\n#{map[finding.file]}" : excerpt
+        end
+        map
       end
 
       # @return [String]
@@ -137,11 +163,20 @@ module Harness
       def prefetch(batch)
         return "" unless @ctx.retriever
 
+        seen_queries = Set.new
+        seen_ids = Set.new
         parts = batch.filter_map do |_, f|
           next unless Gate.framework_claim?(f, nil, @ctx.framework.name.to_s)
 
           ids = "#{f.problem} #{f.evidence}".scan(FRAMEWORK_QUERY).uniq.join(" ")
-          Evidence::Retriever.format(@ctx.retriever.lookup(query: ids.empty? ? f.problem[0, 160] : ids))
+          query = ids.empty? ? f.problem[0, 160] : ids
+          next unless seen_queries.add?(query.downcase)
+
+          res = @ctx.retriever.lookup(query: query)
+          unique = res.evidence.select { |e| seen_ids.add?(e.id) }
+          next if unique.empty? && !res.evidence.empty?
+
+          Evidence::Retriever.format(res.with(evidence: unique))
         end
         parts.empty? ? "" : Untrusted.fence(parts.join("\n"))
       end
@@ -152,10 +187,17 @@ module Harness
         cites = decision.citations.select { |c| c.relation == "supports" && c.evidence.version_matched }
         return decision if cites.empty?
 
+        sys = Prompts.render("support_system")
         cites.first(SUPPORT_PASSAGES).each do |cite|
           data = ["CLAIM: #{f.problem}", "CODE: #{verdict['code_quote']}",
                   "DOCUMENTATION (#{cite.evidence.docs_version}, #{cite.evidence.url || cite.evidence.ref}):", cite.evidence.excerpt].join("\n")
-          c = @ctx.client.complete(:verifier, Model::Messages.new(system: Prompts.render("support_system"), user: Untrusted.fence(data)),
+          usr = Untrusted.fence(data)
+          problems = PromptCheck.problems("support", system: sys, user: usr)
+          unless problems.empty?
+            @ctx.emit("review.support", "rejected", subject: subject(id, f), reason: "claim.failed_checks", detail: problems.join("; ")[0, 300])
+            next
+          end
+          c = @ctx.client.complete(:verifier, Model::Messages.new(system: sys, user: usr),
                                    label: "#{@ctx.label}.support", schema: Verify::SUPPORT_SCHEMA)
           ok, why = Verify.parse_support(c.value)
           if ok
@@ -177,12 +219,20 @@ module Harness
         return abstain(decision, "challenge.defence_holds", "no code excerpt to challenge against") unless file
 
         report = Untrusted.fence(["file: #{f.file}", "line: #{f.line}", "report: #{f.problem}", "code:", Verify.excerpt(file, f.line)].join("\n"))
-        system = Prompts.render("challenge_system")
-        research = ToolLoop.run(client: @ctx.client, role: :verifier, system: system, user: Prompts.render("challenge_user", report: report),
+        system = Prompts.render("challenge_system", has_docs: !@ctx.retriever.nil?, notes: @ctx.notes)
+        user = Prompts.render("challenge_user", framework: @ctx.framework.line, report: report)
+        problems = PromptCheck.problems("challenge", system: system, user: user)
+        unless problems.empty?
+          return abstain(decision, "challenge.defence_holds", "challenge prompt check failed: #{problems.join('; ')}")
+        end
+
+        research = ToolLoop.run(client: @ctx.client, role: :verifier, system: system, user: user,
                                 label: "#{@ctx.label}.challenge", toolbox: @ctx.toolbox, max_calls: @ctx.config.limits.max_lookups)
         history = research.history + [{ "role" => "assistant", "content" => research.text.to_s.empty? ? "DONE" : research.text }]
+        use_schema = @ctx.client.capabilities(:verifier).structured_output == "json_schema"
         c = @ctx.client.complete(:verifier, Model::Messages.new(system: system, user: Prompts.render("challenge_final"), history: history),
-                                 label: "#{@ctx.label}.challenge", schema: Verify::CHALLENGE_SCHEMA)
+                                 label: "#{@ctx.label}.challenge", schema: use_schema ? Verify::CHALLENGE_SCHEMA : nil,
+                                 parser: ->(o) { o.is_a?(Hash) ? o : raise(ParseError, "expected JSON object") })
         result = Verify.parse_challenge(c.value)
         case result.result
         when "survives"
@@ -207,7 +257,11 @@ module Harness
 
       # @return [Claim]
       def conclude(id, f, verdict, decision)
-        kind = decision.outcome == "accept" ? "accepted" : "rejected"
+        kind = case decision.outcome
+               when "accept" then "accepted"
+               when "abstain" then "skipped"
+               else "rejected"
+               end
         @ctx.emit("review.judge", kind, subject: subject(id, f), reason: decision.reason, detail: decision.reasons.first.to_s[0, 300])
         Claim.new(id: id, finding: f, outcome: decision.outcome, reason: decision.reason, reasons: decision.reasons,
                   severity: Gate.demonstrated_severity(f, verdict), verdict: verdict, citations: decision.citations,

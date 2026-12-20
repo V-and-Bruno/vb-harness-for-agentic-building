@@ -1,8 +1,9 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
+require "set"
 require_relative "../model/tokens"
 require_relative "../repo/map"
 require_relative "../repo/paths"
@@ -16,6 +17,13 @@ module Harness
     module Overview
       MAX_FILES = 400
       MAX_SUMMARIES = 8
+      MAX_PACKAGES = 80
+      ALLOW_SHORT = %w[api nav app faq seo rss env cli url tab].to_set.freeze
+      STOPWORDS = %w[the and for with that this from into have make add show use when what which while
+                     will should would could need want change update create remove delete file files
+                     code page pages feature build like also only each all not are but can our your
+                     them they their been more some than then just after before about here there
+                     where does done both very onto over under again please existing task].to_set.freeze
 
       # @param root [String] worktree root
       # @param request [String] the feature request
@@ -23,19 +31,13 @@ module Harness
       # @param protected [Array<String>]
       # @param map [Repo::Map, nil] built here when not given
       # @param summarize [#call, nil] (path, content) -> one sentence; nil uses cached summaries only
+      # @param nonce [String, nil] optional stable fence nonce
       # @return [Array<String>] prompt sections, each fenced
-      def self.sections(root:, request:, budget:, protected:, map: nil, summarize: nil)
+      def self.sections(root:, request:, budget:, protected:, map: nil, summarize: nil, nonce: nil)
         map ||= Repo::Map.new(root: root, protected: protected)
         paths = map.paths
-        tree = paths.first(MAX_FILES).map { |rel| "#{rel} (#{map[rel].bytes} bytes)#{route(map[rel])}" }
-        tree << "... and #{paths.size - MAX_FILES} more files" if paths.size > MAX_FILES
-        out = ["Files in the repository:\n#{Untrusted.fence(tree.join("\n"))}"]
-        if (packages = installed_packages(root))
-          # A field planner asked a blocking question based on a false claim ("no vitest dependency") while vitest
-          # was there; it now sees what is installed.
-          out << "Installed packages (from package.json; plan only with these, never an install):\n#{Untrusted.fence(packages)}"
-        end
-        used = out.sum { |o| Model::Tokens.estimate(o) }
+        out = []
+        used = 0
         add = lambda do |text|
           cost = Model::Tokens.estimate(text)
           next false if used + cost > budget
@@ -44,52 +46,196 @@ module Harness
           used += cost
           true
         end
-        words = request.downcase.scan(/[a-z][a-z0-9]{3,}/).uniq
-        named = paths.select { |rel| words.any? { |w| rel.downcase.include?(w) } }
-        named.each { |rel| (text = file_section(root, rel, protected)) && add.call(text) }
-        near = named.flat_map { |rel| map.related(rel, depth: 2) }.uniq - named
-        near.each { |rel| add.call("Signature of #{rel}:\n#{Untrusted.fence(map.signature(rel))}") }
-        lines = near.first(MAX_SUMMARIES).filter_map do |rel|
-          text = summarize ? map.summary(rel) { |p, c| summarize.call(p, c) } : map.summary(rel)
-          "#{rel}: #{text}" if text
+        tree_section = fit_tree(paths, map, budget, nonce)
+        add.call(tree_section) if tree_section
+        if (pkg_info = installed_packages(root))
+          source, packages = pkg_info
+          pkg_section = fit_packages(source, packages, [budget - used, 0].max, nonce)
+          # A field planner asked a blocking question based on a false claim ("no vitest dependency") while vitest
+          # was there; it now sees what is installed.
+          add.call(pkg_section) if pkg_section
         end
-        add.call("Summaries of related files:\n#{Untrusted.fence(lines.join("\n"))}") unless lines.empty?
+        named = rank_paths(paths, request)
+        named.each { |rel| (text = file_section(root, rel, protected, nonce)) && add.call(text) }
+        near = named.flat_map { |rel| map.related(rel, depth: 2) }.uniq - named
+        near.each { |rel| add.call("Signature of #{rel}:\n#{fence(map.signature(rel), nonce)}") }
+        lines = []
+        near.first(MAX_SUMMARIES).each do |rel|
+          pending = Model::Tokens.estimate("Summaries of related files:\n#{fence(lines.join("\n"), nonce)}")
+          break if summarize && (budget - used - pending) < 30
+
+          text = summarize ? map.summary(rel) { |p, c| summarize.call(p, c) } : map.summary(rel)
+          lines << "#{rel}: #{text}" if text
+        end
+        add.call("Summaries of related files:\n#{fence(lines.join("\n"), nonce)}") unless lines.empty?
         out
       end
 
       # @return [String]
+      def self.fence(text, nonce)
+        nonce ? Untrusted.fence(text, nonce: nonce) : Untrusted.fence(text)
+      end
+
+      # @return [String, nil]
+      def self.fit_tree(paths, map, budget, nonce)
+        entries = paths.first(MAX_FILES).map { |rel| "#{rel} (#{map[rel].bytes} bytes)#{route(map[rel])}" }
+        hidden = paths.size - entries.size
+        while entries.any?
+          lines = hidden.positive? ? entries + ["... and #{hidden} more files"] : entries
+          section = "Files in the repository:\n#{fence(lines.join("\n"), nonce)}"
+          return section if Model::Tokens.estimate(section) <= budget
+
+          entries.pop
+          hidden += 1
+        end
+        section = "Files in the repository:\n#{fence("... and #{paths.size} more files", nonce)}"
+        Model::Tokens.estimate(section) <= budget ? section : nil
+      end
+
+      # @return [String, nil]
+      def self.fit_packages(source, lines, room, nonce)
+        shown = lines.first(MAX_PACKAGES)
+        while shown.any?
+          section = "Installed packages (from #{source}; plan only with these, never an install):\n#{fence(shown.join("\n"), nonce)}"
+          return section if Model::Tokens.estimate(section) <= room
+
+          shown = shown[0...-1]
+        end
+        nil
+      end
+
+      # @return [Array<String>] matching paths ordered by relevance score
+      def self.rank_paths(paths, request)
+        lower_req = request.downcase
+        words = lower_req.scan(/[a-z][a-z0-9]{2,}/).uniq.select do |w|
+          ALLOW_SHORT.include?(w) || (w.length >= 4 && !STOPWORDS.include?(w))
+        end
+        return [] if words.empty?
+
+        scored = paths.filter_map do |rel|
+          lower = rel.downcase
+          parts = lower.split("/")
+          base = File.basename(lower, ".*")
+          score = 0
+          score += 100 if lower_req.include?(lower)
+          words.each do |w|
+            if base == w
+              score += 20
+            elsif parts.include?(w)
+              score += 10
+            elsif w.length >= 4 && lower.include?(w)
+              score += 3
+            end
+          end
+          [score, rel] if score.positive?
+        end
+        scored.sort_by { |s, rel| [-s, rel] }.map(&:last)
+      end
+
       # @param root [String]
-      # @return [String, nil] "name version" lines of dependencies and devDependencies, or nil without a package.json
+      # @return [Array(String, Array<String>), nil] [source label, lines] or nil without a recognized manifest
       def self.installed_packages(root)
+        sources = []
+        lines = []
+        pkg_lines = package_json_deps(root)
+        if pkg_lines && !pkg_lines.empty?
+          sources << "package.json"
+          lines.concat(pkg_lines)
+        end
+        [
+          ["Gemfile", gemfile_deps(root)],
+          ["pyproject.toml", pyproject_deps(root)],
+          ["requirements.txt", requirements_deps(root)],
+          ["Cargo.toml", cargo_deps(root)]
+        ].each do |name, found|
+          next if found.nil? || found.empty?
+
+          sources << name
+          lines.concat(found)
+        end
+        lines.empty? ? nil : [sources.join(", "), lines.first(MAX_PACKAGES)]
+      end
+
+      # @return [Array<String>, nil]
+      def self.package_json_deps(root)
         path = File.join(root, "package.json")
         return nil unless File.file?(path)
 
         pkg = JSON.parse(File.read(path, encoding: "UTF-8"))
         return nil unless pkg.is_a?(Hash)
 
-        lines = %w[dependencies devDependencies].flat_map do |key|
+        labels = { "dependencies" => "", "devDependencies" => " (dev)",
+                   "peerDependencies" => " (peer)", "optionalDependencies" => " (optional)" }
+        labels.flat_map do |key, tag|
           deps = pkg[key].is_a?(Hash) ? pkg[key] : {}
-          deps.map { |name, version| "#{name} #{version}#{key == 'devDependencies' ? ' (dev)' : ''}" }
+          deps.map { |name, version| "#{name} #{version}#{tag}" }
         end
-        lines.empty? ? nil : lines.first(MAX_PACKAGES).join("\n")
-      rescue JSON::ParserError
+      rescue JSON::ParserError, SystemCallError
         nil
       end
 
-      MAX_PACKAGES = 80
+      # @return [Array<String>, nil]
+      def self.gemfile_deps(root)
+        path = File.join(root, "Gemfile")
+        return nil unless File.file?(path)
+
+        File.read(path, encoding: "UTF-8").scrub.scan(/^\s*gem\s+["']([^"']+)["'](?:\s*,\s*["']([^"']+)["'])?/)
+            .map { |name, ver| ver ? "#{name} #{ver}" : name }
+      rescue SystemCallError
+        nil
+      end
+
+      # @return [Array<String>, nil]
+      def self.pyproject_deps(root)
+        path = File.join(root, "pyproject.toml")
+        return nil unless File.file?(path)
+
+        text = File.read(path, encoding: "UTF-8").scrub
+        block = text[/^dependencies\s*=\s*\[(.*?)\]/m, 1].to_s
+        block.scan(/["']([^"']+)["']/).flatten.map(&:strip).reject(&:empty?)
+      rescue SystemCallError
+        nil
+      end
+
+      # @return [Array<String>, nil]
+      def self.requirements_deps(root)
+        path = File.join(root, "requirements.txt")
+        return nil unless File.file?(path)
+
+        File.read(path, encoding: "UTF-8").scrub.lines.filter_map do |line|
+          s = line.sub(/#.*/, "").strip
+          s unless s.empty? || s.start_with?("-")
+        end
+      rescue SystemCallError
+        nil
+      end
+
+      # @return [Array<String>, nil]
+      def self.cargo_deps(root)
+        path = File.join(root, "Cargo.toml")
+        return nil unless File.file?(path)
+
+        text = File.read(path, encoding: "UTF-8").scrub
+        section = text[/^\[(?:dev-)?dependencies\]\s*\n(.*?)(?=^\[|\z)/m, 1].to_s
+        section.scan(/^([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]+)"|\{[^}]*version\s*=\s*"([^"]+)")/)
+               .map { |name, v1, v2| "#{name} #{v1 || v2}" }
+      rescue SystemCallError
+        nil
+      end
 
       def self.route(entry)
         entry.route ? ", route #{entry.route}" : ""
       end
 
       # @return [String, nil]
-      def self.file_section(root, rel, protected)
+      def self.file_section(root, rel, protected, nonce = nil)
         full = Repo::Paths.resolve_in_worktree(root, rel, protected: protected)
-        "File #{rel}:\n#{Untrusted.fence(File.read(full, mode: 'rb').force_encoding(Encoding::UTF_8).scrub)}"
+        "File #{rel}:\n#{fence(File.read(full, mode: 'rb').force_encoding(Encoding::UTF_8).scrub, nonce)}"
       rescue PathError
         nil
       end
-      private_class_method :file_section, :route, :installed_packages
+      private_class_method :file_section, :route, :installed_packages, :fence, :fit_tree, :fit_packages, :rank_paths,
+                           :package_json_deps, :gemfile_deps, :pyproject_deps, :requirements_deps, :cargo_deps
     end
   end
 end

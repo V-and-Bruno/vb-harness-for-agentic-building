@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "optparse"
@@ -41,13 +41,33 @@ module Harness
         server = UI::Server.new(app: app, port: opts[:port], token: token, log: ->(msg) { err.puts(msg) }, lan: lan)
         out.puts "harness app: #{server.url} (Ctrl+C stops it)"
         lan_notice(server.lan, out) if server.lan
-        open_browser(server.url, env, err) if opts[:open] || (opts[:open].nil? && first)
-        return server unless serve
+        wants_open = opts[:open] || (opts[:open].nil? && first)
+        unless serve
+          Thread.new { open_browser(server.url, env, err) } if wants_open
+          return server
+        end
 
-        trap("INT") { server.stop }
+        stopping = false
+        prev_int = trap("INT") { stopping = true }
+        prev_term = begin
+          trap("TERM") { stopping = true }
+        rescue ArgumentError
+          nil
+        end
+        server_thread = server.start
+        browser_thread = Thread.new { open_browser(server.url, env, err) } if wants_open
+        stopper = Thread.new do
+          sleep 0.05 until stopping || !server_thread.alive?
+          server.stop if server_thread.alive?
+        end
         begin
-          server.run
+          server_thread.join
         ensure
+          stopping = true
+          stopper.join(1)
+          browser_thread&.join(1)
+          trap("INT", prev_int) if prev_int
+          trap("TERM", prev_term) if prev_term
           app.shutdown
         end
         0
@@ -55,7 +75,8 @@ module Harness
         err.puts "harness ui: #{e.message}"
         2
       rescue SystemCallError => e
-        err.puts "harness ui: cannot listen on #{opts[:lan] ? 'the requested addresses' : '127.0.0.1'}:#{opts[:port]} (#{e.message})"
+        hint = e.is_a?(Errno::EADDRINUSE) ? " (already in use; try --port #{opts[:port] + 1})" : ""
+        err.puts "harness ui: cannot listen on #{opts[:lan] ? 'the requested addresses' : '127.0.0.1'}:#{opts[:port]} (#{e.message})#{hint}"
         2
       end
 

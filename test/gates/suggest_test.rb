@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # The checks proposed for a project no configured stack matches: read from the project's own files, fixed argv only,
@@ -37,14 +37,14 @@ class SuggestTest < Minitest::Test
     out = found("x.gemspec" => "", "bin/check" => "#!/usr/bin/env ruby\n", "test/a_test.rb" => "", "Rakefile" => "")
     assert_equal "Ruby", out.label
     assert_equal %w[ruby bin/check], argv(out)["check"]
-    assert_equal "touched", out.stack["gates"]["unit"]["scope"]
+    assert_equal "tests", out.stack["gates"]["unit"]["scope"]
     refute argv(out).key?("test"), "bin/check already runs the tests"
     assert_equal %w[check unit], out.stack["alwaysGates"].sort
   end
 
   def test_a_bundled_ruby_project_runs_its_tools_through_bundler
-    assert_equal({ "unit" => ["bundle", "exec", "ruby", "-Ilib", "-Itest", "-e", S::RUBY_TESTS, "{files}"], "test" => %w[bundle exec rake test],
-                   "spec" => %w[bundle exec rspec] },
+    assert_equal({ "unit" => ["bundle", "exec", "ruby", "-Ilib", "-Itest", "-e", S::RUBY_TESTS, "{tests}"], "test" => %w[bundle exec rake test],
+                   "spec" => %w[bundle exec rspec {tests}] },
                  argv(found("Gemfile" => "", "Gemfile.lock" => "", "Rakefile" => "", "test/a_test.rb" => "", "spec/a_spec.rb" => "")))
   end
 
@@ -75,7 +75,7 @@ class SuggestTest < Minitest::Test
   end
 
   def test_python_go_rust_and_make
-    assert_equal %w[python3 -B -m pytest -q -p no:cacheprovider], argv(found("pyproject.toml" => "[tool.pytest]", "tests/test_a.py" => ""))["test"]
+    assert_equal %w[python3 -B -m pytest -q -p no:cacheprovider {tests}], argv(found("pyproject.toml" => "[tool.pytest]", "tests/test_a.py" => ""))["test"]
     assert_equal "python", argv(S.for(@tmp, windows: true))["test"].first
     teardown
     setup
@@ -101,8 +101,35 @@ class SuggestTest < Minitest::Test
     assert_nil found("index.html" => "<h1>Hi</h1>")
     assert_nil found("package.json" => "not json")
     assert_nil found("package.json" => JSON.generate({ "scripts" => { "dev" => "vite" } }), "README.md" => "")
-    assert_nil found("Gemfile" => "", "test/a_test.rb" => ""), "touched tests alone prove nothing about a task that touches none"
     assert_nil found("Makefile" => "check := 1\n")
+    ruby_only = found("Gemfile" => "", "test/a_test.rb" => "")
+    assert_equal "tests", ruby_only.stack["gates"]["unit"]["scope"]
+  end
+
+  def test_suggest_detects_bun_pnpm_tsc_rubocop_venv_golangci_and_clippy
+    bun = found("package.json" => JSON.generate({ "scripts" => { "test" => "vitest run" }, "devDependencies" => { "typescript" => "^5" } }),
+                "bun.lock" => "", "tsconfig.json" => "{}")
+    assert_equal %w[bun run test {tests}], argv(bun)["unit"]
+    assert_equal "vitest", bun.stack["gates"]["unit"]["parser"]
+    assert_equal %w[bun x tsc --noEmit], argv(bun)["typecheck"]
+    teardown
+    setup
+    go = found("go.mod" => "", ".golangci.yml" => "")
+    assert_equal %w[golangci-lint run], argv(go)["lint"]
+    teardown
+    setup
+    rs = found("Cargo.toml" => "")
+    assert_equal %w[cargo clippy --offline -- -D warnings], argv(rs)["clippy"]
+    teardown
+    setup
+    py = found("pyproject.toml" => "[tool.pytest]\n[tool.ruff]\n[tool.mypy]\n", ".venv/bin/python" => "", "tests/test_a.py" => "", "test/test_b.py" => "")
+    assert_equal ".venv/bin/python", argv(py)["test"].first
+    assert_equal "ruff", py.stack["gates"]["lint"]["parser"]
+    assert_equal "mypy", py.stack["gates"]["typecheck"]["parser"]
+    teardown
+    setup
+    rb = found("Gemfile" => "gem 'rubocop'\n", "test/a_test.rb" => "")
+    assert_equal "rubocop", rb.stack["gates"]["lint"]["parser"]
   end
 
   def test_a_stack_for_one_project_is_used_for_that_project_only

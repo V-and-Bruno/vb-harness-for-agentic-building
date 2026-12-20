@@ -1,9 +1,10 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../errors"
 require_relative "../parse"
+require_relative "../repo/paths"
 
 module Harness
   module Plan
@@ -70,14 +71,19 @@ module Harness
       # other task creates is linked, and never when that would make a cycle: those are left for the checks to report.
       # @return [Plan]
       def linked
-        creators = tasks.flat_map { |t| t.files.create.map { |rel| [rel, t.id] } }.group_by(&:first)
+        norm = lambda do |p|
+          Repo::Paths.normalize(p)
+        rescue PathError
+          p
+        end
+        creators = tasks.flat_map { |t| t.files.create.map { |rel| [norm.call(rel), t.id] } }.group_by(&:first)
         deps = tasks.to_h { |t| [t.id, t.depends_on.dup] }
         reaches = lambda do |from, to, seen = {}|
           from == to || deps.fetch(from, []).any? { |d| !seen[d] && (seen[d] = true) && reaches.call(d, to, seen) }
         end
         tasks.each do |task|
-          (task.files.modify + task.files.read).each do |rel|
-            found = creators.fetch(rel, [])
+          (task.files.modify + task.files.read + task.files.delete).each do |rel|
+            found = creators.fetch(norm.call(rel), [])
             next unless found.size == 1
 
             id = found.first.last
@@ -126,14 +132,15 @@ module Harness
     # Strict parsing of planner output and plan files (DESIGN.md 5.3).
     module PlanParser
       # @param raw [Hash]
+      # @param root [String, nil] optional worktree root so existing write: true test paths are not added to files.create
       # @return [Plan]
       # @raise [ParseError] with the exact path, e.g. "tasks[2].files.modify: expected array of strings, got nil"
-      def self.parse(raw)
+      def self.parse(raw, root: nil)
         h = Parse.hash!(raw, "plan")
         Parse.known_keys!(h, %w[tasks questions], "")
         tasks = h["tasks"]
         Parse.fail!("tasks", "array", tasks) unless tasks.is_a?(Array)
-        parsed = tasks.each_with_index.map { |t, i| parse_task(t, "tasks[#{i}]") }
+        parsed = tasks.each_with_index.map { |t, i| parse_task(t, "tasks[#{i}]", root: root) }
         check_ids!(parsed)
         questions = h.fetch("questions", [])
         Parse.fail!("questions", "array", questions) unless questions.is_a?(Array)
@@ -141,21 +148,33 @@ module Harness
       end
 
       # @return [Task]
-      def self.parse_task(raw, path)
+      def self.parse_task(raw, path, root: nil)
         h = Parse.hash!(raw, path)
         Parse.known_keys!(h, %w[id title intent files dependsOn acceptance type], path)
         id = Parse.str!(h["id"], "#{path}.id")
-        Parse.fail!("#{path}.id", "id like T1", id) unless id.match?(TASK_ID)
+        Parse.fail!("#{path}.id", "id like T1 (starts with a letter, 1-16 letters/digits/-/_)", id) unless id.match?(TASK_ID)
         files = Parse.hash!(h["files"], "#{path}.files")
         Parse.known_keys!(files, %w[create modify read delete], "#{path}.files")
         acceptance = h["acceptance"]
         Parse.fail!("#{path}.acceptance", "array", acceptance) unless acceptance.is_a?(Array)
         lists = %w[create modify read delete].to_h { |k| [k.to_sym, Parse.strings!(files.fetch(k, []), "#{path}.files.#{k}").dup] }
         items = acceptance.each_with_index.map { |a, i| parse_acceptance(a, "#{path}.acceptance[#{i}]") }.freeze
-        # A test the task writes is one of its files: added to files.create unless the plan modifies it, so the
-        # edit rules, the checks and the file count all see it.
+        # A test the task writes is one of its files: added to files.create (or files.modify when root shows it already
+        # exists) unless already listed, so the edit rules, the checks and the file count all see it.
+        norm = ->(p) { Repo::Paths.normalize(p) rescue p }
+        known_create = lists[:create].map(&norm)
+        known_modify = lists[:modify].map(&norm)
         items.select { |a| a.kind == "test" && a.write }.each do |a|
-          lists[:create] << a.path unless lists[:create].include?(a.path) || lists[:modify].include?(a.path)
+          np = norm.call(a.path)
+          next if known_create.include?(np) || known_modify.include?(np)
+
+          if root && file_exists?(root, a.path)
+            lists[:modify] << a.path
+            known_modify << np
+          else
+            lists[:create] << a.path
+            known_create << np
+          end
         end
         Task.new(
           id: id, title: Parse.str!(h["title"], "#{path}.title"), intent: Parse.str!(h["intent"], "#{path}.intent"),
@@ -164,6 +183,13 @@ module Harness
           acceptance: items,
           type: h.key?("type") ? Parse.enum!(h["type"], "#{path}.type", COMMIT_TYPES) : nil
         )
+      end
+
+      # @return [Boolean]
+      def self.file_exists?(root, rel)
+        File.exist?(Repo::Paths.resolve_in_worktree(root, rel))
+      rescue PathError
+        false
       end
 
       # @return [Acceptance]
@@ -223,7 +249,7 @@ module Harness
                      .merge(t.files.delete.empty? ? {} : { "delete" => t.files.delete }),
           "dependsOn" => t.depends_on, "acceptance" => acc }.merge(t.type ? { "type" => t.type } : {})
       end
-      private_class_method :parse_task, :parse_acceptance, :parse_question, :check_ids!
+      private_class_method :parse_task, :parse_acceptance, :parse_question, :check_ids!, :file_exists?
     end
   end
 end

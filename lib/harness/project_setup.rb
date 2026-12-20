@@ -1,8 +1,10 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 
+require "fileutils"
+require "tmpdir"
 require_relative "errors"
 require_relative "exec"
 
@@ -108,10 +110,26 @@ module Harness
     # @param porcelain [String] git status --porcelain --untracked-files=all
     # @return [Array<String>, nil]
     def self.dependency_changes(porcelain)
-      files = porcelain.lines.map { |l| l[3..].to_s.strip }.reject(&:empty?)
+      files = porcelain.lines.flat_map do |l|
+        rest = l[3..].to_s.strip
+        next [] if rest.empty?
+
+        if rest.include?(" -> ")
+          rest.split(" -> ", 2).map { |p| unquote_git_path(p) }
+        else
+          [unquote_git_path(rest)]
+        end
+      end.uniq
       return nil if files.empty? || !files.all? { |f| DEPENDENCY_FILES.include?(f) }
 
       files
+    end
+
+    def self.unquote_git_path(raw)
+      s = raw.strip
+      return s unless s.start_with?('"') && s.end_with?('"') && s.size >= 2
+
+      s[1...-1].gsub(/\\(["\\])/, '\1')
     end
 
     # @param files [Array<String>] dependency files with uncommitted changes
@@ -141,7 +159,9 @@ module Harness
       output = +""
       ok = run_steps(fix.steps, top, env, output)
       ok &&= commit_changes(top, env, output) if fix.commit
-      [ok, output.lines.last(30).join[0, 4000]]
+      tail = output.force_encoding(Encoding::UTF_8).scrub.lines.last(30).join
+      tail = tail[-4000..] if tail.size > 4000
+      [ok, tail]
     end
 
     # The packages a new Astro project gets on top of the template, so its checks (astro check) can run on the
@@ -180,11 +200,23 @@ module Harness
       run_steps(commit_fix(files).steps, top, env, output)
     end
 
-    # The one place a fix starts a process (I4).
+    # The one place a fix starts a process (I4). Git commands disable repository hooks and supply fallback identity.
     # @return [Exec::Result]
     def self.run_one(argv, top, env)
+      if argv.first == "git"
+        hooks = File.join(Dir.tmpdir, "vb-harness", "no-hooks")
+        FileUtils.mkdir_p(hooks)
+        rest = argv.drop(1)
+        rest = ["commit", "--no-verify", *rest.drop(1)] if rest.first == "commit" && !rest.include?("--no-verify")
+        argv = ["git", "-c", "core.hooksPath=#{hooks}", *rest]
+        name = env["GIT_AUTHOR_NAME"] || "VB Harness"
+        email = env["GIT_AUTHOR_EMAIL"] || "harness@localhost"
+        env = { "GIT_AUTHOR_NAME" => name, "GIT_AUTHOR_EMAIL" => email,
+                "GIT_COMMITTER_NAME" => env["GIT_COMMITTER_NAME"] || name,
+                "GIT_COMMITTER_EMAIL" => env["GIT_COMMITTER_EMAIL"] || email }.merge(env)
+      end
       Exec.run(argv, chdir: top, env: env, timeout: TIMEOUT, max_output: 131_072)
     end
-    private_class_method :run_steps, :commit_changes, :run_one
+    private_class_method :run_steps, :commit_changes, :run_one, :unquote_git_path
   end
 end

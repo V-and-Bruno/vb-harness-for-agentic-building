@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Replies cut off at the output limit: an answer is continued where it stopped, and reasoning that ran out of room
@@ -90,10 +90,27 @@ class ContinuationTest < Minitest::Test
   end
 
   def test_a_continuation_that_would_not_fit_the_context_is_not_sent
-    srv = server([cut("{\"a\": \"#{'x' * 1500}"), Fake.ok("{}")])
+    srv = server([cut("{\"a\": \"#{'x' * 3000}"), Fake.ok("{}")])
     ask(client(srv, caps: { context_tokens: 1000 }, profile: { "maxOutputTokens" => 500 }))
     assert_equal 2, srv.chat_bodies.size
     refute_equal "assistant", srv.chat_bodies[1]["messages"].last["role"]
+  end
+
+  def test_continuation_shrinks_max_tokens_to_remaining_room
+    srv = server([cut("{\"a\": \"#{'x' * 1500}"), Fake.ok('"}')])
+    out = ask(client(srv, caps: { context_tokens: 1000 }, profile: { "maxOutputTokens" => 500 }))
+    assert_equal 2, srv.chat_bodies.size
+    assert_equal "assistant", srv.chat_bodies[1]["messages"].last["role"]
+    assert_operator srv.chat_bodies[1]["max_tokens"], :<, 500
+    assert_operator srv.chat_bodies[1]["max_tokens"], :>=, C::MIN_CONTINUE_TOKENS
+    assert_equal({ "a" => "x" * 1500 }, out.value)
+  end
+
+  def test_a_continuation_with_only_thinking_is_refused
+    srv = server([cut('{"a": '), Fake.ok("<think>still thinking</think>"), Fake.ok("{}")])
+    out = ask(client(srv))
+    assert_equal({}, out.value)
+    assert_equal 3, srv.chat_bodies.size
   end
 
   def test_a_refused_continuation_falls_back_to_asking_again
@@ -189,6 +206,20 @@ class ContinuationTest < Minitest::Test
     2.times { assert_raises(Harness::ModelOutputError) { ask(c) } }
     ask(c)
     assert_equal({ "enable_thinking" => false }, srv.chat_bodies[4]["chat_template_kwargs"])
+  end
+
+  def test_reasoning_from_non_exhausted_failure_uses_tailored_note_and_counts_schema
+    long_thought = "Step one: read the file. " * 120
+    srv = server([Fake.ok("not json", finish: "length", reasoning_content: long_thought), Fake.ok("{}")])
+    big_schema = { "type" => "object", "description" => "s" * 2400 }
+    client(srv, caps: { continuation: "none", context_tokens: 2000 }, profile: { "maxOutputTokens" => 500 })
+      .complete(:implementer, M::Messages.new(system: "s", user: "Do the task."), label: "T1.implement",
+                                                                               parser: ->(v) { v }, schema: big_schema)
+    user = srv.chat_bodies[1]["messages"].last["content"]
+    refute_includes user, C::CARRY_NOTE
+    assert_includes user, C::CARRY_NOTE_OTHER
+    prompt = M::Tokens.estimate_messages(srv.chat_bodies[1]["messages"]) + M::Tokens.estimate(JSON.generate(srv.chat_bodies[1]["response_format"]))
+    assert prompt + 500 <= 2000, "schema accounted for in carry budget (#{prompt} + 500)"
   end
 
   def test_the_discard_event_says_the_reasoning_was_kept

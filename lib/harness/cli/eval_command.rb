@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -25,18 +25,28 @@ module Harness
       # @return [Integer] exit code: 0 when every task ran, 1 when one could not, 2 on a config problem
       def self.call(args, out:, err:, env:, pipeline_for: nil)
         opts = { config: "config.json", tasks: File.join(ROOT, "tasks", "*"), out: nil, keep: false, json: false }
+        tasks_given = false
         extra = OptionParser.new do |o|
           o.banner = USAGE
           o.on("--config FILE", "Base config (default config.json)") { |v| opts[:config] = v }
           o.on("--profile-map FILE", "JSON: mapping name -> {roles, profiles} overrides") { |v| opts[:map] = v }
-          o.on("--tasks GLOB", "Task folders (default eval/tasks/*)") { |v| opts[:tasks] = v }
+          o.on("--tasks GLOB", "Task folders (default eval/tasks/*)") do |v|
+            opts[:tasks] = v
+            tasks_given = true
+          end
           o.on("--out DIR", "Where runs go (default eval-out/ next to the config)") { |v| opts[:out] = v }
           o.on("--keep", "Keep worktrees for inspection") { opts[:keep] = true }
           o.on("--json", "Machine-readable output") { opts[:json] = true }
         end.parse(args)
         # Ruby on Windows expands a wildcard in its own arguments, so --tasks 'eval/tasks/0*' arrives as one path per
-        # match. Only the first would reach --tasks, and the others would be dropped without a word.
-        opts[:tasks] = [opts[:tasks], *extra] unless extra.empty?
+        # match. Allow extra args only when --tasks was given and they look like real paths/globs; reject stray args.
+        if extra.any?
+          if tasks_given && extra.all? { |p| File.exist?(p) || Dir.glob(p).any? }
+            opts[:tasks] = [opts[:tasks], *extra]
+          else
+            raise OptionParser::InvalidArgument, "unexpected argument #{extra.first.inspect}"
+          end
+        end
         raw = read_json(opts[:config])
         Config.parse(raw, env: env)
         mappings = opts[:map] ? read_json(opts[:map]) : { "config" => {} }
@@ -56,9 +66,9 @@ module Harness
           out.puts Eval::Runner.table(results)
         end
         results.values.flatten.any? { |s| s.status == "error" } ? 1 : 0
-      rescue ParseError, ConfigError => e
+      rescue ParseError, ConfigError, GitError, ModelUnavailableError, ModelOutputError, ContextOverflowError => e
         err.puts "harness eval: #{e.message}"
-        2
+        e.is_a?(ModelOutputError) ? 1 : 2
       end
 
       # @return [Object]

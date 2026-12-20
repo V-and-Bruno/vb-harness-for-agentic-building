@@ -1,8 +1,9 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "open3"
+require_relative "ascii"
 
 module Harness
   # The only place the harness starts a subprocess (I3). Commands are argv arrays, never shell strings,
@@ -47,13 +48,16 @@ module Harness
         timed_out = waiter.join(timeout).nil?
         kill_tree(waiter.pid) if timed_out
         status = waiter.value
-        out, out_cut = finish(out_reader, stdout)
-        err, err_cut = finish(err_reader, stderr)
+        deadline = clock + DRAIN_GRACE_SEC
+        out, out_cut = finish(out_reader, stdout, deadline)
+        err, err_cut = finish(err_reader, stderr, deadline)
         Result.new(argv: shown, exit_code: timed_out ? nil : status.exitstatus, stdout: out, stderr: err,
                    timed_out: timed_out, truncated: out_cut || err_cut, ms: ((clock - started) * 1000).round)
       end
-    rescue Errno::ENOENT, Errno::EACCES, Errno::ENOEXEC => e
+    rescue Errno::ENOENT, Errno::ENOEXEC => e
       raise CommandNotFoundError, "cannot run #{argv.first.inspect}: #{e.message}"
+    rescue Errno::EACCES => e
+      raise CommandNotFoundError, "permission denied running #{argv.first.inspect}: #{e.message}"
     end
 
     # A process left running (a project's dev server for Preview): its pid, whether it is alive, the end of its
@@ -71,11 +75,14 @@ module Harness
         @waiter = waiter
         @pid = waiter.pid
         @mutex = Mutex.new
-        @tail = +""
+        @tail = String.new(encoding: Encoding::BINARY)
         @readers = streams.map do |io|
           Thread.new do
             while (chunk = io.readpartial(4096))
-              @mutex.synchronize { @tail = (@tail + chunk.scrub)[-KEEP..] || (@tail + chunk.scrub) }
+              @mutex.synchronize do
+                combined = @tail + chunk.b
+                @tail = combined.bytesize > KEEP ? combined.byteslice(-KEEP, KEEP) : combined
+              end
             end
           rescue IOError, SystemCallError
             nil
@@ -87,11 +94,11 @@ module Harness
       def alive? = @waiter.alive?
 
       # @return [String] the last few KB of stdout and stderr together
-      def output = @mutex.synchronize { @tail.dup }
+      def output = @mutex.synchronize { @tail.dup.force_encoding(Encoding::UTF_8).scrub }
 
       # @return [void]
       def stop
-        Exec.kill_tree(@pid) if alive?
+        Exec.kill_tree(@pid, graceful: true) if alive?
         @waiter.join(5)
       end
     end
@@ -112,13 +119,15 @@ module Harness
       stdin, stdout, stderr, waiter = Open3.popen3(env, [argv[0], argv[0]], *argv[1..], **opts)
       stdin.close
       Background.new(shown, waiter, [stdout, stderr])
-    rescue Errno::ENOENT, Errno::EACCES, Errno::ENOEXEC => e
+    rescue Errno::ENOENT, Errno::ENOEXEC => e
       raise CommandNotFoundError, "cannot run #{argv.first.inspect}: #{e.message}"
+    rescue Errno::EACCES => e
+      raise CommandNotFoundError, "permission denied running #{argv.first.inspect}: #{e.message}"
     end
 
-    # @return [Boolean] true on Windows
+    # @return [Boolean] true on native Windows
     def self.windows?
-      RUBY_PLATFORM.match?(/mswin|mingw|cygwin/)
+      RUBY_PLATFORM.match?(/mswin|mingw/)
     end
 
     # Characters cmd.exe interprets even inside arguments; a batch file never receives them.
@@ -137,9 +146,16 @@ module Harness
     def self.resolve(name, path:, pathext:, windows: windows?)
       return name if name.include?("/") || name.include?("\\")
 
-      exts = (pathext || DEFAULT_PATHEXT).split(";").reject(&:empty?)
-      names = !windows || !File.extname(name).empty? ? [name] : exts.map { |e| name + e.downcase }
-      dirs = (path || "").split(windows ? ";" : ":").reject(&:empty?)
+      raw_exts = (pathext.nil? || pathext.empty? ? DEFAULT_PATHEXT : pathext).split(";").reject(&:empty?)
+      exts = raw_exts.empty? ? DEFAULT_PATHEXT.split(";") : raw_exts
+      names = if !windows || (!File.extname(name).empty? && exts.any? { |e| Ascii.same?(e, File.extname(name)) })
+                [name]
+              elsif !File.extname(name).empty?
+                [name, *exts.map { |e| name + e.downcase }]
+              else
+                exts.map { |e| name + e.downcase }
+              end
+      dirs = (path || "").split(windows ? ";" : ":").map { |d| d.delete_prefix('"').delete_suffix('"') }.reject(&:empty?)
       dirs.each do |dir|
         names.each do |n|
           candidate = File.join(dir, n)
@@ -157,7 +173,9 @@ module Harness
     # @return [Array<String>] argv with argv[0] resolved
     # @raise [CommandNotFoundError, UnsafeArgumentError]
     def self.prepare(argv, env)
-      resolved = resolve(argv[0], path: env["PATH"] || env["Path"], pathext: env["PATHEXT"], windows: true)
+      path = env_lookup(env, "PATH")
+      pathext = env_lookup(env, "PATHEXT")
+      resolved = resolve(argv[0], path: path, pathext: pathext, windows: true)
       raise CommandNotFoundError, "cannot run #{argv[0].inspect}: not found on PATH" unless resolved
 
       if resolved.match?(BATCH_EXT)
@@ -169,6 +187,15 @@ module Harness
       end
       [resolved, *argv[1..]]
     end
+
+    # @return [String, nil] case-insensitive lookup for Windows env keys
+    def self.env_lookup(env, key)
+      return env[key] if env.key?(key)
+
+      pair = env.find { |k, _| Ascii.same?(k, key) }
+      pair&.last
+    end
+    private_class_method :env_lookup
 
     # @param argv [Object]
     # @return [void]
@@ -188,10 +215,13 @@ module Harness
     # @return [void]
     # @raise [ArgumentError]
     def self.check_env!(env)
-      raise ArgumentError, "env: expected hash, got #{env.class}" unless env.is_a?(Hash)
+      hint = env.equal?(ENV) ? " (pass ENV.to_h)" : ""
+      raise ArgumentError, "env: expected hash, got #{env.class}#{hint}" unless env.is_a?(Hash)
 
       env.each do |k, v|
         raise ArgumentError, "env: keys and values must be strings (#{k.inspect})" unless k.is_a?(String) && v.is_a?(String)
+        raise ArgumentError, "env: key #{k.inspect} contains NUL or '='" if k.include?("\0") || k.include?("=")
+        raise ArgumentError, "env: value for #{k.inspect} contains NUL byte" if v.include?("\0")
       end
     end
     private_class_method :check_env!
@@ -226,25 +256,52 @@ module Harness
     # Wait for a reader thread; if a grandchild still holds the pipe, close it and move on.
     # @param reader [Thread]
     # @param io [IO]
+    # @param deadline [Float]
     # @return [Array(String, Boolean)]
-    def self.finish(reader, io)
-      io.close if reader.join(DRAIN_GRACE_SEC).nil?
+    def self.finish(reader, io, deadline = clock + DRAIN_GRACE_SEC)
+      remaining = [deadline - clock, 0].max
+      io.close if reader.join(remaining).nil?
+      return ["", false] if reader.join(0.5).nil?
+
       buf, cut = reader.value
       [buf.force_encoding(Encoding::UTF_8).scrub, cut]
+    rescue IOError
+      ["", false]
     end
     private_class_method :finish
 
     # Kill a process and its children.
     # @param pid [Integer]
+    # @param graceful [Boolean] send SIGTERM first on POSIX before SIGKILL
     # @return [void]
-    def self.kill_tree(pid)
+    def self.kill_tree(pid, graceful: false)
       if windows?
-        taskkill = File.join(ENV.fetch("SystemRoot", "C:\\Windows"), "System32", "taskkill.exe")
-        Open3.popen3({}, [taskkill, taskkill], "/T", "/F", "/PID", pid.to_s) { |_i, _o, _e, w| w.value }
+        sys = ENV.fetch("SystemRoot", "C:\\Windows")
+        taskkill = File.join(sys, "System32", "taskkill.exe")
+        kill_env = { "SystemRoot" => sys, "PATH" => File.join(sys, "System32") }
+        Open3.popen3(kill_env, [taskkill, taskkill], "/T", "/F", "/PID", pid.to_s, unsetenv_others: true) do |i, o, e, w|
+          i.close
+          # Drain both pipes concurrently so large process trees never deadlock on full pipe buffers.
+          ot = Thread.new { o.read }
+          et = Thread.new { e.read }
+          if w.join(5).nil?
+            o.close
+            e.close
+          end
+          ot.join(1)
+          et.join(1)
+        end
+      elsif graceful
+        Process.kill("TERM", -pid)
+        5.times do
+          sleep 0.1
+          Process.kill(0, -pid)
+        end
+        Process.kill("KILL", -pid)
       else
         Process.kill("KILL", -pid)
       end
-    rescue Errno::ESRCH, Errno::ENOENT
+    rescue Errno::ESRCH, Errno::ENOENT, Errno::EPERM, Errno::EACCES, IOError
       nil
     end
 

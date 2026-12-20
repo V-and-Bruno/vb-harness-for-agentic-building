@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # LAN mode (I15): only a private address, only after pairing with the computer's code, and only the allowed actions;
@@ -159,5 +159,17 @@ class UILanTest < Minitest::Test
     assert_equal({ "on" => false }, JSON.parse(local("POST", "/api/lan/stop").body))
     assert_equal 403, lan("GET", "/api/state", headers: cookie).status, "after Stop sharing nothing answers on the LAN"
     assert_equal 403, lan("GET", "/").status
+  end
+
+  def test_server_keeps_passed_lan_instance_and_exposes_interfaces
+    passed = Lan.new(ip: IP, port: 1)
+    srv = Harness::UI::Server.new(app: @app, port: 0, token: @token, lan: passed, listen_lan: false)
+    assert_same passed, srv.lan
+    assert_equal srv.port, passed.port
+    json = passed.to_json_hash
+    assert_equal IP, json["ip"]
+    assert_kind_of Array, json["interfaces"]
+  ensure
+    srv&.stop
   end
 end

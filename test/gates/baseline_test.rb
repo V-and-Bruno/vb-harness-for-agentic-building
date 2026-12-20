@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -124,8 +124,23 @@ class BaselineTest < Minitest::Test
   end
 
   def test_timeouts_compare_by_status
-    assert_equal "baseline_same", B.compare(result("timeout"), result("timeout")).verdict
-    assert_equal "regressed", B.compare(result("timeout"), result("failed", [diag(*A)])).verdict
+    same = B.compare(result("timeout"), result("timeout"))
+    assert_equal "timeout", same.verdict
+    refute same.ok?, "a timeout is never treated as baseline_same"
+    other = B.compare(result("timeout"), result("failed", [diag(*A)]))
+    assert_equal "timeout", other.verdict
+    refute other.ok?
+    assert_equal "regressed", B.compare(result("failed", [diag(*A)]), result("timeout")).verdict
+  end
+
+  def test_normalize_refines_volatile_tokens_and_parsed_diagnostic_keys
+    assert_includes B.normalize("addr 0x7fff1234 --seed 42 pid 999 http://localhost:3000 /app/src/a.ts"),
+                    "addr <addr> --seed <seed> pid <pid> http://localhost:<port> <path>"
+    assert_equal "id 12345678", B.normalize("id 12345678"), "plain decimal integers are not hashes"
+    assert_equal "sha <hash>", B.normalize("sha deadbeef")
+    cmp = B.compare(result("failed", [diag("src/a.ts", "TS1", "failed in 420ms")]),
+                    result("failed", [diag("src/a.ts", "TS1", "failed in 910ms")]))
+    assert_equal "baseline_same", cmp.verdict
   end
 
   def test_unparsed_output_compares_by_text

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # harness demo: the real pipeline on a bundled project, answered by a scripted model on 127.0.0.1.
@@ -46,5 +46,19 @@ class DemoTest < Minitest::Test
     assert_match(%r{\Ahttp://127\.0\.0\.1:\d+/v1\z}, server.base_url, "only on this machine")
   ensure
     server&.stop
+  end
+
+  def test_prune_sites_removes_old_inactive_dirs_and_keeps_recent_and_active
+    dir = File.join(@tmp, "demo")
+    %w[site-20260101-000001-aaaa site-20260101-000002-bbbb site-20260101-000003-cccc site-20260101-000004-dddd].each do |name|
+      FileUtils.mkdir_p(File.join(dir, name))
+    end
+    active_store = Harness::State::RunStore.new(runs_dir: File.join(dir, "runs"), run_id: "r20260101-000001-aaaa")
+    active_store.write_run({ "status" => "running", "repo" => File.join(dir, "site-20260101-000001-aaaa") })
+    File.write(active_store.lock_path, JSON.generate({ "pid" => Process.pid }))
+
+    Harness::Demo.prune_sites(dir, keep: 2)
+    remaining = Dir.children(dir).select { |d| d.start_with?("site-") }.sort
+    assert_equal %w[site-20260101-000001-aaaa site-20260101-000003-cccc site-20260101-000004-dddd], remaining
   end
 end

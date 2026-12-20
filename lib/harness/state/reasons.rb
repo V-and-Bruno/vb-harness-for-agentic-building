@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 module Harness
@@ -35,12 +35,14 @@ module Harness
         "plan.unknown_gate" => "plan names a gate the stack does not define",
         "plan.gate_unavailable" => "plan names a gate that cannot run in this repository",
         "plan.not_a_test_file" => "plan names a test that is not a test file",
+        "plan.conflicting_path" => "plan both modifies and deletes the same file",
         "edit.search_not_found" => "edit search text not found",
         "edit.search_ambiguous" => "edit search text matched more than once",
         "edit.undeclared_path" => "edit to a file the task does not declare",
         "edit.protected_path" => "edit to a protected path",
         "edit.outside_worktree" => "edit outside the worktree",
         "edit.create_exists" => "create over an existing file",
+        "edit.invalid_encoding" => "file is not valid UTF-8 text",
         "task.no_changes" => "the task made no changes",
         "fix.same_errors_twice" => "fix left the same errors",
         "fix.rounds_exhausted" => "fix rounds used up",
@@ -56,7 +58,14 @@ module Harness
         "support.docs_do_not_establish" => "docs do not establish the claim",
         "challenge.defence_holds" => "defence holds",
         "confirm.test_passes" => "confirming test passes",
-        "confirm.test_not_writable" => "confirming test could not be written"
+        "confirm.test_not_writable" => "confirming test could not be written",
+        "confirm.no_gate" => "stack has no runnable test gate",
+        "confirm.no_test" => "fixer wrote no confirming test",
+        "confirm.apply_rejected" => "confirming test edit was rejected",
+        "confirm.test_timeout" => "confirming test timed out",
+        "confirm.test_skipped" => "confirming test was skipped",
+        "confirm.test_load_error" => "confirming test failed to load or compile",
+        "confirm.error" => "confirming test hit an error"
       }.freeze
       # gate.<what>:<gate name>, e.g. gate.failed:typecheck
       GATE = /\Agate\.(failed|timeout|skipped):([A-Za-z0-9_.-]{1,40})\z/

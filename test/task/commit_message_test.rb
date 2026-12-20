@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -19,11 +19,11 @@ class CommitMessageTest < Minitest::Test
   end
 
   def test_without_a_type_the_message_keeps_the_task_id
-    assert_equal "T1: Add the Badge component\n\nGates passed: typecheck, build", build(task)
+    assert_equal "T1: Add the Badge component\n\nGates passed: typecheck, build\nHarness-Task: T1", build(task)
   end
 
   def test_a_type_gives_a_conventional_subject_with_a_lowercase_start
-    assert_equal "feat: add the Badge component\n\nGates passed: typecheck, build", build(task(type: "feat"))
+    assert_equal "feat: add the Badge component\n\nGates passed: typecheck, build\nHarness-Task: T1", build(task(type: "feat"))
   end
 
   def test_an_acronym_keeps_its_case
@@ -42,14 +42,26 @@ class CommitMessageTest < Minitest::Test
 
   def test_the_trailer_fills_every_placeholder
     msg = build(task(type: "fix"), "Commit by {model} from vb-harness {version}. {checks} checks passed ({gates})")
-    assert_equal "Commit by some-model from vb-harness 9.9.9. 2 checks passed (typecheck, build)", msg.lines.last
+    assert_equal "Commit by some-model from vb-harness 9.9.9. 2 checks passed (typecheck, build)", msg.lines[-2].chomp
+    assert_equal "Harness-Task: T1", msg.lines.last.chomp
   end
 
   def test_one_passed_check_is_not_plural
     one = M.build(task: task(type: "fix"), template: "{checks} checks passed, {checks} gates ran", model: "m", version: "1", gates: ["typecheck"])
-    assert_equal "1 check passed, 1 gate ran", one.lines.last
+    assert_equal "1 check passed, 1 gate ran", one.lines[-2].chomp
     none = M.build(task: task(type: "fix"), template: "{checks} checks passed", model: "m", version: "1", gates: [])
-    assert_equal "0 checks passed", none.lines.last
+    assert_equal "0 checks passed", none.lines[-2].chomp
+  end
+
+  def test_matches_task_checks_trailer_then_subject
+    t = task(type: "feat")
+    t2 = task(id: "T2", type: "feat")
+    msg = build(t)
+    assert M.matches_task?(msg, M.subject(t), t)
+    refute M.matches_task?(msg, M.subject(t), t2), "same subject with different Harness-Task trailer must not match"
+    assert M.matches_task?("T1: legacy", "T1: legacy", t)
+    assert M.matches_task?(M.subject(t), M.subject(t), t)
+    refute M.matches_task?("feat: other", "feat: other", t)
   end
 
   def test_the_plan_rejects_an_unknown_type_and_keeps_a_known_one

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -83,10 +83,51 @@ class MapTest < Minitest::Test
     hacked = entries.find { |f| JSON.parse(File.read(f))["exports"] == %w[rate Rate] }
     File.write(hacked, JSON.generate({ "imports" => [], "exports" => ["fromCache"], "declarations" => [] }))
     File.write(File.join(@root, "src/lib/price.ts"), "export const price = 1;\n")
-    map.scan
-    assert_equal ["fromCache"], map["src/lib/tax.ts"].exports, "unchanged files come from the cache"
-    assert_empty map["src/lib/price.ts"].imports, "changed files are parsed again"
+    # Fresh map reads unchanged files from disk cache; changed file is reparsed.
+    fresh = Harness::Repo::Map.new(root: @root, cache_dir: @cache, protected: MF::PROTECTED)
+    assert_equal ["fromCache"], fresh["src/lib/tax.ts"].exports, "unchanged files come from the cache"
+    assert_empty fresh["src/lib/price.ts"].imports, "changed files are parsed again"
     assert_equal 10, Dir.glob(File.join(@cache, "map", "*.json")).size
+    # In-memory [mtime, size] cache keeps unchanged entries across rescans.
+    tax_entry = fresh["src/lib/tax.ts"]
+    fresh.scan
+    assert_equal tax_entry, fresh["src/lib/tax.ts"]
+  end
+
+  def test_routes_aliases_source_parse_and_summary_guards
+    FileUtils.mkdir_p(File.join(@root, "pages"))
+    FileUtils.mkdir_p(File.join(@root, "app", "(shop)", "items"))
+    FileUtils.mkdir_p(File.join(@root, "src", "routes", "about"))
+    File.write(File.join(@root, "pages", "faq.astro"), "---\n---\n<p>faq</p>\n")
+    File.write(File.join(@root, "app", "(shop)", "items", "page.tsx"), "export default function Page() {}\n")
+    File.write(File.join(@root, "src", "routes", "about", "+page.svelte"), "<h1>About</h1>\n")
+    File.write(File.join(@root, "tsconfig.json"), %({\n  // comment\n  "compilerOptions": { "baseUrl": ".", "paths": { "#lib/*": ["src/lib/*"] } }\n}\n))
+    File.write(File.join(@root, "src", "lib", "reexport.ts"), "export {\n  type Foo,\n  bar as baz,\n} from \"#lib/tax\";\nexport * from \"./price.js\";\n")
+    File.write(File.join(@root, "src", "lib", "card.astro"), "---\ninterface Props {\n  title: \"a { b }\";\n  /* } */\n  count: number;\n}\nconst blog = getCollection('blog');\n---\n<script>\nimport { rate } from './tax';\n</script>\n")
+    File.write(File.join(@root, "src", "lib", "mod.rb"), "class Foo\n  attr_reader :name\n  def Foo.make; end\n  def name=(v); end\nend\nPoint = Data.define(:x, :y)\n")
+    File.write(File.join(@root, "src", "lib", "index.html"), "<script src=\"./price.ts\"></script><link href=\"./style.css\">\n")
+    File.write(File.join(@root, "src", "lib", "style.css"), "@import url(\"./theme.css\");\n")
+    File.write(File.join(@root, "src", "lib", "theme.css"), "body {}\n")
+    File.write(File.join(@root, "src", "content.config.ts"), "export const collections = {\n  posts: defineCollection({}),\n};\n")
+    m = Harness::Repo::Map.new(root: @root, cache_dir: @cache, protected: MF::PROTECTED)
+    assert_equal "/faq", m["pages/faq.astro"].route
+    assert_equal "/items", m["app/(shop)/items/page.tsx"].route
+    assert_equal "/about", m["src/routes/about/+page.svelte"].route
+    assert_equal %w[src/lib/tax.ts src/lib/price.ts], m["src/lib/reexport.ts"].imports
+    assert_equal %w[Foo baz], m["src/lib/reexport.ts"].exports
+    assert_equal ["src/lib/tax.ts"], m["src/lib/card.astro"].imports
+    assert_includes m["src/lib/card.astro"].props, "count: number;"
+    assert_equal %w[Foo name make name= Point], m["src/lib/mod.rb"].exports
+    assert_equal %w[src/lib/price.ts src/lib/style.css], m["src/lib/index.html"].imports
+    assert_equal ["src/lib/theme.css"], m["src/lib/style.css"].imports
+    assert_equal({ "posts" => "src/content.config.ts" }, m.collections)
+
+    calls = 0
+    assert_equal "Computes tax.", m.summary("src/lib/tax.ts") { |_p, _c| "Here is a summary:\nComputes tax." }
+    assert_nil m.summary("src/lib/price.ts") { |_p, _c| calls += 1; nil }
+    assert_nil m.summary("src/lib/price.ts") { |_p, _c| calls += 1; "Should not retry." }
+    assert_equal 1, calls, "negative cache skips retrying transient summarizer failure for this run"
+    assert_nil m.summary("src/lib/format.ts") { |_p, _c| "Only a preamble:" }
   end
 
   def test_summaries_are_made_once_per_content

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -152,5 +152,34 @@ class UIBuildsTest < Minitest::Test
     err = assert_raises(Harness::ConfigError) { builds.stop("r20260101-000000-abcd") }
     assert_match(/\Ano run/, err.message)
     assert_raises(Harness::ConfigError) { builds.stop("../escape") }
+  end
+
+  def test_fixes_cached_per_run_state_and_note_rejects_non_running_runs
+    fix_calls = 0
+    id = "r20260101-000000-abcf"
+    store = Harness::State::RunStore.new(runs_dir: @runs, run_id: id)
+    store.write_run({ "status" => "done", "mode" => "pipeline" })
+    builds = Harness::UI::Builds.new(runs_dir: @runs, pipeline: -> { raise "not used" },
+                                     fixes: ->(_run) { fix_calls += 1; {} }, sleeper: ->(_) {})
+    sse = Recorder.new
+    builds.events(id, 0, sse)
+    assert_equal 1, fix_calls
+    err = assert_raises(Harness::ConfigError) { builds.note(id, "late note") }
+    assert_match(/only a running agent-mode run reads notes/, err.message)
+    refute File.exist?(File.join(store.dir, "notes.jsonl"))
+  end
+
+  def test_failed_event_is_reported_per_connection_not_shared
+    builds = Harness::UI::Builds.new(runs_dir: @runs, pipeline: -> { CrashingPipeline.new(@runs) }, sleeper: ->(_) {})
+    id = builds.start(request: "build it", repo: @tmp)
+    store = Harness::State::RunStore.new(runs_dir: @runs, run_id: id)
+    deadline = Time.now + 5
+    sleep 0.02 until store.read_run["status"] == "failed" || Time.now > deadline
+    s1 = Recorder.new
+    s2 = Recorder.new
+    builds.events(id, 0, s1)
+    builds.events(id, 0, s2)
+    assert(s1.sent.any? { |name, _| name == "failed" }, "first connection sees failed")
+    assert(s2.sent.any? { |name, _| name == "failed" }, "second connection also sees failed")
   end
 end

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # I15: the app listens on 127.0.0.1 only, refuses foreign Host headers, needs the token and its own Origin for every
@@ -94,5 +94,23 @@ class UIServerTest < Minitest::Test
     render = js[/function messageNode.*?\n  }\n/m] + js[/function markdown.*?\n  }\n/m] + js[/function inline.*?\n  }\n/m]
     refute_includes render, "post(", "rendering a message never sends anything"
     refute_includes render, "fetch(", "rendering a message never calls the server"
+  end
+
+  def test_http_rejects_malformed_framing_invalid_utf8_and_preserves_plus_in_path
+    send_raw = lambda do |raw|
+      sock = TCPSocket.new("127.0.0.1", @port)
+      sock.write(raw)
+      res = sock.read
+      sock.close
+      res[/\AHTTP\/1\.1 (\d+)/, 1].to_i
+    end
+
+    assert_equal 400, send_raw.call("GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:#{@port}\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n")
+    assert_equal 400, send_raw.call("GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:#{@port}\r\nContent-Length: abc\r\n\r\n")
+    assert_equal 501, send_raw.call("POST /api/chats HTTP/1.1\r\nHost: 127.0.0.1:#{@port}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+    bad_utf8 = "\xFF\xFE".b
+    assert_equal 400, send_raw.call("POST /api/chats HTTP/1.1\r\nHost: 127.0.0.1:#{@port}\r\nContent-Type: application/json\r\nContent-Length: #{bad_utf8.bytesize}\r\n\r\n".b + bad_utf8)
+    assert_equal 200, C.request(@port, "GET", "/api/state", headers: { "Host" => "[::1]:#{@port}" }).status
+    assert_equal "/a+b c", Harness::UI::HTTP.decode_path("/a+b%20c")
   end
 end

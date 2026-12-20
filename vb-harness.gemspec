@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "lib/harness/version"
@@ -12,10 +12,10 @@ Gem::Specification.new do |s|
                   "every change with the project's own checks. Zero dependencies."
   s.authors = ["V and Bruno LLC"]
   s.homepage = "https://github.com/Viktotovich/vb-harness-for-agentic-building"
-  s.license = "Apache-2.0"
+  s.license = "LicenseRef-MITNC-1.0"
   s.required_ruby_version = ">= 3.3"
   s.files = Dir.glob(%w[exe/* lib/**/* prompts/**/* LICENSE NOTICE README.md config.example.json],
-                     base: __dir__).select { |f| File.file?(File.join(__dir__, f)) }
+                     base: __dir__).select { |f| File.file?(File.join(__dir__, f)) && !f.end_with?(".tmp") }.sort
   s.bindir = "exe"
   s.executables = ["harness"]
   s.require_paths = ["lib"]

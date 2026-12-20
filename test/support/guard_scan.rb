@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "find"
@@ -29,7 +29,7 @@ module TestSupport
     }.freeze
     RAW_SHELL_RULES = {
       "open with pipe" => /\bopen\s*\(?\s*["']\|/,
-      "IO read with pipe" => /\bIO\s*\.\s*(?:read|readlines|write|foreach|binread)\s*\(?\s*["']\|/
+      "IO read with pipe" => /\b(?:IO|File)\s*\.\s*(?:read|readlines|write|foreach|binread)\s*\(?\s*["']\|/
     }.freeze
     EXEC_FILE = "lib/harness/exec.rb"
 
@@ -44,13 +44,15 @@ module TestSupport
         "-----" + "BEGIN "
       ].join("|")
     )
+    HOME_BIN_RE = Regexp.new(HOME_RE.source, Regexp::NOENCODING)
+    SECRET_BIN_RE = Regexp.new(SECRET_RE.source, Regexp::NOENCODING)
 
     # I14: the require allowlist from DESIGN.md section 2.
     REQUIRE_ALLOW = %w[
       json net/http uri open3 optparse fileutils pathname digest securerandom time timeout find
       tempfile tmpdir socket erb set shellwords minitest/autorun
     ].freeze
-    REQUIRE_RE = /^\s*require\b\s*\(?\s*(?<arg>\S[^\n#]*)/
+    REQUIRE_RE = /(?:^|;)\s*(?:Kernel\.)?(?:require|load|autoload)\b\s*\(?\s*(?<arg>\S[^\n#;]*)/
 
     module_function
 
@@ -74,14 +76,19 @@ module TestSupport
       File.binread(path, 8192).include?("\0")
     end
 
-    # Blank comments and simple string literals so rules see only code.
+    # Blank comments and simple string literals so rules see only code, while preserving #{...} interpolations.
     # String contents become the single token S.
     # @param line [String]
     # @return [String]
     def code_only(line)
       return "" if line.lstrip.start_with?("#")
 
-      line.gsub(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/, "S").sub(/\s#\s.*\z/, "")
+      out = line.gsub(/"((?:\\.|[^"\\])*)"/) do
+        body = Regexp.last_match(1)
+        interps = body.scan(/#\{([^}]*)\}/).flatten
+        interps.empty? ? "S" : "S #{interps.join(' ')} "
+      end
+      out.gsub(/'(?:\\.|[^'\\])*'/, "S").sub(/\s#\s.*\z/, "")
     end
 
     # @param text [String] file content
@@ -113,6 +120,29 @@ module TestSupport
       end
     end
 
+    # Fast binary-safe scan for home paths and secrets (avoids UTF-8 scrubbing and splitting huge media files line by line).
+    # @param bytes [String] raw file bytes
+    # @param file [String] label for hits
+    # @return [Array<Hit>]
+    def leak_hits_bytes(bytes, file)
+      raw = bytes.b
+      hits = []
+      [[HOME_BIN_RE, "home path"], [SECRET_BIN_RE, "secret pattern"]].each do |re, rule|
+        pos = 0
+        while (m = raw.match(re, pos))
+          idx = m.begin(0)
+          line_no = raw.byteslice(0, idx).count("\n") + 1
+          line_start = (raw.rindex("\n", idx) || -1) + 1
+          line_end = raw.index("\n", idx) || raw.bytesize
+          snippet = raw.byteslice(line_start, line_end - line_start).force_encoding(Encoding::UTF_8).scrub.strip[0, 120]
+          hits << Hit.new(file: file, line: line_no, text: snippet, rule: rule)
+          pos = line_end + 1
+          break if pos >= raw.bytesize
+        end
+      end
+      hits
+    end
+
     # @param text [String]
     # @param file [String]
     # @return [Array<Hit>]
@@ -129,8 +159,14 @@ module TestSupport
     # @return [Array<Hit>]
     def require_hits(text, file)
       each_line(text).filter_map do |line, n|
+        next if line.lstrip.start_with?("#")
+
         m = line.match(REQUIRE_RE)
         next unless m
+
+        if line.match?(/(?:^|;)\s*(?:Kernel\.)?(?:load|autoload)\b/)
+          next Hit.new(file: file, line: n, text: line.strip, rule: "dynamic require")
+        end
 
         lit = m[:arg].strip.match(/\A["']([^"']+)["']\)?\s*(?:if|unless|\z)/)
         rule = if lit.nil? then "dynamic require"

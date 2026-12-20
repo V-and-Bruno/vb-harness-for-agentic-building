@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -133,6 +133,12 @@ class FigmaDesignsTest < Minitest::Test
     ], D::Outline.lines(card)
     bubble = { "name" => "Bubble", "type" => "FRAME", "rectangleCornerRadii" => [16.0, 16.0, 4.0, 16.0] }
     assert_equal ['Frame "Bubble": radius 16 16 4 16'], D::Outline.lines(bubble)
+    divider = { "name" => "Div", "type" => "FRAME", "opacity" => 0.996, "itemSpacing" => 0,
+                "fills" => [{ "type" => "SOLID", "color" => { "r" => 1, "g" => 0, "b" => 0 } },
+                            { "type" => "SOLID", "color" => { "r" => 0, "g" => 0, "b" => 0 }, "opacity" => 0 }],
+                "strokes" => [{ "type" => "SOLID", "color" => { "r" => 0, "g" => 0, "b" => 0 } }],
+                "individualStrokeWeights" => { "top" => 0, "right" => 0, "bottom" => 1, "left" => 0 } }
+    assert_equal ['Frame "Div": fill #FF0000, stroke #000000 0px 0px 1px 0px'], D::Outline.lines(divider)
   end
 
   def test_unexpected_shapes_do_not_break_the_outline

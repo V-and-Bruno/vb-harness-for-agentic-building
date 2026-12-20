@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # The robust caller's recovery paths, against a fake OpenAI-compatible server
@@ -120,9 +120,11 @@ class ClientTest < Minitest::Test
   end
 
   # A live run spent about three minutes on each verifier reply that thought until it ran out of room, then
-  # answered in seconds with thinking off. After two of those, the role starts with thinking off.
+  # answered in seconds with thinking off. After two thinking_exhausted replies, the role starts with thinking off.
+  # Plain truncation (without thinking) does not strike thinking.
   def test_a_role_that_keeps_running_out_of_room_thinking_stops_thinking
-    srv = server([INCOMPLETE, Fake.ok("{}"), INCOMPLETE, Fake.ok("{}"), Fake.ok("{}"), Fake.ok("{}")])
+    exhausted = Fake.ok(nil, finish: "length", reasoning_content: "thinking...")
+    srv = server([exhausted, Fake.ok("{}"), exhausted, Fake.ok("{}"), Fake.ok("{}"), Fake.ok("{}")])
     c = client(srv)
     2.times { assert ask(c).retried_without_thinking }
     third = ask(c)
@@ -130,6 +132,12 @@ class ClientTest < Minitest::Test
     assert_equal({ "enable_thinking" => false }, srv.chat_bodies[4]["chat_template_kwargs"], "the third call starts with thinking off")
     c.complete(:planner, msgs, label: "plan", parser: ->(v) { v }, schema: { "type" => "object" })
     assert_nil srv.chat_bodies[5]["chat_template_kwargs"], "other roles still think"
+
+    plain_srv = server([INCOMPLETE, Fake.ok("{}"), INCOMPLETE, Fake.ok("{}"), Fake.ok("{}")])
+    plain_c = client(plain_srv)
+    2.times { assert ask(plain_c).retried_without_thinking }
+    ask(plain_c)
+    assert_nil plain_srv.chat_bodies[4]["chat_template_kwargs"], "plain model.truncated does not strike thinking"
   end
 
   # A field run: the first reply was cut off and the retry with thinking off came back with no edits, which was
@@ -278,10 +286,105 @@ class ClientTest < Minitest::Test
     assert_includes body["messages"].first["content"], "Reply with only JSON matching this schema"
   end
 
-  def test_prompt_notes_are_appended_last
+  def test_prompt_notes_precede_schema_and_empty_system_is_omitted
     srv = server([Fake.ok("{}")])
     ask(client(srv, caps: { structured_output: "prompt" }, profile: { "promptNotes" => "Keep answers short." }))
-    assert srv.chat_bodies.first["messages"].first["content"].end_with?("\n\nKeep answers short.")
+    sys = srv.chat_bodies.first["messages"].first["content"]
+    assert_operator sys.index("Keep answers short."), :<, sys.index("Reply with only JSON matching this schema:")
+
+    srv2 = server([Fake.ok("hi")])
+    client(srv2).complete(:summarizer, M::Messages.new(system: "", user: "hello"), label: "chat")
+    assert_equal [{ "role" => "user", "content" => "hello" }], srv2.chat_bodies.first["messages"]
+  end
+
+  def test_client_edge_cases_errors_usage_retries_and_room
+    # HTTP 200 with error and no choices -> ModelUnavailableError.
+    srv = server([[200, { "error" => { "message" => "model unloaded" } }]])
+    assert_raises(Harness::ModelUnavailableError) { ask(client(srv)) }
+
+    # Rejected 429 retries do not double-count estimated prompt tokens; fallback output includes reasoning + tool_calls.
+    call = { "id" => "t1", "type" => "function", "function" => { "name" => "f", "arguments" => '{"a":"' + 'z' * 90 + '"}' } }
+    srv = server([Fake.error(429, "busy"), Fake.ok("ok", usage: {}, reasoning_content: "r" * 90, tool_calls: [call])])
+    out = client(srv).complete(:reviewer, msgs("hello"), label: "u", tools: [{ "type" => "function" }])
+    expected_in = M::Tokens.estimate_messages(srv.chat_bodies.last["messages"])
+    assert_equal expected_in, out.usage[:in], "429 without usage is not double-counted"
+    assert_operator out.usage[:out], :>=, 60
+
+    # Tool call with finish_reason=length is rejected/retried as model.truncated.
+    srv = server([Fake.ok(nil, finish: "length", tool_calls: [call]), Fake.ok(nil, finish: "tool_calls", tool_calls: [call])])
+    out = client(srv).complete(:reviewer, msgs, label: "tc", tools: [{ "type" => "function" }])
+    assert out.retried_without_thinking
+    assert_equal [call], out.tool_calls
+
+    # AT_MOST_RE ignores unrelated "at most", handles OpenAI/vLLM detail format, and preserves shrink across retry.
+    srv = server([Fake.error(400, "please return at most 5 items"), Fake.ok("{}")])
+    assert_raises(Harness::ModelUnavailableError) { ask(client(srv)) }
+
+    vllm_err = Fake.error(400, "This model's maximum context length is 8192 tokens. However, your messages resulted in 7000 tokens (7000 in the messages, 2000 in the completion).")
+    srv = server([vllm_err, Fake.ok("not json"), Fake.ok("{}")])
+    ask(client(srv, profile: { "maxOutputTokens" => 2000 }))
+    assert_equal [2000, 1192, 1192], srv.chat_bodies.map { |b| b["max_tokens"] }
+
+    # Strict json_schema HTTP 400 retries without strict.
+    srv = server([Fake.error(400, "strict mode is not supported"), Fake.ok("{}")])
+    assert_equal({}, ask(client(srv)).value)
+    assert_equal true, srv.chat_bodies[0].dig("response_format", "json_schema", "strict")
+    assert_nil srv.chat_bodies[1].dig("response_format", "json_schema", "strict")
+
+    # Unsupported json_schema HTTP 400 falls back to json_object.
+    srv = server([Fake.error(400, "response_format json_schema is not supported"), Fake.ok("{}")])
+    assert_equal({}, ask(client(srv)).value)
+    assert_equal({ "type" => "json_object" }, srv.chat_bodies[1]["response_format"])
+
+    # Thinking off + temp 0 + no carried reasoning skips identical deterministic retry and reports retried_without_thinking=false.
+    srv = server([Fake.ok("bad json")])
+    assert_raises(Harness::ModelOutputError) do
+      ask(client(srv, caps: { thinking_control: "none" }, profile: { "temperature" => 0 }))
+    end
+    assert_equal 1, srv.chat_bodies.size
+
+    # Retry-After header honored for 429 backoff.
+    waits = []
+    srv = Fake.new do |_body, n|
+      break Fake.ok("{}") if n.positive?
+
+      [429, { "error" => { "message" => "busy" } }]
+    end
+    @servers << srv
+    stub_http = Object.new
+    n = 0
+    stub_http.define_singleton_method(:post) do |_url, _body, **_kw|
+      n += 1
+      if n == 1
+        M::Http::Response.new(status: 429, body: "{}", json: { "error" => { "message" => "busy" } }, retry_after: "7")
+      else
+        M::Http::Response.new(status: 200, body: "{}", json: { "choices" => [{ "message" => { "content" => "{}" }, "finish_reason" => "stop" }] })
+      end
+    end
+    c = M::Client.new(config: TestSupport.config(srv.base_url), probe: ->(_) { M::Probe::Result.new(**TestSupport::CAPS) },
+                      http: stub_http, sleeper: ->(s) { waits << s }, env: {})
+    assert_equal({}, ask(c).value)
+    assert_equal [7.0], waits
+
+    # Read timeout does not stack retries.
+    timeout_calls = 0
+    timeout_http = Object.new
+    timeout_http.define_singleton_method(:post) do |_url, _body, **_kw|
+      timeout_calls += 1
+      raise Harness::ModelUnavailableError, "request to http://127.0.0.1:9/v1/chat/completions timed out after 5s; the connection was closed"
+    end
+    tc = M::Client.new(config: TestSupport.config("http://127.0.0.1:9/v1"), probe: ->(_) { M::Probe::Result.new(**TestSupport::CAPS) },
+                       http: timeout_http, sleeper: ->(_) {}, env: {})
+    assert_raises(Harness::ModelUnavailableError) { ask(tc) }
+    assert_equal 1, timeout_calls
+
+    # prompt_room clamps negative values to 0.
+    assert_equal 0, client(srv, caps: { context_tokens: 100 }, profile: { "maxOutputTokens" => 500 }).prompt_room(:reviewer)
+
+    # retried_without_thinking is false when thinking control is "none".
+    srv = server([Fake.ok("bad json"), Fake.ok("{}")])
+    out = ask(client(srv, caps: { thinking_control: "none" }))
+    refute out.retried_without_thinking
   end
 
   def test_plain_text_calls_need_no_json
@@ -398,6 +501,8 @@ class ClientTest < Minitest::Test
     assert_equal [1, 2], out.map(&:value)
     assert_equal 1, srv.chat_bodies.size
     assert_equal 2, srv.chat_bodies.first.dig("response_format", "json_schema", "schema", "properties", "items", "maxItems")
+    assert_equal 10, out.sum { |c| c.usage[:in] }, "batch usage is not duplicated across items"
+    assert_equal 5, out.sum { |c| c.usage[:out] }
   end
 
   def test_complete_each_splits_a_bad_batch_into_single_calls

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -22,8 +22,10 @@ module Harness
       # @return [String] the report's path
       def self.write(store)
         path = File.join(store.dir, "report.md")
-        File.write("#{path}.tmp", markdown(store), encoding: "UTF-8")
-        File.rename("#{path}.tmp", path)
+        tmp = "#{path}.tmp"
+        content = markdown(store)
+        State.sharing_safe { File.write(tmp, content, encoding: "UTF-8") }
+        State.sharing_safe { File.rename(tmp, path) }
         path
       end
 
@@ -53,11 +55,13 @@ module Harness
         attr_reader :run_id, :dir, :run, :plan, :states, :reviews, :final, :summary, :events, :records, :baseline, :integration
 
         # @param store [State::RunStore]
+        # @param include_events [Boolean] false reuses State::Events.summary without keeping raw events
         # @return [Sources]
-        def self.load(store) = new(store)
+        def self.load(store, include_events: true) = new(store, include_events: include_events)
 
         # @param store [State::RunStore]
-        def initialize(store)
+        # @param include_events [Boolean]
+        def initialize(store, include_events: true)
           @run_id = store.run_id
           @dir = store.dir
           @run = store.read_run
@@ -66,8 +70,13 @@ module Harness
           @states = ids.to_h { |id| [id, store.read_task_state(id) || { "state" => "pending" }] }
           @reviews = ids.to_h { |id| [id, json(File.join(store.task_dir(id), "review.json"))] }.compact
           @final = json(store.final_review_path)
-          @events = State::Events.read(store.events_path)
-          @summary = State::Events.fold(@events)
+          if include_events
+            @events = State::Events.read(store.events_path)
+            @summary = State::Events.fold(@events)
+          else
+            @events = []
+            @summary = State::Events.summary(store.events_path)
+          end
           @records = Dir.glob(File.join(store.records_dir, "*.json")).sort.filter_map { |f| json(f) }
           @baseline = json(store.baseline_path) || {}
           @integration = json(File.join(store.dir, "integration.json")) || []
@@ -132,9 +141,10 @@ module Harness
         out << "- **Run failed:** #{line(r['error'])}" if r["status"] == "failed" && r["error"]
         out << "- **Stopped early:** the tasks not done yet are listed below; #{code("harness resume #{data.run_id}")} continues the run." if r["status"] == "stopped"
         data.baseline.each do |gate, g|
-          next unless g.is_a?(Hash) && g["status"] == "skipped"
+          next unless g.is_a?(Hash) && %w[skipped timeout].include?(g["status"])
 
-          out << "- **Gate not run:** #{code(gate)} could not run (#{line(g['reason'], 160)}), so nothing in this run was " \
+          what = g["status"] == "timeout" ? "timed out" : "could not run"
+          out << "- **Gate not run:** #{code(gate)} #{what} (#{line(g['reason'], 160)}), so nothing in this run was " \
                  "checked by it. Install the project's dependencies or fix the gate's command, then run again."
         end
         case r["review"]
@@ -176,17 +186,29 @@ module Harness
                else done.map { |t, _| "- #{line(t['title'], 100)}" }
                end
         out += ["", "**What is left**", ""]
-        out += if left.empty? then ["- Nothing: every part of the plan is finished."]
-               else left.map { |t, s| "- #{line(t['title'], 100)} (#{plain_state(s['state'], s['reason'])})" }
+        out += if parts.empty?
+                 if status == "dry_run"
+                   ["- Nothing was started: this was a dry run."]
+                 elsif status == "failed"
+                   ["- The build ended before a plan was made."]
+                 else
+                   ["- No plan has been made yet."]
+                 end
+               elsif left.empty?
+                 ["- Nothing: every part of the plan is finished."]
+               else
+                 left.map { |t, s| "- #{line(t['title'], 100)} (#{plain_state(s['state'], s['reason'])})" }
                end
         out += ["", "**What you need to do**", ""]
-        out << "- Answer the questions in the app: the build waits for you." unless Array(data.run["questions"]).empty?
-        out << "- Resume the build in the app: it continues where it stopped." if status == "stopped"
-        unless left.empty? || status == "stopped"
+        out << "- Answer the questions (#{code("harness answer #{data.run_id}")}, or in the app): the build waits for you." unless Array(data.run["questions"]).empty?
+        out << "- Resume the build (#{code("harness resume #{data.run_id}")}, or in the app): it continues where it stopped." if status == "stopped"
+        if %w[running planning starting].include?(status)
+          out << "- Wait for the build to finish."
+        elsif !left.empty? && status != "stopped"
           out << "- Some parts were not finished. Build again, or describe the missing part in a new request."
         end
         if data.run["branch"] && !done.empty?
-          out << "- Look over the changes and try them with Preview. When you are happy, merge the branch " \
+          out << "- Look over the changes (use Preview in the app, or check out the branch). When you are happy, merge the branch " \
                  "#{code(data.run['branch'])} into your project."
         end
         out << "- Check the Findings section below: each finding there comes with a failing test as proof."
@@ -226,7 +248,7 @@ module Harness
 
         ["Each finding is confirmed by a test that failed while the defect was present.", "",
          *items.map do |where, f|
-           "- **#{f['severity']}** #{where} #{code("#{f['file']}:#{f['line']}")}: #{line(f['problem'])} (test #{code(f['test'])})"
+           "- **#{line(f['severity'], 40)}** #{where} #{code(line("#{f['file']}:#{f['line']}", 200))}: #{line(f['problem'])} (test #{code(line(f['test'], 200))})"
          end]
       end
 
@@ -283,8 +305,13 @@ module Harness
         reasons = data.summary["reasons"].sort_by { |reason, n| [-n, reason] }
         return ["Nothing was rejected."] if reasons.empty?
 
-        stage_of = data.events.select { |e| e["kind"] == "rejected" && e["reason"] }.to_h { |e| [e["reason"], e["stage"]] }
-        rows = reasons.map { |reason, n| "| #{n} | #{State::Reasons.text(reason)} | #{code(reason)} | #{stage_of[reason]} |" }
+        stages_of = Hash.new { |h, k| h[k] = [] }
+        data.events.each do |e|
+          next unless e["kind"] == "rejected" && e["reason"] && e["stage"]
+
+          stages_of[e["reason"]] << e["stage"] unless stages_of[e["reason"]].include?(e["stage"])
+        end
+        rows = reasons.map { |reason, n| "| #{n} | #{State::Reasons.text(reason)} | #{code(reason)} | #{stages_of[reason].join(', ')} |" }
         quotes = reasons.first(TOP_REASONS).filter_map do |reason, _|
           e = data.events.find { |x| x["kind"] == "rejected" && x["reason"] == reason && x["detail"] }
           "- #{code(reason)}#{e['task'] ? " (#{e['task']})" : ''}: \"#{line(e['detail'], 200)}\"" if e

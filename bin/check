@@ -1,16 +1,18 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Pre-commit check (DESIGN.md section 2): warnings-clean syntax check of every Ruby file,
 # the guardrail scans (test/guardrails_test.rb), then the rest of the test suite.
 
 require_relative "../lib/harness"
+require "tempfile"
 
 ROOT = File.expand_path("..", __dir__)
 RUBY = RbConfig.ruby
 CHILD_ENV_KEYS = %w[PATH PATHEXT SystemRoot COMSPEC TEMP TMP TMPDIR HOME USERPROFILE APPDATA LOCALAPPDATA LANG LC_ALL].freeze
+SHARDS = 4
 
 # @return [Hash{String=>String}] a minimal environment for the checks' child processes
 def child_env
@@ -23,13 +25,68 @@ def run(argv, timeout: 900)
   Harness::Exec.run(argv, chdir: ROOT, env: child_env, timeout: timeout, max_output: 4 * 1024 * 1024)
 end
 
-ruby_files = Dir.glob(%w[lib/**/*.rb test/**/*.rb eval/**/*.rb exe/* bin/* *.gemspec], base: ROOT).sort
-bad = ruby_files.filter_map do |file|
-  r = run([RUBY, "-wc", file], timeout: 60)
-  next if r.success? && r.stderr.strip.empty?
+# Syntax-check every Ruby file inside one Ruby process (avoids ~180 sequential CreateProcess spawns on Windows).
+# @param files [Array<String>] paths relative to ROOT
+# @return [Array<String>] formatted failure messages, empty when all files are clean
+def check_syntax(files)
+  script = <<~'RUBY'
+    require "json"
+    warnings = []
+    $warnings_buf = warnings
+    Warning.define_singleton_method(:warn) { |msg, **| $warnings_buf << msg; nil }
+    files = JSON.parse(File.read(ARGV[0], encoding: "UTF-8"))
+    errors = []
+    files.each do |file|
+      warnings.clear
+      begin
+        RubyVM::InstructionSequence.compile_file(file)
+        errors << "#{file}:\n#{warnings.join}" unless warnings.empty?
+      rescue SyntaxError => e
+        errors << "#{file}:\n#{e.message}"
+      end
+    end
+    if errors.empty?
+      puts "OK"
+    else
+      warn errors.join("\n")
+      exit 1
+    end
+  RUBY
+  Tempfile.create(["harness-syntax-", ".json"]) do |tmp|
+    tmp.write(JSON.generate(files))
+    tmp.flush
+    r = run([RUBY, "-w", "-e", script, tmp.path], timeout: 120)
+    return [] if r.success? && r.stderr.strip.empty?
 
-  "#{file}:\n#{r.stderr}#{r.stdout unless r.success?}"
+    ["#{r.stderr}#{r.stdout unless r.success?}"]
+  end
 end
+
+# Split test files round-robin by file size so parallel shards finish around the same time.
+# @param files [Array<String>]
+# @param count [Integer]
+# @return [Array<Array<String>>]
+def shard_files(files, count)
+  buckets = Array.new([count, files.size].min) { [] }
+  sizes = Array.new(buckets.size, 0)
+  files.sort_by { |f| -File.size(File.join(ROOT, f)) }.each do |f|
+    idx = sizes.each_with_index.min_by(&:first).last
+    buckets[idx] << f
+    sizes[idx] += File.size(File.join(ROOT, f))
+  end
+  buckets
+end
+
+ruby_files = Dir.glob(%w[lib/**/*.rb test/**/*.rb eval/**/*.rb exe/* bin/* *.gemspec], base: ROOT).sort
+others = Dir.glob("test/**/*_test.rb", base: ROOT).sort - ["test/guardrails_test.rb"]
+
+syntax_t = Thread.new { check_syntax(ruby_files) }
+guard_t = Thread.new { run([RUBY, "-w", "bin/test", "test/guardrails_test.rb"]) }
+shard_ts = shard_files(others, SHARDS).map do |shard|
+  Thread.new { run([RUBY, "-w", "bin/test", *shard]) }
+end
+
+bad = syntax_t.value
 if bad.empty?
   puts "syntax:     #{ruby_files.size} files OK, no warnings"
 else
@@ -37,12 +94,35 @@ else
   puts bad
 end
 
-guard = run([RUBY, "-w", "bin/test", "test/guardrails_test.rb"])
+guard = guard_t.value
 puts guard.success? ? "guardrails: OK" : "guardrails: FAILED\n#{guard.stdout}#{guard.stderr}"
 
-others = Dir.glob("test/**/*_test.rb", base: ROOT).sort - ["test/guardrails_test.rb"]
-tests = run([RUBY, "-w", "bin/test", *others])
-summary = tests.stdout.lines.grep(/runs,.*assertions/).last&.strip || "no summary"
-puts tests.success? ? "tests:      OK (#{summary})" : "tests:      FAILED\n#{tests.stdout}#{tests.stderr}"
+results = shard_ts.map(&:value)
+failed_shards = results.reject(&:success?)
+runs = 0
+assertions = 0
+failures = 0
+errors = 0
+skips = 0
+results.each do |r|
+  line = r.stdout.lines.grep(/runs,.*assertions/).last
+  next unless line
 
-exit(bad.empty? && guard.success? && tests.success? ? 0 : 1)
+  m = line.match(/(\d+)\s+runs?,\s+(\d+)\s+assertions?,\s+(\d+)\s+failures?,\s+(\d+)\s+errors?,\s+(\d+)\s+skips?/)
+  next unless m
+
+  runs += m[1].to_i
+  assertions += m[2].to_i
+  failures += m[3].to_i
+  errors += m[4].to_i
+  skips += m[5].to_i
+end
+summary = "#{runs} runs, #{assertions} assertions, #{failures} failures, #{errors} errors, #{skips} skips"
+if failed_shards.empty?
+  puts "tests:      OK (#{summary})"
+else
+  puts "tests:      FAILED (#{summary})"
+  failed_shards.each { |r| puts "#{r.stdout}#{r.stderr}" }
+end
+
+exit(bad.empty? && guard.success? && failed_shards.empty? ? 0 : 1)

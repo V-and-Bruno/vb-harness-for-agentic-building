@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -20,6 +20,7 @@ module Harness
     # then their summaries; 6. completed tasks. Docs passages (5) arrive with the review port (M6).
     module Gather
       MAX_SUMMARIES = 6
+      MIN_SUMMARY_TOKENS = 20
 
       # @param task [Plan::Task]
       # @param root [String] worktree root
@@ -31,29 +32,32 @@ module Harness
       # @param done [Array<String>] one-line summaries of completed tasks (priority 6)
       # @param map [Repo::Map, nil] the context map, for signatures and summaries (priority 4)
       # @param summarize [#call, nil] (path, content) -> one sentence; nil uses cached summaries only
+      # @param nonce [String, nil] optional stable fence nonce for untrusted blocks
       # @return [Bundle]
       # @raise [TaskTooLargeError] when the task and its modified files do not fit
-      def self.build(task:, root:, budget:, protected:, task_text:, reserved: [], done: [], map: nil, summarize: nil)
-        required = (task.files.modify + task.files.create).uniq.map { |rel| file_section(root, rel, protected) }
+      def self.build(task:, root:, budget:, protected:, task_text:, reserved: [], done: [], map: nil, summarize: nil, nonce: nil)
+        required = (task.files.modify + task.files.create).uniq.map { |rel| file_section(root, rel, protected, nonce) }
         used = Model::Tokens.estimate(task_text) + required.sum { |s| Model::Tokens.estimate(s) }
-        if used > budget
-          raise TaskTooLargeError, "split #{task.id}: its files need ~#{used} tokens, the budget is #{budget}"
+        reserved_tokens = reserved.sum { |r| Model::Tokens.estimate(r) }
+        if used + reserved_tokens > budget
+          extra = reserved_tokens.positive? ? " (plus ~#{reserved_tokens} reserved)" : ""
+          raise TaskTooLargeError, "split #{task.id}: its files need ~#{used} tokens#{extra}, the budget is #{budget}"
         end
 
-        packer = Packer.new(budget, used + reserved.sum { |r| Model::Tokens.estimate(r) }, required)
+        packer = Packer.new(budget, used + reserved_tokens, required)
         own = (task.files.modify + task.files.create + task.files.read).uniq
         task.files.read.each do |rel|
           signature = map&.signature(rel)
-          next if packer.add(rel, file_section(root, rel, protected), fallback: !signature.nil?) || signature.nil?
+          next if packer.add(rel, file_section(root, rel, protected, nonce), fallback: !signature.nil?) || signature.nil?
 
-          packer.add(rel, "Signature of #{rel} (the full file did not fit):\n#{Untrusted.fence(signature)}")
+          packer.add(rel, "Signature of #{rel} (the full file did not fit):\n#{fence(signature, nonce)}")
         end
         if map
           related = own.flat_map { |rel| map.related(rel, depth: 1) }.uniq - own
-          related.each { |rel| packer.add("signature of #{rel}", "Signature of #{rel}:\n#{Untrusted.fence(map.signature(rel))}") }
-          summaries(map, related, summarize, packer)
+          related.each { |rel| packer.add("signature of #{rel}", "Signature of #{rel}:\n#{fence(map.signature(rel), nonce)}") }
+          summaries(map, related, summarize, packer, nonce)
         end
-        packer.add("completed tasks", "Completed tasks:\n#{Untrusted.fence(done.join("\n"))}") unless done.empty?
+        packer.add("completed tasks", "Completed tasks:\n#{fence(done.join("\n"), nonce)}") unless done.empty?
         bundle = packer.bundle
         hits = Untrusted.detect_injection(bundle.sections.map { |s| [s.lines.first.to_s.strip.chomp(":"), s] })
         bundle.with(suspicious: hits.freeze)
@@ -116,30 +120,41 @@ module Harness
         # @return [Boolean] whether a section was already left out
         def full? = @full
 
+        # @return [Integer] remaining tokens before the budget is full
+        def remaining = @budget - @used
+
         # @return [Bundle]
         def bundle = Bundle.new(sections: @sections.freeze, tokens: @used, omitted: @omitted.uniq.freeze, suspicious: [])
       end
 
       # @return [void]
-      def self.summaries(map, related, summarize, packer)
+      def self.summaries(map, related, summarize, packer, nonce = nil)
         lines = []
         related.first(MAX_SUMMARIES).each do |rel|
-          return packer.omit("summaries") if packer.full?
+          return packer.omit("summaries") if packer.full? || packer.remaining < MIN_SUMMARY_TOKENS
+
+          pending = Model::Tokens.estimate("Summaries of related files:\n#{fence(lines.join("\n"), nonce)}")
+          break if summarize && !lines.empty? && pending >= packer.remaining
 
           text = summarize ? map.summary(rel) { |p, content| summarize.call(p, content) } : map.summary(rel)
           lines << "#{rel}: #{text}" if text
         end
-        packer.add("summaries", "Summaries of related files:\n#{Untrusted.fence(lines.join("\n"))}") unless lines.empty?
+        packer.add("summaries", "Summaries of related files:\n#{fence(lines.join("\n"), nonce)}") unless lines.empty?
+      end
+
+      # @return [String]
+      def self.fence(text, nonce)
+        nonce ? Untrusted.fence(text, nonce: nonce) : Untrusted.fence(text)
       end
 
       # @return [String] "File <path>:" and the fenced content, or a note for a file that does not exist yet
-      def self.file_section(root, rel, protected)
+      def self.file_section(root, rel, protected, nonce = nil)
         full = Repo::Paths.resolve_in_worktree(root, rel, protected: protected)
         return "File #{rel}: does not exist yet (the task creates it)." unless File.file?(full)
 
-        "File #{rel}:\n#{Untrusted.fence(File.read(full, mode: 'rb').force_encoding(Encoding::UTF_8).scrub)}"
+        "File #{rel}:\n#{fence(File.read(full, mode: 'rb').force_encoding(Encoding::UTF_8).scrub, nonce)}"
       end
-      private_class_method :file_section, :summaries
+      private_class_method :file_section, :summaries, :fence
     end
   end
 end

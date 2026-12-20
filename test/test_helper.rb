@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "minitest/autorun"
@@ -99,7 +99,7 @@ module TestSupport
 
   # @return [Hash{String=>String}] a minimal environment for test subprocesses
   def self.child_env
-    %w[PATH PATHEXT SystemRoot COMSPEC TEMP TMP TMPDIR HOME USERPROFILE LANG].each_with_object({}) do |k, env|
+    %w[PATH PATHEXT SystemRoot COMSPEC TEMP TMP TMPDIR HOME USERPROFILE APPDATA LOCALAPPDATA LANG LC_ALL].each_with_object({}) do |k, env|
       env[k] = ENV[k] if ENV[k]
     end
   end

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -64,36 +64,45 @@ module Harness
       env = Gates::Env.build(parent_env, allow: config.gate_env_allow)
       workspaces ||= File.join(File.dirname(File.dirname(store.dir)), "workspaces")
       git = Repo::Git.new(env: env, cache_dir: cache_dir)
-      readiness!(config, Repo::Worktree.top_level(repo, git), git)
+      stack = readiness!(config, Repo::Worktree.top_level(repo, git), git)
       worktree = Repo::Worktree.create(repo: repo, run_id: store.run_id, git: git, workspaces: workspaces)
-      stack = detect_stack(config, worktree.root, project: worktree.repo)
-      stack.dependency_dirs.each do |dir|
-        m = Repo::Mirror.link(File.join(worktree.repo, dir), File.join(worktree.root, dir))
-        next unless m
+      begin
+        stack ||= detect_stack(config, worktree.root, project: worktree.repo)
+        stack.dependency_dirs.each do |dir|
+          m = Repo::Mirror.link(File.join(worktree.repo, dir), File.join(worktree.root, dir))
+          next unless m
 
-        skipped = m.skipped.empty? ? "" : "; #{m.skipped.size} could not be linked (first: #{m.skipped.first})"
-        events.emit(stage: "intake", kind: "accepted", subject: dir, detail: "#{m.files} files linked into the worktree#{skipped}"[0, 300])
-      end
-      runner = Gates::Runner.new(root: worktree.root, env: env, max_output: config.limits.max_gate_output_bytes)
-      baseline = Gates::Baseline.run(runner, stack.gates).merge(Gates::Baseline.probe_touched(runner, stack.gates, root: worktree.root))
-      # A gate configured to change files (a formatter with --write) changed the trial run's file: undo it, so no
-      # task starts from, or commits, an edit nobody asked for.
-      if worktree.dirty?
-        worktree.revert!
-        events.emit(stage: "intake", kind: "retried", subject: "trial runs", detail: "a gate changed files during its trial run; the change was undone")
-      end
-      Gates::Baseline.save(store.baseline_path, baseline)
-      baseline.each_value do |r|
-        next unless r.status == "skipped"
+          skipped = m.skipped.empty? ? "" : "; #{m.skipped.size} could not be linked (first: #{m.skipped.first})"
+          events.emit(stage: "intake", kind: "accepted", subject: dir, detail: "#{m.files} files linked into the worktree#{skipped}"[0, 300])
+        end
+        runner = Gates::Runner.new(root: worktree.root, env: env, max_output: config.limits.max_gate_output_bytes)
+        baseline = Gates::Baseline.run(runner, stack.gates).merge(Gates::Baseline.probe_touched(runner, stack.gates, root: worktree.root))
+        # A gate configured to change files (a formatter with --write) changed the trial run's file: undo it, so no
+        # task starts from, or commits, an edit nobody asked for.
+        if worktree.dirty?
+          worktree.revert!
+          events.emit(stage: "intake", kind: "retried", subject: "trial runs", detail: "a gate changed files during its trial run; the change was undone")
+        end
+        Gates::Baseline.save(store.baseline_path, baseline)
+        baseline.each_value do |r|
+          next unless r.status == "skipped"
 
-        events.emit(stage: "intake", kind: "rejected", subject: r.gate, reason: "gate.skipped:#{r.gate}", detail: r.reason.to_s[0, 300])
+          events.emit(stage: "intake", kind: "rejected", subject: r.gate, reason: "gate.skipped:#{r.gate}", detail: r.reason.to_s[0, 300])
+        end
+        setup_needed!(baseline, store, worktree)
+        red = red_baseline(stack, baseline, events)
+        store.update_run({ "status" => "planning", "repo" => worktree.repo, "worktree" => worktree.root, "branch" => worktree.branch,
+                          "baseSha" => worktree.base_sha, "stack" => stack.name, "baselineFailing" => red })
+        events.emit(stage: "intake", kind: "stage_finished", detail: "stack #{stack.name}, base #{worktree.base_sha[0, 12]}")
+        Setup.new(worktree: worktree, stack: stack, runner: runner, baseline: baseline, events: events, store: store, env: env)
+      rescue StandardError
+        begin
+          worktree.remove(force: true)
+        rescue GitError
+          nil
+        end
+        raise
       end
-      setup_needed!(baseline, store, worktree)
-      red = red_baseline(stack, baseline, events)
-      store.update_run({ "status" => "planning", "repo" => worktree.repo, "worktree" => worktree.root, "branch" => worktree.branch,
-                        "baseSha" => worktree.base_sha, "stack" => stack.name, "baselineFailing" => red })
-      events.emit(stage: "intake", kind: "stage_finished", detail: "stack #{stack.name}, base #{worktree.base_sha[0, 12]}")
-      Setup.new(worktree: worktree, stack: stack, runner: runner, baseline: baseline, events: events, store: store, env: env)
     end
 
     # A check whose tool asked for packages (Gates::Runner, ProjectSetup::NEEDS) cannot prove anything, and a run on
@@ -120,15 +129,15 @@ module Harness
     # @param config [Config]
     # @param top [String] the repository's top-level folder
     # @param git [Repo::Git]
-    # @return [void]
+    # @return [Gates::Stack, nil] the detected stack when ready
     # @raise [GitError] when the only problem is uncommitted changes
     # @raise [ConfigError] for any other problem, or several, one per line
     def self.readiness!(config, top, git)
-      problems = problems(config, top, git)
-      return if problems.empty?
-      raise problems[0][0], problems[0][1] if problems.size == 1
+      found, stack = check_readiness(config, top, git)
+      return stack if found.empty?
+      raise found[0][0], found[0][1] if found.size == 1
 
-      raise ConfigError, "#{problems.size} problems stop this run:\n#{problems.map { |_, m| "  - #{m}" }.join("\n")}"
+      raise ConfigError, "#{found.size} problems stop this run:\n#{found.map { |_, m| "  - #{m}" }.join("\n")}"
     end
 
     # The checks behind #readiness!, also run by `harness doctor`.
@@ -137,16 +146,24 @@ module Harness
     # @param git [Repo::Git]
     # @return [Array<Array(Class, String)>] the error class and message of each problem, in a stable order
     def self.problems(config, top, git)
+      check_readiness(config, top, git).first
+    end
+
+    # @return [Array(Array<Array(Class, String)>, Gates::Stack, nil)]
+    def self.check_readiness(config, top, git)
       out = []
+      stack = nil
       out << [GitError, Repo::Worktree::DIRTY] unless git.run(%w[status --porcelain --untracked-files=all], chdir: top).strip.empty?
       begin
-        missing = dependency_problem(detect_stack(config, top), top)
+        stack = detect_stack(config, top)
+        missing = dependency_problem(stack, top)
         out << [ConfigError, missing] if missing
       rescue ConfigError => e
         out << [ConfigError, e.message]
       end
-      out
+      [out, stack]
     end
+    private_class_method :check_readiness
 
     # Every dependencyDirs folder must exist in the user's checkout. Without it the project's tools are missing,
     # so every gate is skipped as "tool not installed" and the plan check refuses each task that needs one; a
@@ -198,12 +215,13 @@ module Harness
     # @param review [Boolean] run the review (DESIGN.md 8) on every task and on the whole run
     # @param cache_dir [String, nil] the context map's cache (.cache/); nil disables it
     # @param stop [#call, nil] -> Boolean, asked between tasks: true ends the run "stopped" so resume can continue it
-    def initialize(config:, client:, setup:, review: true, cache_dir: nil, stop: nil)
+    # @param map [Repo::Map, nil] optional pre-built context map reused from planning
+    def initialize(config:, client:, setup:, review: true, cache_dir: nil, stop: nil, map: nil)
       @config = config
       @setup = setup
       @stop = stop || -> { false }
       self.class.observe(client, setup.events) if client.respond_to?(:on_discard) && client.on_discard.nil?
-      map = Repo::Map.new(root: setup.worktree.root, cache_dir: cache_dir, protected: setup.stack.protected_paths)
+      map ||= Repo::Map.new(root: setup.worktree.root, cache_dir: cache_dir, protected: setup.stack.protected_paths)
       @reviewer = if review && config.review != "off"
                     Review::Reviewer.new(client: client, config: config, worktree: setup.worktree, stack: setup.stack,
                                          runner: setup.runner, baseline: setup.baseline, events: setup.events,
@@ -279,9 +297,12 @@ module Harness
         done = outcomes.values.select { |o| o.status == "done" }.map { |o| "#{o.id}: #{plan.task(o.id).title}" }
         saved = resume ? @setup.store.read_task_state(task.id) : nil
         # A stop before the task saved any state can still leave edits behind: start from the last commit.
-        @setup.worktree.revert! if resume && %w[pending skipped].include?(saved&.fetch("state", nil) || "pending") && @setup.worktree.dirty?
-        seed(task)
-        outcomes[task.id] = run_task(task, done, saved, reserved_files(queue))
+        saved_created = Array(saved&.fetch("created", nil))
+        if resume && %w[pending skipped].include?(saved&.fetch("state", nil) || "pending") && (@setup.worktree.dirty? || saved_created.any?)
+          @setup.worktree.revert!(created: saved_created)
+        end
+        seeded = Array(seed(task))
+        outcomes[task.id] = run_task(task, done, saved, reserved_files(queue), seeded)
         halt = "the model server is unavailable" if outcomes[task.id].reason == "model.unavailable"
         follow = outcomes[task.id].status == "done" ? add_follow_ups(plan, task) : []
         plan = plan.with(tasks: plan.tasks + follow) unless follow.empty?
@@ -290,7 +311,7 @@ module Harness
       halt ||= STOPPED_BY_USER if @stop.call
       integration = halt ? [] : run_integration
       halt ||= STOPPED_BY_USER if @stop.call
-      final_review(integration) unless halt
+      final_review(integration, outcomes) unless halt
       finish(outcomes, halt ? [] : integration, !halt.nil?)
     end
 
@@ -316,26 +337,33 @@ module Harness
     end
 
     # Write a follow-up task's failing test into the worktree before the task runs.
-    # @return [void]
+    # @return [String, nil] the relative path written or tracked as seeded, if any
     def seed(task)
       file = File.join(@setup.store.task_dir(task.id), "confirm-test.json")
-      return unless File.file?(file)
+      return nil unless File.file?(file)
 
       saved = JSON.parse(File.read(file, encoding: "UTF-8"))
-      full = Repo::Paths.resolve_in_worktree(@setup.worktree.root, saved["path"], protected: @setup.stack.protected_paths)
-      return if File.file?(full)
+      norm = Repo::Paths.normalize(saved["path"])
+      full = Repo::Paths.resolve_in_worktree(@setup.worktree.root, norm, protected: @setup.stack.protected_paths)
+      return norm if File.file?(full)
 
       Repo::AtomicFile.write(full, saved["content"].to_s)
+      norm
     end
 
     # The review of everything the run committed (DESIGN.md 5.5 step 2).
     # @return [void]
-    def final_review(integration)
+    def final_review(integration, outcomes = {})
       return unless @reviewer && @setup.worktree.head != @setup.worktree.base_sha
 
       typecheck = @setup.stack.gates.values.select { |g| Review::Reviewer::TYPE_PARSERS.include?(g.parser) }.map(&:name)
       results = integration.select { |c| typecheck.include?(c.gate) }
-      passed = results.empty? ? @setup.baseline.values.any? { |r| typecheck.include?(r.gate) && r.passed? } : results.all?(&:ok?)
+      passed = if !results.empty?
+                 results.all?(&:ok?)
+               else
+                 done_tasks = outcomes.values.select { |o| o.status == "done" }
+                 !done_tasks.empty? && typecheck.any? { |g| done_tasks.all? { |o| o.gates.include?(g) } }
+               end
       @reviewer.final(diff: @setup.worktree.range_patch(context: Task::Loop::REVIEW_CONTEXT), typecheck_passed: passed)
     end
 
@@ -345,23 +373,32 @@ module Harness
     # @param queue [Array<Plan::Task>] the tasks after the current one
     # @return [Hash{String=>String}] each file with the id of the first task that plans it
     def reserved_files(queue)
-      queue.each_with_object({}) { |t, out| (t.writable + t.files.delete).each { |f| out[f] ||= t.id } }
+      queue.each_with_object({}) do |t, out|
+        (t.writable + t.files.delete).each do |f|
+          norm = begin
+            Repo::Paths.normalize(f)
+          rescue PathError
+            f
+          end
+          out[norm] ||= t.id
+        end
+      end
     end
 
     # @return [Task::Outcome]
-    def run_task(task, done, saved, reserved)
+    def run_task(task, done, saved, reserved, seeded = [])
       loop_ = Task::Loop.new(@ctx)
       case saved&.fetch("state", nil)
-      when nil, "pending", "skipped" then loop_.run(task, done: done, reserved: reserved)
+      when nil, "pending", "skipped" then loop_.run(task, done: done, reserved: reserved, seeded: seeded)
       when "done"
         Task::Outcome.new(id: task.id, status: "done", commit: saved["commit"], fix_rounds: saved["fixRounds"].to_i,
                           reason: nil, detail: "finished before resume", gates: [])
       when "blocked"
-        return loop_.run(task, done: done, reserved: reserved) if saved["reason"] == "model.unavailable"
+        return loop_.run(task, done: done, reserved: reserved, seeded: seeded) if saved["reason"] == "model.unavailable"
 
         Task::Outcome.new(id: task.id, status: "blocked", commit: nil, fix_rounds: saved["fixRounds"].to_i,
                           reason: saved["reason"], detail: "blocked before resume", gates: [])
-      else loop_.resume(task, saved, done: done, reserved: reserved)
+      else loop_.resume(task, saved, done: done, reserved: reserved, seeded: seeded)
       end
     end
 
@@ -379,7 +416,9 @@ module Harness
       events.emit(stage: "integration", kind: "stage_started")
       gates = @setup.stack.gates.values.select { |g| g.phase == "integration" || g.scope == "tests" }.sort_by(&:cost_rank)
       comparisons = gates.map do |g|
-        cmp = Gates::Baseline.compare(@setup.runner.run(g), @setup.baseline[g.name])
+        base = @setup.baseline[g.name]
+        current = base&.status == "skipped" ? base : @setup.runner.run(g)
+        cmp = Gates::Baseline.compare(current, base)
         if cmp.ok?
           events.emit(stage: "integration", kind: "accepted", subject: g.name, detail: cmp.verdict, ms: cmp.current.ms)
         elsif skipped_at_baseline?(cmp)

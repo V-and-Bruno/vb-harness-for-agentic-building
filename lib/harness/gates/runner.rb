@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../errors"
@@ -75,8 +75,10 @@ module Harness
         "the project has no tests yet" => Regexp.union("No test files found", "Error: No tests found", /^No tests found/)
       }.freeze
 
-      # Characters of output an agent sees after running a gate or command.
+      # Characters of output an agent sees after running a gate or command (head + tail).
       OUTPUT_TAIL = 6000
+      OUTPUT_HEAD = 2000
+      SHORT_LAUNCHER_BYTES = 2000
 
       # @param root [String] worktree root
       # @param env [Hash{String=>String}] from Env.build
@@ -106,22 +108,49 @@ module Harness
 
         r = Exec.run(argv, chdir: @root, env: @env, timeout: gate.timeout_sec, max_output: @max_output)
         output = "#{r.stdout}\n#{r.stderr}"
-        tail = output.strip.length > OUTPUT_TAIL ? "…#{output.strip[-OUTPUT_TAIL..]}" : output.strip
-        return [result(gate, "timeout", r, [], "timed out after #{gate.timeout_sec}s"), tail] if r.timed_out
+        trimmed = output.strip
+        tail = if trimmed.length > OUTPUT_TAIL
+                 head = trimmed[0, OUTPUT_HEAD]
+                 end_part = trimmed[-(OUTPUT_TAIL - OUTPUT_HEAD)..]
+                 "#{head}\n… (#{trimmed.length - OUTPUT_TAIL} chars omitted) …\n#{end_part}"
+               else
+                 trimmed
+               end
+        if r.timed_out
+          diags = tail.empty? ? [] : [Diagnostic.new(file: nil, line: nil, col: nil, code: "timeout", message: tail, severity: "error")]
+          return [result(gate, "timeout", r, diags, "timed out after #{gate.timeout_sec}s"), tail]
+        end
         return [result(gate, "passed", r, [], nil), tail] if r.success?
-        return [skipped(gate, "tool not installed: #{output[MISSING_TOOL]}", argv), tail] if output.match?(MISSING_TOOL)
 
         plain = output.gsub(ANSI, "")
+        plain_err = r.stderr.gsub(ANSI, "")
+        parsed = Parsers.parse(gate.parser, output, root: @root)
+        has_structured = parsed.any? { |d| d.code != "output" }
+        launcher_text = if !plain_err.strip.empty? then plain_err
+                        elsif plain.length <= SHORT_LAUNCHER_BYTES then plain
+                        else ""
+                        end
+        if !has_structured && !launcher_text.empty? && launcher_text.match?(MISSING_TOOL)
+          return [skipped(gate, "tool not installed: #{launcher_text[MISSING_TOOL]}", argv), tail]
+        end
+
         packages = plain.scan(NEEDS_PACKAGE).flatten.map { |p| p.strip.chomp(".") }.uniq
         return [skipped(gate, "packages not installed: #{packages.join(', ')}", argv), tail] unless packages.empty?
 
-        CANNOT_RUN.each do |why, pattern|
-          return [skipped(gate, "#{why}: #{plain.lines.find { |l| l.match?(pattern) }.to_s.strip[0, 200]}", argv), tail] if plain.match?(pattern)
+        unless has_structured
+          CANNOT_RUN.each do |why, pattern|
+            next if why == "the project has no tests yet" && !tests.empty?
+
+            source = !plain_err.strip.empty? && plain_err.match?(pattern) ? plain_err : plain
+            if source.match?(pattern)
+              return [skipped(gate, "#{why}: #{source.lines.find { |l| l.match?(pattern) }.to_s.strip[0, 200]}", argv), tail]
+            end
+          end
         end
 
-        [result(gate, "failed", r, Parsers.parse(gate.parser, output, root: @root), nil), tail]
+        [result(gate, "failed", r, parsed, nil), tail]
       rescue CommandNotFoundError => e
-        [skipped(gate, "command not found: #{argv&.first} (#{e.class.name.split('::').last})", argv || gate.argv), ""]
+        [skipped(gate, "command not found: #{argv&.first} (#{e.message}; ensure it is installed and on PATH)", argv || gate.argv), ""]
       rescue UnsafeArgumentError, PathError => e
         [skipped(gate, e.message, argv || gate.argv), ""]
       end

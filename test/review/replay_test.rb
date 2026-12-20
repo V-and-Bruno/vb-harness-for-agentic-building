@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # M6 acceptance (DESIGN.md 13): replays of the false-positive patterns REVIEWER published, on synthetic code.
@@ -193,6 +193,27 @@ class ReplayTest < Minitest::Test
     reasons = Harness::State::Events.read(@store.events_path).map { |e| e["reason"] }.compact
     assert_includes reasons, "verify.requires_type_violation"
     assert_includes reasons, "confirm.test_passes"
+    judge_unseen = Harness::State::Events.read(@store.events_path).find { |e| e["stage"] == "review.judge" && e["reason"] == "verify.unseen_code" }
+    assert_equal "skipped", judge_unseen["kind"], "abstentions emit a distinct kind from rejections"
+    assert_equal "accept", record["questions"].first["outcome"]
+    assert_equal "confirm.test_passes", record["questions"].first["reason"]
     assert File.file?(File.join(@store.task_dir("T1"), "review.json"))
+  end
+
+  def test_confirm_rejects_load_errors_and_centers_large_files
+    big = (1..500).map { |i| "line #{i}\n" }.join
+    write("src/big.ts", big)
+    events = []
+    ctx = Struct.new(:events, :notes, :label, :client) do
+      def emit(*, **) = nil
+    end.new(events, [], "t", nil)
+    confirm = Harness::Review::Confirm.new(ctx: ctx, stack: @setup.stack, runner: @setup.runner, baseline: @setup.baseline,
+                                           root: @setup.worktree.root, name: "T1")
+    excerpt = confirm.send(:code_of, "src/big.ts", 450)
+    assert_includes excerpt, "  450  line 450"
+    diag = Harness::Gates::Diagnostic.new(file: "t.test.ts", line: 1, col: 1, code: "test", message: "SyntaxError: unexpected token", severity: "error")
+    cmp = Harness::Gates::Baseline::Comparison.new(gate: "unit", verdict: "regressed", new_diagnostics: [diag],
+                                                   current: Harness::Gates::Result.new(gate: "unit", status: "failed", exit_code: 1, diagnostics: [diag], reason: nil, ms: 1, argv: []))
+    assert confirm.send(:load_error?, cmp)
   end
 end

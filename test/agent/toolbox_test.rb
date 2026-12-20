@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Agent mode's tools: reading, writing through Task::Edits (I2), checks only by configured name (I3), output fenced (I9).
@@ -185,7 +185,7 @@ class AgentToolboxTest < Minitest::Test
     assert_match(/format: failed.*optional: it never blocks the task/m, plain(t.call("run_gate", { "name" => "format" })))
     refute_match(/optional/, plain(t.call("run_gate", { "name" => "typecheck" })))
     listing = t.definitions.find { |d| d["function"]["name"] == "run_gate" }["function"]["description"]
-    assert_includes listing, "typecheck, format (optional)"
+    assert_includes listing, "typecheck (blocking, scope: project), format (optional, scope: project)"
   end
 
   # An agent that may edit the checks' own configuration or existing tests could make failing gates pass without
@@ -247,5 +247,58 @@ class AgentToolboxTest < Minitest::Test
     assert_match(/\{f\} is not declared in params/, err.message)
     err = assert_raises(Harness::ParseError) { Harness::Config.parse(base.merge("mode" => "yolo")) }
     assert_match(/mode/, err.message)
+    err = assert_raises(Harness::ParseError) { Harness::Config.parse(base.merge("agent" => { "commands" => { "x" => { "argv" => ["  "] } } })) }
+    assert_match(/at least the program/, err.message)
+    err = assert_raises(Harness::ParseError) { Harness::Config.parse(base.merge("agent" => { "commands" => { "x" => { "argv" => ["echo", "--f={f}"], "params" => { "f" => "word" } } } })) }
+    assert_match(/whole \{name\} arguments/, err.message)
+    err = assert_raises(Harness::ParseError) { Harness::Config.parse(base.merge("agent" => { "commands" => { "x" => { "argv" => ["echo"], "params" => { "unused" => "word" } } } })) }
+    assert_match(/declared but never used/, err.message)
+    valid = Harness::Config.parse(base.merge("agent" => { "commands" => { "x" => { "argv" => ["ruby", "-e", "puts [1].map { |n| n }", "{f}"], "params" => { "f" => "word" } } } }))
+    assert valid.agent.commands.key?("x"), "Ruby braces are not rejected as placeholders"
+  end
+
+  def test_search_dot_filters_visible_and_hints
+    FileUtils.mkdir_p(File.join(@root, "packages/a/node_modules"))
+    File.write(File.join(@root, "packages/a/node_modules/x.js"), "needle_token\n")
+    FileUtils.mkdir_p(File.join(@root, "build"))
+    File.write(File.join(@root, "build/out.js"), "needle_token\n")
+    FileUtils.mkdir_p(File.join(@root, "src/build"))
+    File.write(File.join(@root, "src/build/real.ts"), "needle_token\n")
+    File.write(File.join(@root, "src/many.ts"), (1..45).map { |i| "many_hit_#{i}\n" }.join)
+    t = box
+    found = plain(t.call("search", { "text" => "needle_token", "path" => "." }))
+    assert_includes found, "src/build/real.ts"
+    refute_includes found, "node_modules"
+    refute_includes found, "build/out.js"
+    many = plain(t.call("search", { "text" => "many_hit_" }))
+    assert_includes many, "40+ matches:"
+    assert_includes many, "narrow the search text"
+    vis = box(visible: ["src/lib/price.ts"])
+    assert_includes plain(vis.call("search", { "text" => "price", "path" => "." })), "src/lib/price.ts"
+    refute_includes plain(vis.call("search", { "text" => "needle_token", "path" => "." })), "src/build/real.ts"
+  end
+
+  def test_read_file_utf8_warning_line_cap_range_hint_and_seeds
+    File.binwrite(File.join(@root, "src/bad.txt"), "ok\n\xFF\xFEbad\n")
+    File.write(File.join(@root, "src/min.txt"), ("a" * 3000) + "\n")
+    t = box(touched: ["./src/lib/price.ts"], created: ["./src/lib/price.ts"], only: ["./src/lib/price.ts"])
+    assert_equal Set["src/lib/price.ts"], t.touched
+    assert_equal Set["src/lib/price.ts"], t.created
+    bad = plain(t.call("read_file", { "path" => "src/bad.txt" }))
+    assert_includes bad, "non-UTF-8 bytes replaced"
+    min = plain(t.call("read_file", { "path" => "src/min.txt" }))
+    assert_includes min, "line truncated at 2000 bytes"
+    assert_match(/valid range: 1-2/, plain(t.call("read_file", { "path" => "src/bad.txt", "start_line" => 99 })))
+    assert_includes plain(t.call("run_command", { "name" => "echo", "params" => { "word" => "price(1)+[a]?=b*'c'" } })), "command:echo: passed"
+  end
+
+  def test_ask_user_is_unfenced_and_rejects_overlong_questions
+    asked = nil
+    t = box(ask: ->(q) { asked = q; "Use option A." })
+    ans = t.call("ask_user", { "question" => "Which option?" })
+    assert_equal "Use option A.", ans
+    refute_includes ans, "<untrusted-data"
+    assert_match(/error: question is too long/, plain(t.call("ask_user", { "question" => "x" * 2001 })))
+    assert_equal "Which option?", asked
   end
 end

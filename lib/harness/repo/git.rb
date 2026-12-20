@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -23,7 +23,10 @@ module Harness
         [%w[status], ->(rest) { rest.all? { |a| a.start_with?("-") } }],
         [%w[diff], ->(_rest) { true }],
         [%w[add -A], ->(rest) { rest.empty? }],
-        [%w[commit --no-verify], ->(rest) { rest.size == 2 && rest[0] == "-m" }],
+        [%w[commit --no-verify], lambda { |rest|
+          (rest.size == 2 && rest[0] == "-m") || (rest.size == 3 && rest[0] == "--no-gpg-sign" && rest[1] == "-m")
+        }],
+        [%w[reset -q HEAD --], ->(rest) { rest.empty? }],
         [%w[checkout -- .], ->(rest) { rest.empty? }],
         [%w[clean -fd], ->(rest) { rest.empty? }],
         [%w[rev-parse], ->(_rest) { true }],
@@ -47,6 +50,7 @@ module Harness
         @env = env
         @timeout = timeout
         @hooks_dir = File.join(cache_dir || File.join(Dir.tmpdir, "vb-harness"), "no-hooks")
+        @hooks_dir_checked = false
       end
 
       # @param args [Array<String>] git arguments, without "git"
@@ -81,9 +85,12 @@ module Harness
       # @return [String]
       # @raise [GitError] when the directory is not empty
       def empty_hooks_dir
+        return @hooks_dir if @hooks_dir_checked
+
         FileUtils.mkdir_p(@hooks_dir)
         raise GitError, "#{@hooks_dir} must be empty: it disables git hooks" unless Dir.empty?(@hooks_dir)
 
+        @hooks_dir_checked = true
         @hooks_dir
       end
 

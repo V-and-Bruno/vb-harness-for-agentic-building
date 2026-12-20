@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../errors"
@@ -23,7 +23,9 @@ module Harness
       LEVELS = %w[low medium high].freeze
       LINE_TOLERANCE = 3
       MIN_EVIDENCE = 6
+      MIN_SUBSTRING_EVIDENCE = 20
       MAX_FINDINGS = 8
+      SEVERITY_RANK = { "low" => 1, "medium" => 2, "high" => 3 }.freeze
       FIELDS = %w[file line severity confidence problem evidence mechanism preconditions expected_actual unverified].freeze
       SCHEMA = {
         "type" => "object", "required" => %w[summary findings suspicious],
@@ -91,11 +93,12 @@ module Harness
 
           best = matches.min_by { |l| (line_no(l) - f.line).abs }
           if (line_no(best) - f.line).abs > LINE_TOLERANCE
+            extra = best.kind == "-" ? "; deleted lines shown: #{old_ranges(file)}" : ""
             next reject.call("line does not match evidence",
                              "you cited line #{f.line}, but the diff of #{file.path} only shows lines #{ranges(file)}, " \
-                             "and your evidence is on line #{matches.first(3).map { |l| line_no(l) }.join(', ')}")
+                             "and your evidence is on line #{matches.first(3).map { |l| line_no(l) }.join(', ')}#{extra}")
           end
-          key = "#{file.path}:#{line_no(best)}:#{collapse(f.problem)[0, 40]}"
+          key = "#{file.path}:#{line_no(best)}:#{collapse(f.problem).downcase}"
           next reject.call("duplicate", "duplicate of another finding") if seen[key]
 
           seen[key] = true
@@ -105,8 +108,8 @@ module Harness
         [kept, rejected]
       end
 
-      # Merge duplicates across discovery runs: same file, line within 3, and the same evidence or mostly the same
-      # words. Agreement is recorded in found_by and is never evidence.
+      # Merge duplicates across discovery runs: same file, line within 3, and the same evidence or Jaccard-similar
+      # problem words. Keeps the richer/higher-severity claim; agreement is recorded in found_by and is never evidence.
       # @param a [Array<Finding>]
       # @param b [Array<Finding>]
       # @return [Array<Finding>]
@@ -119,10 +122,12 @@ module Harness
 
             wa = words(g.problem)
             wb = words(f.problem)
-            (wa & wb).size.fdiv([[wa.size, wb.size].min, 1].max) >= 0.5
+            (wa & wb).size.fdiv([(wa | wb).size, 1].max) >= 0.5
           end
           if i
-            out[i] = out[i].with(found_by: (out[i].found_by + f.found_by).uniq)
+            existing = out[i]
+            winner = richer?(f, existing) ? f : existing
+            out[i] = winner.with(found_by: (existing.found_by + f.found_by).uniq)
           else
             out << f
           end
@@ -134,6 +139,14 @@ module Harness
       def self.ranges(file)
         nums = file.lines.filter_map(&:new_line).sort
         return "no new-file lines" if nums.empty?
+
+        nums.slice_when { |x, y| y != x + 1 }.map { |r| r.size == 1 ? r.first.to_s : "#{r.first}-#{r.last}" }.join(", ")
+      end
+
+      # @return [String] old-file line ranges shown for deleted lines
+      def self.old_ranges(file)
+        nums = file.lines.select { |l| l.kind == "-" }.filter_map(&:old_line).sort
+        return "none" if nums.empty?
 
         nums.slice_when { |x, y| y != x + 1 }.map { |r| r.size == 1 ? r.first.to_s : "#{r.first}-#{r.last}" }.join(", ")
       end
@@ -158,18 +171,37 @@ module Harness
         [lines, no_num, no_marker].map { |ls| collapse(ls.join("\n")) }.uniq.select { |c| c.size >= MIN_EVIDENCE }
       end
 
-      # Lines holding the evidence; multi-line evidence anchors on its longest line.
+      # Lines holding the evidence (trimmed full-line or >= 20-char substring); multi-line evidence is searched per
+      # hunk and anchors on its longest line.
       # @return [Array<DiffLine>]
       def self.evidence_lines(file, evidence, cands)
         code = file.code
-        matches = code.select { |l| cands.any? { |c| collapse(l.text).include?(c) } }
+        match_line = lambda do |text, cand|
+          t = collapse(text)
+          t == cand || (cand.size >= MIN_SUBSTRING_EVIDENCE && t.include?(cand))
+        end
+        matches = code.select { |l| cands.any? { |c| match_line.call(l.text, c) } }
         return matches unless matches.empty?
 
-        hay = collapse(code.map(&:text).join("\n"))
-        return [] unless cands.any? { |c| hay.include?(c) }
+        hunks = file.lines.slice_when { |a, b| b.kind == "@" }.map { |h| h.reject { |l| l.kind == "@" } }.reject(&:empty?)
+        matching_hunk = hunks.find do |h|
+          hay = collapse(h.map(&:text).join("\n"))
+          cands.any? { |c| hay == c || (c.size >= MIN_SUBSTRING_EVIDENCE && hay.include?(c)) }
+        end
+        return [] unless matching_hunk
 
         longest = evidence.split(/\r?\n/).map { |l| collapse(l.sub(/\A\s*\d+\s+(?=[+\- ])/, "").sub(/\A[+\- ]/, "")) }.max_by(&:size)
-        longest.to_s.empty? ? [] : code.select { |l| collapse(l.text).include?(longest) }
+        longest.to_s.empty? ? [] : matching_hunk.select { |l| match_line.call(l.text, longest) }
+      end
+
+      # @return [Boolean] whether candidate a is richer / higher severity than b
+      def self.richer?(a, b)
+        sa = SEVERITY_RANK.fetch(a.severity, 1)
+        sb = SEVERITY_RANK.fetch(b.severity, 1)
+        return sa > sb if sa != sb
+
+        score = ->(f) { f.mechanism.size + f.preconditions.size + f.expected_actual.size + f.evidence.size }
+        score.call(a) > score.call(b)
       end
 
       # @return [String]
@@ -186,7 +218,7 @@ module Harness
 
       # @return [Array<String>]
       def self.words(s) = s.to_s.downcase.scan(/[a-z0-9_]{4,}/).uniq
-      private_class_method :str, :level, :collapse, :candidates, :evidence_lines, :norm, :line_no, :clip, :words
+      private_class_method :str, :level, :collapse, :candidates, :evidence_lines, :richer?, :old_ranges, :norm, :line_no, :clip, :words
     end
   end
 end

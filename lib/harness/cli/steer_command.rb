@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "optparse"
@@ -34,6 +34,11 @@ module Harness
         raise ConfigError, "no run #{run_id}" unless store.exist?
 
         run = store.read_run
+        unless run["mode"] == "agent" && run["status"] == "running"
+          raise ConfigError, "run #{run_id} is #{run['status'] || 'not started'}#{run['mode'] == 'agent' ? '' : ' and not in agent mode'}; " \
+                             "only a running agent-mode run reads notes"
+        end
+
         seq = State::Notes.new(store.dir).add(rest.drop(1).join(" "))
         question = run["agentQuestion"]
         out.puts(if question.is_a?(Hash)
@@ -41,10 +46,6 @@ module Harness
                  else
                    "note #{seq} added; the agent reads it before its next turn"
                  end)
-        unless run["mode"] == "agent" && run["status"] == "running"
-          err.puts "harness steer: run #{run_id} is #{run['status'] || 'not started'}#{run['mode'] == 'agent' ? '' : ' and not in agent mode'}; " \
-                   "only a running agent-mode run reads notes"
-        end
         0
       rescue ConfigError, ParseError => e
         err.puts "harness steer: #{e.message}"

@@ -1,10 +1,11 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "find"
 require "json"
 require "fileutils"
+require "set"
 require_relative "../sha256"
 require_relative "../state/records"
 require_relative "filters"
@@ -22,11 +23,14 @@ module Harness
     # Incremental: parse results are cached in <cache_dir>/map/ by content hash, so a rescan reads files but
     # parses only the changed ones. Protected and filtered files are never in the map.
     class Map
-      RESOLVE_EXTS = %w[.ts .tsx .js .jsx .mjs .astro .md .mdx .json].freeze
+      RESOLVE_EXTS = %w[.ts .tsx .js .jsx .mjs .cjs .mts .cts .astro .md .mdx .json .css .scss .svelte .vue .rb .py .html].freeze
       ALIASES = { "~/" => "src/", "@/" => "src/" }.freeze
       MAX_BYTES = 1_000_000
-      PAGES = "src/pages/"
-      ROUTE_EXTS = %w[.astro .md .mdx .ts .js .html].freeze
+      PAGES_DIRS = %w[src/pages/ pages/].freeze
+      NEXT_APP_PAGE = %r{\A(?:src/)?app/(?:(.+)/)?page\.(?:tsx?|jsx?|mdx)\z}
+      SVELTE_PAGE = %r{\Asrc/routes/(?:(.+)/)?\+page\.svelte\z}
+      ROUTE_EXTS = %w[.astro .md .mdx .ts .tsx .js .jsx .html].freeze
+      PARSER_VERSION = Sha256.hex(File.binread(File.expand_path("source_parse.rb", __dir__)))[0, 12]
 
       attr_reader :entries, :skipped
 
@@ -37,23 +41,48 @@ module Harness
         @root = File.realpath(root)
         @cache_dir = cache_dir && File.join(cache_dir, "map")
         @protected = protected
+        @stat_cache = {}
+        @failed_summaries = Set.new
+        @aliases = load_aliases
         scan
       end
 
-      # Read the tree again, reparsing only files whose content changed.
+      # Read the tree again, skipping unchanged files via [mtime, size] and reparsing only files whose content changed.
       # @return [self]
       def scan
         @entries = {}
         @skipped = {}
         raw = {}
-        each_file do |rel, content|
+        @aliases = load_aliases
+        next_stat = {}
+        each_file do |rel, stat|
+          stamp = [stat.mtime.to_r, stat.size]
+          cached = @stat_cache[rel]
+          if cached && cached[0] == stamp
+            next_stat[rel] = cached
+            if cached[1]
+              @skipped[rel] = cached[1]
+            else
+              raw[rel] = cached[2]
+            end
+            next
+          end
+
+          content = File.binread(File.join(@root, rel)).force_encoding(Encoding::UTF_8).scrub
           reason = Filters.content_skip_reason(rel, content)
-          next @skipped[rel] = reason if reason
+          if reason
+            @skipped[rel] = reason
+            next_stat[rel] = [stamp, reason, nil]
+            next
+          end
 
           hash = Sha256.hex(content)
           facts = cached_facts(rel, content, hash)
-          raw[rel] = [content.bytesize, hash, facts]
+          entry = [content.bytesize, hash, facts]
+          raw[rel] = entry
+          next_stat[rel] = [stamp, nil, entry]
         end
+        @stat_cache = next_stat
         raw.each do |rel, (bytes, hash, facts)|
           imports = facts["imports"].filter_map { |spec| resolve(rel, spec, raw) }.uniq
           @entries[rel] = FileEntry.new(path: rel, bytes: bytes, lang: SourceParse.lang(rel), hash: hash, imports: imports,
@@ -138,11 +167,14 @@ module Harness
 
         file = @cache_dir && File.join(@cache_dir, "summary-#{e.hash}.txt")
         return File.read(file, encoding: "UTF-8") if file && File.file?(file)
-        return nil unless block_given?
+        return nil if !block_given? || @failed_summaries.include?(e.hash)
 
         text = yield(path, File.binread(File.join(@root, path)).force_encoding(Encoding::UTF_8).scrub)
-        text = text.to_s.strip.lines.first.to_s.strip[0, 300]
-        return nil if text.empty?
+        text = text.to_s.strip.lines.map(&:strip).find { |l| !l.empty? && !l.end_with?(":") }.to_s[0, 300]
+        if text.empty?
+          @failed_summaries.add(e.hash)
+          return nil
+        end
 
         if file
           FileUtils.mkdir_p(@cache_dir)
@@ -162,17 +194,17 @@ module Harness
           end
           next if !File.file?(full) || Paths.protected?(rel, @protected)
 
-          size = File.size(full)
-          next @skipped[rel] = "too large" if size > MAX_BYTES
+          stat = File.stat(full)
+          next @skipped[rel] = "too large" if stat.size > MAX_BYTES
 
-          yield rel, File.binread(full).force_encoding(Encoding::UTF_8).scrub
+          yield rel, stat
         end
       end
 
       def cached_facts(rel, content, hash)
         return SourceParse.parse(rel, content) unless @cache_dir
 
-        key = Sha256.hex("#{SourceParse.lang(rel)}\0#{hash}")
+        key = Sha256.hex("#{PARSER_VERSION}\0#{SourceParse.lang(rel)}\0#{hash}")
         file = File.join(@cache_dir, "#{key}.json")
         if File.file?(file)
           begin
@@ -187,25 +219,64 @@ module Harness
         facts
       end
 
+      # Load compilerOptions.paths / baseUrl aliases from tsconfig.json (if present), merged with defaults.
+      # @return [Hash{String=>String}]
+      def load_aliases
+        aliases = ALIASES.dup
+        cfg_path = File.join(@root, "tsconfig.json")
+        return aliases unless File.file?(cfg_path)
+
+        raw = File.read(cfg_path, encoding: "UTF-8").scrub
+        cleaned = raw.gsub(%r{("(?:\\.|[^"\\])*")|/\*.*?\*/|//[^\n]*}m) { Regexp.last_match(1) || "" }
+                     .gsub(/,(\s*[}\]])/, '\1')
+        opts = JSON.parse(cleaned).fetch("compilerOptions", {})
+        return aliases unless opts.is_a?(Hash)
+
+        base = opts["baseUrl"].is_a?(String) ? opts["baseUrl"].delete_prefix("./").chomp("/") : ""
+        base_prefix = base.empty? || base == "." ? "" : "#{base}/"
+        if opts["paths"].is_a?(Hash)
+          opts["paths"].each do |pat, targets|
+            next unless pat.is_a?(String) && targets.is_a?(Array) && targets.first.is_a?(String)
+
+            key = pat.sub(/\*\z/, "")
+            val = base_prefix + targets.first.delete_prefix("./").sub(/\*\z/, "")
+            aliases[key] = val unless key.empty?
+          end
+        end
+        @base_url = base_prefix unless base_prefix.empty?
+        aliases
+      rescue JSON::ParserError, SystemCallError
+        ALIASES.dup
+      end
+
       # A relative or aliased specifier to a mapped path; packages and unknown files give nil.
       def resolve(from, spec, known)
-        prefix = ALIASES.keys.find { |a| spec.start_with?(a) }
-        base = if prefix then ALIASES[prefix] + spec.delete_prefix(prefix)
+        prefix = @aliases.keys.sort_by { |k| -k.length }.find { |a| spec.start_with?(a) }
+        base = if prefix then @aliases[prefix] + spec.delete_prefix(prefix)
                elsif spec.start_with?(".") then File.join(File.dirname(from), spec)
+               elsif @base_url then "#{@base_url}#{spec}"
                else return nil
                end
         target = File.expand_path(base.split("?").first, "/").delete_prefix("/").sub(/\A[A-Za-z]:\//, "")
         candidates = [target] + RESOLVE_EXTS.map { |x| target + x } + RESOLVE_EXTS.map { |x| "#{target}/index#{x}" }
         candidates << target.sub(/\.js\z/, ".ts") << target.sub(/\.jsx\z/, ".tsx") if target.match?(/\.jsx?\z/)
+        candidates << target.sub(/\.mjs\z/, ".mts") if target.end_with?(".mjs")
+        candidates << target.sub(/\.cjs\z/, ".cts") if target.end_with?(".cjs")
         candidates.find { |c| c != from && known.key?(c) }
       end
 
       def route(rel)
-        return nil unless rel.start_with?(PAGES) && ROUTE_EXTS.include?(File.extname(rel))
-        return nil if File.basename(rel).start_with?("_")
+        if (prefix = PAGES_DIRS.find { |p| rel.start_with?(p) }) && ROUTE_EXTS.include?(File.extname(rel))
+          return nil if File.basename(rel).start_with?("_")
 
-        path = rel.delete_prefix(PAGES).delete_suffix(File.extname(rel)).sub(%r{(?:\A|/)index\z}, "")
-        "/#{path}"
+          path = rel.delete_prefix(prefix).delete_suffix(File.extname(rel)).sub(%r{(?:\A|/)index\z}, "")
+          return "/#{path}"
+        end
+        if (m = rel.match(NEXT_APP_PAGE)) || (m = rel.match(SVELTE_PAGE))
+          segs = m[1].to_s.split("/").reject { |s| s.start_with?("(") && s.end_with?(")") }
+          return "/#{segs.join('/')}"
+        end
+        nil
       end
 
       def build_reverse

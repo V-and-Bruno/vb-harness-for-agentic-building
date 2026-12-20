@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # The evidence gate (REVIEWER src/review/gate.js) and the DESIGN.md 8 rules: unseen code abstains, a needed type
@@ -97,6 +97,25 @@ class GateTest < Minitest::Test
     assert_equal "holds", c.call("defence_holds" => true).result
     r = c.call("concede_reason" => "the type cannot be proven because PricingPlanType is not shown", "unseen" => "PricingPlanType")
     assert_equal "abstain", r.result, "'cannot be proven because X is not shown' never survives"
+    assert_equal "survives", c.call("concede_reason" => "an icon outside the map throws on destructuring", "unseen" => "none").result
+    assert_equal "survives", c.call("concede_reason" => "an icon outside the map throws on destructuring", "unseen" => "N/A").result
     assert_equal "holds", Verify.parse_challenge("junk").result
+  end
+
+  def test_gate_per_file_seen_reject_unseen_type_quote_language_and_prompt_check
+    refute Gate.other_framework?(RF.finding, verdict(claim_type: "framework-api", framework: "ruby"), "Astro")
+    assert_equal %w[abstain verify.unseen_code], decide(verdict(verdict: "reject", depends_on_unseen: true, unseen: "helper")).then { |d| [d.outcome, d.reason] }
+    assert_equal %w[abstain verify.no_evidence], decide(verdict(requires_type_violation: true, code_quote: "missing quote here")).then { |d| [d.outcome, d.reason] }
+    per_file = { "a.ts" => "const firstValue = callOne(id);", "b.ts" => "return secondValue.toUpperCase();" }
+    cross = Gate.decide(finding: RF.finding(file: "a.ts", problem: "bug"),
+                        verdict: verdict(code_quote: "const firstValue = callOne(id);\nreturn secondValue.toUpperCase();"),
+                        seen: per_file, evidence: ->(_) {}, framework: "Astro", typecheck_passed: true)
+    assert_equal "abstain", cross.outcome, "multi-line quote cannot span different files"
+    assert_raises(Harness::ParseError) { Verify.parse_verdicts({ "verdicts" => [{ "id" => 1 }, { "id" => "1" }, { "id" => 2 }] }, 2) }
+    assert_equal [1], Verify.parse_verdicts({ "verdicts" => [{ "id" => "1", "verdict" => "accept" }] }, 1).keys
+
+    fenced = Harness::Untrusted.fence("const severity: high = 1;")
+    problems = Harness::Review::PromptCheck.problems("verify", system: "untrusted", user: "Framework: Astro 1\n#{fenced}\nclaim text", claims: ["claim text"])
+    assert_empty problems, "severity: high inside fenced code is not flagged as a leak"
   end
 end

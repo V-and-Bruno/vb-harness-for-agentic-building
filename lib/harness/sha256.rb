@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 begin
@@ -34,21 +34,30 @@ module Harness
     # @param data [String]
     # @return [String] 64 lowercase hex characters, computed without native extensions
     def self.pure_hex(data)
-      bytes = data.b
+      bytes = data.b.dup
       bit_len = bytes.bytesize * 8
-      bytes += "\x80".b
-      bytes += "\0".b * ((56 - bytes.bytesize) % 64)
-      bytes += [bit_len >> 32, bit_len & MASK].pack("N2")
+      bytes << "\x80".b
+      pad = (56 - bytes.bytesize) % 64
+      bytes << ("\0".b * pad) if pad.positive?
+      bytes << [bit_len >> 32, bit_len & MASK].pack("N2")
       h = H0.dup
-      bytes.unpack("N*").each_slice(16) { |block| compress(h, block) }
+      w = Array.new(64, 0)
+      offset = 0
+      total = bytes.bytesize
+      while offset < total
+        block = bytes.byteslice(offset, 64).unpack("N16")
+        compress(h, block, w)
+        offset += 64
+      end
       h.pack("N8").unpack1("H*")
     end
 
     # @param h [Array<Integer>] the 8 state words, updated in place
     # @param block [Array<Integer>] 16 message words
+    # @param w [Array<Integer>] 64-word reusable scratch schedule
     # @return [void]
-    def self.compress(h, block)
-      w = block.dup
+    def self.compress(h, block, w)
+      16.times { |i| w[i] = block[i] }
       (16...64).each do |i|
         s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3)
         s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10)
@@ -67,7 +76,14 @@ module Harness
         b = a
         a = (t1 + t2) & MASK
       end
-      [a, b, c, d, e, f, g, hh].each_with_index { |v, i| h[i] = (h[i] + v) & MASK }
+      h[0] = (h[0] + a) & MASK
+      h[1] = (h[1] + b) & MASK
+      h[2] = (h[2] + c) & MASK
+      h[3] = (h[3] + d) & MASK
+      h[4] = (h[4] + e) & MASK
+      h[5] = (h[5] + f) & MASK
+      h[6] = (h[6] + g) & MASK
+      h[7] = (h[7] + hh) & MASK
     end
     private_class_method :compress
 

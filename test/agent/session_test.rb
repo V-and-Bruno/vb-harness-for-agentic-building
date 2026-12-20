@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # An agent's conversation: it is kept inside the context whatever the model writes, and a model that makes the same
@@ -130,5 +130,53 @@ class AgentSessionTest < Minitest::Test
     long_run(context: 200_000, steps: 6)
     assert_equal 6, bodies.last["messages"].count { |m| m["role"] == "tool" }
     refute_includes bodies.last["messages"].map { |m| m["content"].to_s }.join, "Your earlier steps"
+  end
+
+  def test_invalid_json_args_and_orphaned_tool_calls_are_handled_safely
+    bad_tc = { "id" => "bad1", "type" => "function", "function" => { "name" => "read_file", "arguments" => "{broken" } }
+    orphan = { "id" => "orph", "type" => "function", "function" => {} }
+    s = session do |i|
+      if i.zero? then Fake.ok("", tool_calls: [bad_tc, orphan])
+      else finish
+      end
+    end
+    r = s.run("Do it.", max_steps: 5)
+    assert_equal "Done.", r.finished
+    last_msgs = bodies.last["messages"]
+    tool_msg = last_msgs.find { |m| m["role"] == "tool" }
+    assert_includes tool_msg["content"], "error: invalid JSON in tool arguments"
+    refute(last_msgs.flat_map { |m| Array(m["tool_calls"]) }.any? { |c| c["id"] == "orph" })
+  end
+
+  def test_finish_allowed_at_budget_and_ignored_after_failed_write_in_multi_call_turn
+    s1 = session do |i|
+      if i.zero? then Fake.ok("", tool_calls: [call("read_file", { "path" => "a.txt" }), call("finish", { "summary" => "Done at cap." })])
+      else finish
+      end
+    end
+    r1 = s1.run("Do it.", max_steps: 1)
+    assert_equal ["Done at cap.", 1], [r1.finished, r1.steps]
+
+    s2 = session do |i|
+      if i.zero?
+        Fake.ok("", tool_calls: [call("edit_file", { "path" => "a.txt", "search" => "missing", "replace" => "x" }),
+                                 call("finish", { "summary" => "Premature." })])
+      else finish
+      end
+    end
+    r2 = s2.run("Do it.", max_steps: 5)
+    assert_equal "Done.", r2.finished
+    assert_includes bodies.last["messages"].to_s, "finish ignored because an earlier write or gate call"
+  end
+
+  def test_oscillating_writes_are_detected_as_a_cycle
+    s = session do |i|
+      val = i.even? ? "A\n" : "B\n"
+      tool("write_file", { "path" => "osc.txt", "content" => val })
+    end
+    r = s.run("Do it.", max_steps: 30)
+    assert r.stuck
+    assert_nil r.finished
+    assert(bodies.last["messages"].any? { |m| m["content"].to_s.include?("Stop oscillating") })
   end
 end

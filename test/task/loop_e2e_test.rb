@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # M3 acceptance: the per-task loop end to end on a tiny Astro-like repo with a fake model.
@@ -323,5 +323,46 @@ class LoopE2ETest < Minitest::Test
     assert_match(/Signature of src\/lib\/tax\.ts:\n<untrusted-data id="\h+">\nsrc\/lib\/tax\.ts \(ts, \d+ bytes\)\nexports: rate/, user)
     assert_match(/Summaries of related files:\n<untrusted-data id="\h+">\nsrc\/lib\/tax\.ts: Holds the tax rate\./, user)
     refute_includes user, "File src/lib/tax.ts:", "a related file is shown by its surface, not in full"
+  end
+
+  def test_edit_rules_handle_delete_only_tasks_and_fix_user_orders_static_first
+    rules = Harness::Prompts.render("edit_rules", files: "", tests: [], deletes: ["src/old.ts"], rewrite_bytes: 4096)
+    assert_includes rules, "Do not create or modify any files."
+    refute_includes rules, "Edit only these files: ."
+
+    rendered = Harness::Prompts.render("fix_user", task: "TASK", request: "REQ", sections: ["CTX"],
+                                                   diff: "DIFF", history: "HIST", diagnostics: "DIAG", failed: "FAIL")
+    order = %w[TASK REQ CTX DIFF HIST DIAG FAIL].map { |tok| rendered.index(tok) }
+    assert_equal order.sort, order
+  end
+
+  def test_fix_oscillation_and_skip_gates_after_unusable_fix
+    # A -> B -> A oscillation stops with fix.same_errors_twice instead of waiting for round cap.
+    replies = { "T1 implement" => F.replace(PRICE, "  return n;", "  return n; // BROKEN 1"),
+                "T1 fix" => [F.replace(PRICE, "BROKEN 1", "BROKEN 2"), F.replace(PRICE, "BROKEN 2", "BROKEN 1")] }
+    run_plan([F.task("T1", "Double the price", modify: [PRICE])], replies)
+    t1 = @result.outcome.tasks.first
+    assert_equal ["blocked", "fix.same_errors_twice", 2], [t1.status, t1.reason, t1.fix_rounds]
+    second_fix = @result.server.chat_bodies.select { |b| b["messages"].first["content"].start_with?("You fix") }[1]["messages"].last["content"]
+    assert_includes second_fix, "Prior fix rounds:"
+  end
+
+  def test_staged_text_and_path_hint_helpers
+    loop_ = Harness::Task::Loop.new(Harness::Task::Context.new(
+      client: nil, config: F.config("http://127.0.0.1:1"), worktree: nil, stack: nil, runner: nil,
+      baseline: nil, events: nil, store: nil, reviewer: nil,
+      map: Struct.new(:paths).new(%w[src/components/index.ts src/lib/Tax.ts lib/foo/bar.rb]), summarizer: nil
+    ))
+    loop_.instance_variable_set(:@nonce, "abc123")
+    staged = loop_.send(:staged_text, { "a.ts" => "ok", "gone.ts" => nil, "huge.ts" => "x" * 13_000 })
+    assert_includes staged, "File a.ts, after your accepted edits:"
+    assert_includes staged, "File gone.ts: deleted by your accepted edits."
+    assert_includes staged, "Omitted due to size limit: huge.ts"
+
+    diag = ->(msg) { Harness::Gates::Diagnostic.new(file: nil, line: nil, col: nil, code: nil, message: msg, severity: "error") }
+    assert_includes loop_.send(:path_hint, diag.call("Cannot find module '../wrong/tax'")), "src/lib/Tax.ts"
+    assert_includes loop_.send(:path_hint, diag.call("Cannot find module '../wrong/components'")), "src/components/index.ts"
+    assert_includes loop_.send(:path_hint, diag.call("ModuleNotFoundError: No module named 'app.tax'")), "src/lib/Tax.ts"
+    assert_includes loop_.send(:path_hint, diag.call("cannot load such file -- 'baz/bar'")), "lib/foo/bar.rb"
   end
 end

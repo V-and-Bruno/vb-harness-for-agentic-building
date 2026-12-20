@@ -1,7 +1,8 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
+require_relative "../ascii"
 require_relative "../errors"
 require_relative "../untrusted"
 
@@ -46,6 +47,14 @@ module Harness
           raise ParseError, "only .csv, .xlsx and .pdf files are supported" unless KINDS.include?(kind)
 
           name = clean_name(item["name"], kind)
+          if remaining <= 0
+            raise ParseError, "PDF attachments require a vision-capable model to inspect extracted text and images" if kind == "pdf" && !sees_images
+
+            files << { "kind" => kind, "name" => name, "meta" => "omitted (context budget full)",
+                       "content" => Untrusted.fence("Attached #{Ascii.upcase(kind)}: #{name}\n#{READ_ONLY_NOTE}\n\n_(omitted: attachment context budget exhausted)_") }
+            next
+          end
+
           entry, imgs = case kind
                         when "csv" then parse_csv_item(name, item, remaining)
                         when "xlsx" then parse_xlsx_item(name, item, remaining)
@@ -63,8 +72,9 @@ module Harness
       # CRLF/LF newlines, and UTF-8 BOM.
       #
       # @param text [String]
+      # @param warnings [Array<String>, nil] optional list to receive parser warnings (e.g. unclosed quotes)
       # @return [Array<Array<String>>]
-      def parse_csv(text)
+      def parse_csv(text, warnings: nil)
         src = text.to_s.sub(/\A\uFEFF/, "")
         return [] if src.strip.empty?
 
@@ -120,6 +130,7 @@ module Harness
           row << field
           rows << row
         end
+        warnings << "unclosed quote at end of CSV; later rows may be merged" if in_quotes && warnings
         rows.reject { |r| r.all? { |c| c.strip.empty? } }
       end
 
@@ -127,15 +138,18 @@ module Harness
       #
       # @param rows [Array<Array<String>>]
       # @param budget [Integer]
+      # @param total_rows [Integer, nil] full row count when `rows` was pre-capped
+      # @param total_cols [Integer, nil] full column count when `rows` was pre-capped
       # @return [Array(String, Integer, Integer, Boolean)] [markdown, total_rows, total_cols, truncated]
-      def format_table(rows, budget:)
+      def format_table(rows, budget:, total_rows: nil, total_cols: nil)
         return ["(empty sheet)", 0, 0, false] if rows.empty?
 
-        total_rows = rows.size
-        total_cols = rows.map(&:size).max.to_i
+        total_rows ||= rows.size
+        total_cols ||= rows.map(&:size).max.to_i
         capped_cols = [total_cols, MAX_COLS].min
         capped_rows = rows.first(MAX_ROWS)
-        truncated = total_rows > MAX_ROWS || total_cols > MAX_COLS
+        rows_truncated = total_rows > MAX_ROWS
+        cols_truncated = total_cols > MAX_COLS
 
         norm = lambda do |r|
           cells = Array(r).first(capped_cols).map { |v| sanitize_cell(v) }
@@ -151,32 +165,56 @@ module Harness
         capped_rows.drop(1).each do |r|
           line = norm.call(r)
           if used + line.size + 1 > budget
-            truncated = true
+            rows_truncated = true
             break
           end
           lines << line
           used += line.size + 1
         end
 
-        lines << "_(truncated for context budget; showing #{lines.size - 2} of #{total_rows - 1} data rows)_" if truncated
-        [lines.join("\n"), total_rows, total_cols, truncated]
+        if rows_truncated || cols_truncated
+          notes = []
+          notes << "showing #{lines.size - 2} of #{total_rows - 1} data rows" if rows_truncated
+          notes << "showing #{capped_cols} of #{total_cols} columns" if cols_truncated
+          lines << "_(truncated for context budget; #{notes.join(', ')})_"
+        end
+        [lines.join("\n"), total_rows, total_cols, rows_truncated || cols_truncated]
+      end
+
+      def coerce_rows(raw_rows, name)
+        kept = []
+        max_cols = 0
+        raw_rows.each do |r|
+          raise ParseError, "#{name}: each row must be an array" unless r.is_a?(Array)
+          next unless r.any? { |c| !c.to_s.strip.empty? }
+
+          max_cols = r.size if r.size > max_cols
+          kept << r
+        end
+        total = kept.size
+        capped = kept.first(MAX_ROWS).map { |r| r.first(MAX_COLS + 1).map(&:to_s) }
+        [capped, total, max_cols]
       end
 
       def parse_csv_item(name, item, budget)
-        rows = if item["text"].is_a?(String)
-                 raise ParseError, "#{name} is too large (max #{MAX_RAW_CSV / 1000} KB)" if item["text"].bytesize > MAX_RAW_CSV
+        warnings = []
+        rows, total_rows, total_cols = if item["text"].is_a?(String)
+                                         raise ParseError, "#{name} is too large (max #{MAX_RAW_CSV / 1000} KB)" if item["text"].bytesize > MAX_RAW_CSV
 
-                 parse_csv(item["text"])
-               elsif item["rows"].is_a?(Array)
-                 item["rows"].map { |r| Array(r).map(&:to_s) }
-               else
-                 raise ParseError, "#{name}: missing CSV content"
-               end
+                                         parsed = parse_csv(item["text"], warnings: warnings)
+                                         [parsed, parsed.size, parsed.map(&:size).max.to_i]
+                                       elsif item["rows"].is_a?(Array)
+                                         coerce_rows(item["rows"], name)
+                                       else
+                                         raise ParseError, "#{name}: missing CSV content"
+                                       end
         raise ParseError, "#{name}: no rows found" if rows.empty?
 
-        body, total_rows, total_cols, _trunc = format_table(rows, budget: [budget - 200, 400].max)
+        body, total_rows, total_cols, _trunc = format_table(rows, budget: [budget - 200, 0].max,
+                                                            total_rows: total_rows, total_cols: total_cols)
         meta = "#{total_rows} row#{total_rows == 1 ? '' : 's'} × #{total_cols} col#{total_cols == 1 ? '' : 's'}"
-        header = "Attached CSV: #{name} (#{meta})\n#{READ_ONLY_NOTE}\n\n"
+        warn_note = warnings.empty? ? "" : "\n_(warning: #{warnings.join('; ')})_"
+        header = "Attached CSV: #{name} (#{meta})\n#{READ_ONLY_NOTE}#{warn_note}\n\n"
         fenced = Untrusted.fence("#{header}#{body}")
         [{ "kind" => "csv", "name" => name, "meta" => meta, "content" => fenced }, []]
       end
@@ -186,7 +224,8 @@ module Harness
         raise ParseError, "#{name}: could not parse Excel sheets" unless raw_sheets.is_a?(Array) && !raw_sheets.empty?
 
         sheets = raw_sheets.first(MAX_SHEETS)
-        per_sheet = [budget / sheets.size, 600].max
+        dropped = raw_sheets.size - sheets.size
+        per_sheet = [budget / sheets.size, 0].max
         parts = []
         total_rows = 0
 
@@ -195,15 +234,18 @@ module Harness
 
           sname = sh["name"].to_s.gsub(/[\r\n]+/, " ").strip[0, 60]
           sname = "Sheet #{idx + 1}" if sname.empty?
-          rows = sh["rows"].map { |r| Array(r).map(&:to_s) }.reject { |r| r.all? { |c| c.strip.empty? } }
-          table, rcount, ccount, _trunc = format_table(rows, budget: per_sheet)
+          rows, rcount, ccount = coerce_rows(sh["rows"], name)
+          table, rcount, ccount, _trunc = format_table(rows, budget: per_sheet, total_rows: rcount, total_cols: ccount)
           total_rows += rcount
           parts << "### Sheet: #{sname} (#{rcount} × #{ccount})\n#{table}"
         end
 
+        parts << "_(#{dropped} more sheet#{dropped == 1 ? '' : 's'} omitted; limit is #{MAX_SHEETS})_" if dropped.positive?
         meta = "#{sheets.size} sheet#{sheets.size == 1 ? '' : 's'} · #{total_rows} rows"
+        meta = "#{meta} (#{dropped} omitted)" if dropped.positive?
         header = "Attached Excel workbook: #{name} (#{meta})\n#{READ_ONLY_NOTE}\n\n"
-        fenced = Untrusted.fence("#{header}#{parts.join("\n\n")[0, [budget, 400].max]}")
+        body_cap = [budget - header.size, 0].max
+        fenced = Untrusted.fence("#{header}#{parts.join("\n\n")[0, body_cap]}")
         [{ "kind" => "xlsx", "name" => name, "meta" => meta, "content" => fenced }, []]
       end
 
@@ -218,7 +260,7 @@ module Harness
         meta_parts = ["#{pages} page#{pages == 1 ? '' : 's'}"]
         meta_parts << "#{imgs.size} image#{imgs.size == 1 ? '' : 's'}" unless imgs.empty?
         meta = meta_parts.join(" · ")
-        cap = [budget - 200, 400].max
+        cap = [budget - 200, 0].max
         clipped = text.size > cap ? "#{text[0, cap]}\n_(truncated for context budget)_" : text
         body = clipped.empty? ? "(no embedded text; see attached page images)" : clipped
         header = "Attached PDF: #{name} (#{meta})\n#{READ_ONLY_NOTE}\n\n"

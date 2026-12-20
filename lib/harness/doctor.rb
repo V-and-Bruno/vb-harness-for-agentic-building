@@ -1,7 +1,8 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
+require_relative "ascii"
 require_relative "config"
 require_relative "errors"
 require_relative "exec"
@@ -83,7 +84,7 @@ module Harness
     # Found on PATH only: doctor starts no process (I4 keeps those to known places).
     # @return [Check]
     def git
-      path = Exec.resolve("git", path: @env["PATH"] || @env["Path"], pathext: @env["PATHEXT"])
+      path = Exec.resolve("git", path: env_get(@env, "PATH"), pathext: env_get(@env, "PATHEXT"))
       return Check.new(area: "git", ok: false, detail: "git was not found on PATH", fix: "install git") unless path
 
       Check.new(area: "git", ok: true, detail: "git found (#{path})", fix: nil)
@@ -99,29 +100,54 @@ module Harness
       nil
     end
 
-    # Each profile a role uses: its server answers, the model is there, the key's variable is set.
+    # Each profile a role uses (and any fallback profile): its server answers, the model is there, the key's variable is set.
+    # Multiple profiles are probed in parallel threads, preserving deterministic order.
     # @return [void]
     def models(config, out)
       used = config.roles.group_by { |_, name| name }.transform_values { |pairs| pairs.map(&:first) }
-      used.each do |name, roles|
-        profile = config.profiles.fetch(name)
-        who = "#{name} (#{roles.join(', ')})"
-        key = profile.api_key_env && @env[profile.api_key_env]
-        if profile.api_key_env && key.to_s.empty?
-          out << Check.new(area: "model", ok: false, detail: "#{who}: #{profile.api_key_env} is not set",
-                           fix: "set the environment variable #{profile.api_key_env} to the server's key")
-          next
-        end
-        out << model_check(profile, who, key)
+      targets = used.map { |name, roles| [name, "#{name} (#{roles.join(', ')})"] }
+      seen = targets.to_h { |name, _| [name, true] }
+      fallbacks = Hash.new { |h, k| h[k] = [] }
+      queue = targets.map(&:first)
+      until queue.empty?
+        name = queue.shift
+        fb = config.profiles.fetch(name).fallback
+        next unless fb
+
+        fallbacks[fb] << name
+        next if seen.key?(fb)
+
+        seen[fb] = true
+        queue << fb
+        targets << [fb, nil]
       end
+      checks = targets.map do |name, label|
+        who = label || "#{name} (fallback for #{fallbacks[name].join(', ')})"
+        profile = config.profiles.fetch(name)
+        Thread.new do
+          key = profile.api_key_env && env_get(@env, profile.api_key_env)
+          if profile.api_key_env && key.to_s.empty?
+            Check.new(area: "model", ok: false, detail: "#{who}: #{profile.api_key_env} is not set",
+                      fix: "set the environment variable #{profile.api_key_env} to the server's key")
+          else
+            model_check(profile, who, key)
+          end
+        end
+      end.map(&:value)
+      out.concat(checks)
     end
 
     # @return [Check]
     def model_check(profile, who, key)
       found = Providers::Detect.custom(http: @http, base_url: profile.base_url, key: key)
       unless found.up
-        return Check.new(area: "model", ok: false, detail: "#{who}: #{profile.base_url} did not answer (#{found.error.to_s[0, 160]})",
-                         fix: "start the model server, or fix baseUrl in #{File.basename(@config_path)}")
+        err = found.error.to_s
+        fix = if err.match?(/HTTP 404|unexpected response|without a model list/i) && !profile.base_url.end_with?("/v1")
+                "try #{profile.base_url}/v1 (OpenAI-compatible endpoints usually end in /v1), or fix baseUrl in #{File.basename(@config_path)}"
+              else
+                "start the model server, or fix baseUrl in #{File.basename(@config_path)}"
+              end
+        return Check.new(area: "model", ok: false, detail: "#{who}: #{profile.base_url} did not answer (#{err[0, 160]})", fix: fix)
       end
       if found.models.empty?
         return Check.new(area: "model", ok: false, detail: "#{who}: #{profile.base_url} lists no model",
@@ -132,8 +158,13 @@ module Harness
                          fix: "load #{profile.model} on the server, or choose one it lists")
       end
 
-      Check.new(area: "model", ok: true, detail: "#{who}: #{profile.model == 'auto' ? "auto, #{found.models.size} model(s) listed" : profile.model} at #{profile.base_url}",
-                fix: nil)
+      detail_model = if profile.model == "auto"
+                       selected = found.models.reject { |id| id.match?(Model::Probe::EMBED_ID_RE) }.first || found.models.first
+                       "auto, #{found.models.size} model(s) listed (selects #{selected})"
+                     else
+                       profile.model
+                     end
+      Check.new(area: "model", ok: true, detail: "#{who}: #{detail_model} at #{profile.base_url}", fix: nil)
     end
 
     # The checks intake runs, then whether each gate's tool is there.
@@ -143,7 +174,7 @@ module Harness
       git = Repo::Git.new(env: env)
       top = Repo::Worktree.top_level(@repo, git)
       problems = Run.problems(config, top, git)
-      problems.each { |_, message| out << Check.new(area: "repository", ok: false, detail: message, fix: nil) }
+      problems.each { |_, message| out << Check.new(area: "repository", ok: false, detail: message, fix: repo_fix_hint(message)) }
       stack = begin
         Run.detect_stack(config, top)
       rescue ConfigError
@@ -155,16 +186,28 @@ module Harness
       out << Check.new(area: "repository", ok: false, detail: e.message, fix: "give the folder of a git repository")
     end
 
-    # A gate's command is on PATH; for `npx -- tool`, the tool is in the project's node_modules/.bin.
+    # @return [String, nil]
+    def repo_fix_hint(message)
+      if message.match?(/uncommitted changes/i) then "commit or stash your changes before running"
+      elsif message.match?(/is missing/i) then "install the project's dependencies"
+      elsif message.match?(/detached|branch/i) then "check out a branch before running"
+      end
+    end
+
+    # A gate's command is on PATH (or a relative/absolute path); for `npx -- tool`, the tool is in node_modules/.bin.
     # @return [Check]
     def gate_check(gate, top, env)
       cmd = gate.argv.first
-      unless Exec.resolve(cmd, path: env["PATH"] || env["Path"], pathext: env["PATHEXT"]) || File.file?(File.join(top, cmd))
+      has_sep = cmd.include?("/") || cmd.include?("\\")
+      exists = Exec.resolve(cmd, path: env_get(env, "PATH"), pathext: env_get(env, "PATHEXT")) ||
+               (has_sep && File.file?(File.expand_path(cmd, top))) ||
+               File.file?(File.join(top, cmd))
+      unless exists
         return Check.new(area: "gate", ok: false, detail: "#{gate.name}: #{cmd} was not found", fix: "install #{cmd}, or change the gate's argv")
       end
 
       sep = gate.argv.index("--")
-      tool = sep && File.basename(cmd, ".*") == "npx" ? gate.argv[sep + 1] : nil
+      tool = sep && Ascii.same?(File.basename(cmd, ".*"), "npx") ? gate.argv[sep + 1] : nil
       # Without node_modules the dependency check above already says what to run.
       if tool && File.directory?(File.join(top, "node_modules"))
         bins = [tool, "#{tool}.cmd"].map { |name| File.join(top, "node_modules", ".bin", name) }
@@ -176,6 +219,13 @@ module Harness
       end
 
       Check.new(area: "gate", ok: true, detail: "#{gate.name}: #{tool || File.basename(cmd)} found", fix: nil)
+    end
+
+    # @return [String, nil] case-insensitive env lookup
+    def env_get(env, name)
+      return env[name] if env.key?(name)
+
+      env.find { |k, _| Ascii.same?(k.to_s, name) }&.last
     end
   end
 end

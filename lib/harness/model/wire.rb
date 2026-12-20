@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -24,9 +24,11 @@ module Harness
         "continue_final_message" => { "continue_final_message" => true, "add_generation_prompt" => false },
         "none" => nil
       }.freeze
-      THINK_BLOCK = %r{<think>.*?</think>}m
+      THINK_BLOCK = %r{<think>.*?</think>}im
+      THINK_OPEN_RE = /<think>/i
+      THINK_CLOSE_RE = %r{</think>}i
       # A Markdown code fence (three backticks, written as \x60 so lib/ has no backtick characters, I3).
-      CODE_FENCE = /\x60{3}(?:json)?\s*\n(.*?)\n?\x60{3}/m
+      CODE_FENCE = /\x60{3}([^\r\n]*)\r?\n(.*?)\r?\n?\x60{3}/m
 
       module_function
 
@@ -59,7 +61,7 @@ module Harness
       # @return [Hash]
       def continuation(body, partial, mode, control)
         messages = [*body["messages"], { "role" => "assistant", "content" => partial }]
-        thinking_off(body.except("response_format"), control).merge("messages" => messages).merge(CONTINUE.fetch(mode))
+        thinking_off(body.except("response_format", "tools", "tool_choice"), control).merge("messages" => messages).merge(CONTINUE.fetch(mode))
       end
 
       # The answer part of a reply's content, with think blocks removed and its end kept exactly as sent, so a
@@ -67,22 +69,44 @@ module Harness
       # @param content [String, nil]
       # @return [String]
       def raw_answer(content)
-        text = content.to_s.gsub(THINK_BLOCK, "")
-        open = text.index("<think>")
+        text = strip_closed_thinking(content.to_s).first
+        open = text.index(THINK_OPEN_RE)
         (open ? text[0...open] : text).lstrip
       end
 
-      # Separate inline reasoning from the answer.
+      # Separate inline reasoning from the answer. Valid JSON replies are left untouched so literal
+      # "<think>"/"</think>" substrings inside JSON strings are preserved.
       # @param content [String, nil]
       # @return [Array(String, String, Boolean)] answer, reasoning text, true if a think block never closed
       def split_thinking(content)
         text = content.to_s
-        reasoning = text.scan(THINK_BLOCK).join("\n")
-        answer = text.gsub(THINK_BLOCK, "")
-        open = answer.index("<think>")
-        return [answer[0...open].strip, "#{reasoning}#{answer[open..]}", true] if open
+        return [text.strip, "", false] unless text.match?(THINK_OPEN_RE) || text.match?(THINK_CLOSE_RE)
+        return [text.strip, "", false] if json_value?(text.strip)
 
-        [answer.strip, reasoning, false]
+        answer, reasoning = strip_closed_thinking(text)
+        open = answer.index(THINK_OPEN_RE)
+        if open
+          parts = reasoning + [answer[open..]]
+          return [answer[0...open].strip, parts.join("\n"), true]
+        end
+
+        [answer.strip, reasoning.join("\n"), false]
+      end
+
+      # Remove closed <think>...</think> blocks and unmatched </think> pre-opened blocks (case-insensitive).
+      # @param text [String]
+      # @return [Array(String, Array<String>)] remaining text and removed reasoning segments
+      def strip_closed_thinking(text)
+        reasoning = text.scan(THINK_BLOCK)
+        answer = text.gsub(THINK_BLOCK, "")
+        while (close_m = answer.match(THINK_CLOSE_RE))
+          open_idx = answer.index(THINK_OPEN_RE)
+          break unless open_idx.nil? || close_m.begin(0) < open_idx
+
+          reasoning << answer[0...close_m.end(0)]
+          answer = answer[close_m.end(0)..]
+        end
+        [answer, reasoning]
       end
 
       # Parse JSON from a reply that may be wrapped in a code fence or surrounded by prose.
@@ -90,23 +114,91 @@ module Harness
       # @return [Object]
       # @raise [JSON::ParserError]
       def extract_json(text)
-        s = text.strip
-        fenced = s.match(CODE_FENCE)
-        s = fenced[1].strip if fenced
-        JSON.parse(s)
-      rescue JSON::ParserError
-        start = s.index(/[{\[]/)
-        stop = s.rindex(/[}\]]/)
-        raise if start.nil? || stop.nil? || stop <= start
-
-        body = s[start..stop]
+        orig = text.to_s.strip
+        first_err = nil
         begin
-          JSON.parse(body)
-        rescue JSON::ParserError
-          repaired = repair_json(body)
-          raise if repaired == body
+          return JSON.parse(orig)
+        rescue JSON::ParserError => e
+          first_err = e
+        end
 
-          JSON.parse(repaired)
+        fences = orig.scan(CODE_FENCE)
+        preferred, others = fences.partition { |lang, _| lang.strip.match?(/\Ajson\b/i) }
+        candidates = (preferred + others).map { |_, body| body.strip }.reject(&:empty?)
+        candidates.each do |cand|
+          return JSON.parse(cand)
+        rescue JSON::ParserError
+          next
+        end
+        candidates.each do |cand|
+          repaired = repair_json(cand)
+          next if repaired == cand
+
+          return JSON.parse(repaired)
+        rescue JSON::ParserError
+          next
+        end
+
+        each_balanced_span(orig) do |span|
+          return JSON.parse(span)
+        rescue JSON::ParserError
+          begin
+            repaired = repair_json(span)
+            return JSON.parse(repaired) unless repaired == span
+          rescue JSON::ParserError
+            next
+          end
+        end
+
+        raise first_err || JSON::ParserError.new("no JSON value found")
+      end
+
+      # @return [Boolean]
+      def json_value?(text)
+        return false if text.empty?
+
+        JSON.parse(text)
+        true
+      rescue JSON::ParserError
+        false
+      end
+
+      # Yield each balanced {...} or [...] span in text, respecting JSON strings and escapes.
+      # @param text [String]
+      # @yieldparam span [String]
+      # @return [void]
+      def each_balanced_span(text)
+        pos = 0
+        while (start = text.index(/[{\[]/, pos))
+          pos = start + 1
+          stack = []
+          in_string = false
+          escaped = false
+          j = start
+          while j < text.length
+            ch = text[j]
+            if in_string
+              if escaped then escaped = false
+              elsif ch == "\\" then escaped = true
+              elsif ch == '"' then in_string = false
+              end
+            elsif ch == '"'
+              in_string = true
+            elsif ch == "{"
+              stack << "}"
+            elsif ch == "["
+              stack << "]"
+            elsif ch == "}" || ch == "]"
+              break unless stack.last == ch
+
+              stack.pop
+              if stack.empty?
+                yield text[start..j]
+                break
+              end
+            end
+            j += 1
+          end
         end
       end
 
@@ -149,23 +241,59 @@ module Harness
       # @param messages [Array<Hash>]
       # @return [Array<Hash>]
       def flatten_tool_history(messages)
+        call_names = {}
         messages.map do |m|
           if m["role"] == "assistant" && m["tool_calls"].is_a?(Array) && !m["tool_calls"].empty?
-            asked = m["tool_calls"].map { |tc| describe_call(tc) }
-            content = [m["content"], "I called: #{asked.join(', ')}"].reject { |c| c.nil? || c.empty? }.join("\n")
+            asked = m["tool_calls"].map do |tc|
+              if tc.is_a?(Hash)
+                id = tc["id"]
+                fn_name = tc.dig("function", "name")
+                call_names[id] = fn_name if id.is_a?(String) && !id.empty? && fn_name.is_a?(String) && !fn_name.empty?
+              end
+              desc = describe_call(tc)
+              id = tc.is_a?(Hash) && tc["id"].is_a?(String) && !tc["id"].empty? ? tc["id"] : nil
+              id ? "#{desc} [id=#{id}]" : desc
+            end
+            base = content_text(m["content"])
+            content = [base, "I called: #{asked.join(', ')}"].reject(&:empty?).join("\n")
             { "role" => "assistant", "content" => content }
           elsif m["role"] == "tool"
-            { "role" => "user", "content" => "Tool result:\n#{m['content']}" }
+            id = m["tool_call_id"].is_a?(String) && !m["tool_call_id"].empty? ? m["tool_call_id"] : nil
+            name = m["name"].is_a?(String) && !m["name"].empty? ? m["name"] : (id && call_names[id])
+            meta = [name, id ? "id=#{id}" : nil].compact
+            header = meta.empty? ? "Tool result:" : "Tool result (#{meta.join(', ')}):"
+            { "role" => "user", "content" => "#{header}\n#{content_text(m['content'])}" }
           else
             m
           end
         end
       end
 
+      # Safely turn message content (String, multimodal Array, or nil) into plain text.
+      # @param content [Object]
+      # @return [String]
+      def content_text(content)
+        return "" if content.nil?
+        return content if content.is_a?(String)
+        return content.to_s unless content.is_a?(Array)
+
+        content.map do |part|
+          if part.is_a?(String)
+            part
+          elsif part.is_a?(Hash) && part["type"] == "text"
+            part["text"].to_s
+          elsif part.is_a?(Hash) && part["type"] == "image_url"
+            "[image]"
+          else
+            JSON.generate(part)
+          end
+        end.join("\n")
+      end
+
       # @param call [Hash] an OpenAI tool call
       # @return [String] e.g. read_file({"path":"src/a.ts"})
       def describe_call(call)
-        fn = call.is_a?(Hash) ? call["function"] || {} : {}
+        fn = call.is_a?(Hash) && call["function"].is_a?(Hash) ? call["function"] : {}
         "#{fn['name'].to_s[0, 40]}(#{fn['arguments'].to_s[0, 160]})"
       end
     end

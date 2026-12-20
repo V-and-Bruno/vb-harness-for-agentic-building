@@ -1,6 +1,7 @@
-<%# SPDX-License-Identifier: Apache-2.0 -%>
+<%# SPDX-License-Identifier: LicenseRef-MITNC-1.0 -%>
 <%# Copyright 2026 V and Bruno LLC -%>
 Now give your verdicts. For each claim fill in:
+- "id": the integer id number of the CLAIM being verified
 - "claim_type": "framework-api" | "language" | "repository-logic" | "security" | "other"
 - "framework": the framework or library name, or "none"
 - "code_does": one sentence on what the cited code actually does
@@ -17,4 +18,4 @@ Now give your verdicts. For each claim fill in:
 - "requires_type_violation": true if the failure needs a value that the declared type does not allow
 - "verdict": "accept" (evidence establishes the defect) | "reject" (evidence disproves it) | "abstain" (cannot establish either)
 - "reason": one sentence
-Answer with the same "id" numbers as the CLAIMs. Output exactly one JSON object: {"verdicts": [...]}
+Answer with the same "id" numbers as the CLAIMs. Output exactly one JSON object and nothing else (no markdown fences, no prose before or after): {"verdicts": [...]}

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Every plan-check message (DESIGN.md 5.3, M4 acceptance).
@@ -26,7 +26,7 @@ class ChecksTest < Minitest::Test
     { "id" => id, "title" => "Task #{id}", "intent" => "Do it.", "files" => files, "dependsOn" => depends, "acceptance" => acceptance }
   end
 
-  def issues(*tasks, budget: nil, unavailable: {}, test_gates: [])
+  def issues(*tasks, budget: nil, unavailable: {}, test_gates: ["unit"])
     plan = Harness::Plan::PlanParser.parse({ "tasks" => tasks })
     C.run(plan, root: @root, max_files: 3, protected: [".env*"], gates: %w[typecheck lint], budget: budget,
                 unavailable: unavailable, test_gates: test_gates)
@@ -231,5 +231,43 @@ class ChecksTest < Minitest::Test
     assert_equal "plan.too_large_for_context", i.reason
     assert_match(/\Asplit T3: its files need ~\d+ tokens, the budget is 2000\z/, i.message)
     assert_empty issues(task("T3", files: { "modify" => ["src/big.ts"] }), budget: 20_000)
+  end
+
+  def test_new_checks_edge_cases
+    # test item rejected when no per-task test gate exists
+    test_item = { "kind" => "test", "path" => "tests/test_price.py", "write" => true, "describe" => "works" }
+    i = only(issues(task("T1", acceptance: [test_item]), test_gates: []))
+    assert_equal "plan.gate_unavailable", i.reason
+    assert_includes i.message, "no per-task test gate"
+
+    # multiple unavailable test gates cite all reasons
+    unavail = { "unit" => "no vitest", "jest" => "no jest", "typecheck" => "no tsc", "lint" => "no eslint" }
+    all_bad = issues(task("T1", acceptance: [test_item]), unavailable: unavail, test_gates: %w[unit jest])
+    assert_includes all_bad.first.message, "unit: no vitest; jest: no jest"
+    refute_includes all_bad.first.message, "use one of "
+
+    # empty runnable gate hint avoids trailing "use one of "
+    unk = only(issues(task("T1", acceptance: [{ "kind" => "gate", "gate" => "nope" }]), unavailable: { "typecheck" => "x", "lint" => "y" }))
+    assert_includes unk.message, "no runnable gates are available"
+
+    # directory in modify/read/delete is reported as a directory
+    i = only(issues(task("T1", files: { "modify" => ["src"] })))
+    assert_includes i.message, "is a directory"
+
+    # file deleted by earlier task cannot be modified by dependant, and modify+delete conflict is rejected
+    t1 = task("T1", files: { "delete" => ["src/b.ts"] })
+    t2 = task("T2", files: { "modify" => ["src/b.ts"] }, depends: ["T1"])
+    i = only(issues(t1, t2))
+    assert_includes i.message, "was deleted by an earlier task"
+
+    conflict = issues(task("T1", files: { "modify" => ["src/a.ts"], "delete" => ["src/a.ts"] }))
+    assert(conflict.any? { |c| c.message.include?("both files.modify and files.delete") })
+
+    # test_gates excludes integration-only test gates
+    stack = Harness::Gates::Stack.parse("s", { "gates" => {
+      "unit" => { "argv" => ["x"], "scope" => "tests", "when" => "task" },
+      "e2e" => { "argv" => ["y"], "scope" => "tests", "when" => "integration" }
+    } })
+    assert_equal ["unit"], C.test_gates(stack)
   end
 end

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # The check against the request: a gap goes to a confirming test, and only a failing test makes it a finding (I8).
@@ -131,9 +131,20 @@ class RequestCheckTest < Minitest::Test
     ctx = Struct.new(:events) { def emit(stage, kind, **f) = events << [stage, kind, f] }.new(events)
     prepared = Harness::Review::Prepared.new(chunks: [1, 2], skipped: [], omitted: [])
     scope = Harness::Review::Scope.new(request: REQUEST, task: nil, others: [])
-    assert_empty Coverage.new(ctx).call(scope, prepared, "the whole run", [])
+    failures = []
+    assert_empty Coverage.new(ctx).call(scope, prepared, "the whole run", failures)
     assert_equal ["review.discover", "skipped"], events.first.first(2)
     assert_match(/2 parts/, events.first.last[:detail])
+    assert_match(/2 parts/, failures.first)
+  end
+
+  def test_claim_keeps_normalized_gap_file
+    ctx = Struct.new(:events) { def emit(*, **) = nil }.new([])
+    cov = Coverage.new(ctx)
+    gap = Harness::Review::RequestItem.new(requirement: "Add health check", status: "missing", file: "./src/health.ts", why: "not found")
+    files = Harness::Review::Diff.parse("diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,1 +1,1 @@\n+x\n")
+    claim = cov.send(:claim, "G1", gap, files)
+    assert_equal "src/health.ts", claim.finding.file
   end
 
   # A field run reported "the diff is in 0 parts" and moved on: an empty change is a check that did not run, recorded

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 module Harness
@@ -27,7 +27,7 @@ module Harness
                    getEntry|defineCollection|defineConfig|defineMiddleware|defineAction|content\.config|import\.meta\.glob|
                    \bprerender\b|<slot\b|\bslot=|\bastro\b/xi
       }.freeze
-      LANGUAGE = /\A(?:none|language|javascript|typescript|js|ts)?\z/i
+      LANGUAGE = /\A(?:none|language|javascript|typescript|js|ts|ruby|rb|python|py|go|golang|rust|rs|java|kotlin|kt|sql|bash|sh|shell|css|scss|html|php|c|cpp|csharp|cs)?\z/i
       RANK = { "low" => 1, "medium" => 2, "high" => 3 }.freeze
 
       # @param finding [Finding]
@@ -77,7 +77,7 @@ module Harness
 
       # @param finding [Finding]
       # @param verdict [Hash, nil] parsed verifier output for this claim
-      # @param seen [String] the code the verifier saw: the excerpt and every fetched file range
+      # @param seen [String, Hash{String=>String}] the code the verifier saw: one string or per-file map
       # @param evidence [#call] id -> Evidence::Record or nil
       # @param framework [String]
       # @param typecheck_passed [Boolean]
@@ -91,17 +91,25 @@ module Harness
         matched = ->(c) { c.evidence.source_type == "official-docs" && c.evidence.version_matched }
         supports = citations.select { |c| c.relation == "supports" && matched.call(c) }
         contradicts = citations.select { |c| c.relation == "contradicts" && matched.call(c) }
-        quote_ok = quote_in?(verdict["code_quote"], seen, code: true)
-        refuted = quote_in?(verdict["refutation_quote"], seen, code: true)
+        quote_ok = quote_in_seen?(verdict["code_quote"], seen)
+        refuted = quote_in_seen?(verdict["refutation_quote"], seen)
         make = ->(outcome, reason, reasons) { decision(outcome, reason, reasons + notes, citations, quote_ok, fw) }
 
         if verdict["requires_type_violation"] == true && typecheck_passed
-          return make.call("reject", "verify.requires_type_violation",
-                           ["the failure needs a value outside its declared type, and the typecheck gate passed"])
+          if quote_ok
+            return make.call("reject", "verify.requires_type_violation",
+                             ["the failure needs a value outside its declared type, and the typecheck gate passed"])
+          end
+
+          return make.call("abstain", "verify.no_evidence",
+                           ["verifier claimed requires_type_violation without a verbatim code quote from the seen code"])
         end
 
         case verdict["verdict"]
         when "reject"
+          if verdict["depends_on_unseen"] == true
+            return make.call("abstain", "verify.unseen_code", ["depends on code not shown or fetched: #{verdict['unseen'].to_s[0, 200]}"])
+          end
           return make.call("reject", "verify.contradicted_by_docs", ["contradicted by version-matched docs (#{contradicts.map { |c| c.evidence.id }.join(', ')})"]) unless contradicts.empty?
           return make.call("reject", "verify.refuted_by_code", ["refuted by code the verifier saw"]) if refuted
 
@@ -172,6 +180,14 @@ module Harness
                      framework_claim: fw)
       end
 
+      # Check a code quote against a single string or per-file map (so multi-line quotes never span files).
+      # @return [Boolean]
+      def self.quote_in_seen?(quote, seen)
+        return quote_in?(quote, seen, code: true) unless seen.is_a?(Hash)
+
+        seen.each_value.any? { |text| quote_in?(quote, text, code: true) }
+      end
+
       # @return [String]
       def self.squash(s) = s.to_s.gsub(/\s+/, " ").strip
 
@@ -180,7 +196,7 @@ module Harness
       def self.strip_code(q)
         q.to_s.split(/\r?\n/).map { |l| l.sub(/\A\s*\d+\s+(?=[+\- ])/, "").sub(/\A[+\- ]/, "") }.join("\n")
       end
-      private_class_method :accept_problems, :cite, :decision, :squash, :strip_code
+      private_class_method :accept_problems, :cite, :decision, :quote_in_seen?, :squash, :strip_code
     end
   end
 end

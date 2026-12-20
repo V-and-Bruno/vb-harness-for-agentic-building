@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # harness doctor: every reason a run would not start, in one list, without a model call.
@@ -114,5 +114,31 @@ class DoctorTest < Minitest::Test
     assert_equal 2, code
     assert_equal ["config", false, "run `harness init`, or fix the file"], by_area(result, "config").first.values_at("area", "ok", "fix")
     assert_equal %w[ruby git config], result["checks"].map { |c| c["area"] }, "nothing that needs a config runs without one"
+  end
+
+  def test_suggests_v1_on_404_checks_fallback_and_shows_selected_auto_model
+    dead_http = Object.new
+    dead_http.define_singleton_method(:get) do |url, **_kw|
+      if url.end_with?("/models")
+        Harness::Model::Http::Response.new(status: 404, body: "not found", json: nil)
+      else
+        Harness::Model::Http::Response.new(status: 200, body: "{}", json: { "data" => [] })
+      end
+    end
+    File.write(@config_path, JSON.generate({
+      "profiles" => {
+        "default" => { "baseUrl" => "http://127.0.0.1:9", "fallback" => "backup" },
+        "backup" => { "baseUrl" => "http://127.0.0.1:10/v1" }
+      }
+    }))
+    checks = Harness::Doctor.new(config_path: @config_path, env: base_env, http: dead_http).checks
+    models = checks.select { |c| c.area == "model" }
+    assert_equal 2, models.size, "checks fallback profile too"
+    assert_includes models[0].fix, "http://127.0.0.1:9/v1"
+    assert_includes models[1].detail, "fallback for default"
+
+    write_config
+    _code, result = doctor
+    assert_match(/selects small/, by_area(result, "model").first["detail"])
   end
 end

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -49,6 +49,9 @@ module Harness
           out.puts "Next: connect a real model with `harness` (the app) or `harness init`, then `harness doctor --repo PATH`."
         end
         result.exit_code
+      rescue ParseError, ConfigError, GitError, ModelUnavailableError, ModelOutputError, ContextOverflowError => e
+        err.puts "harness demo: #{e.message}"
+        e.is_a?(ModelOutputError) ? 1 : 2
       end
     end
   end

@@ -1,7 +1,7 @@
 <!doctype html>
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.0 -->
 <!-- Copyright 2026 V and Bruno LLC -->
-<html lang="en" data-mode="system">
+<html lang="en" data-mode="{{MODE}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,7 +18,7 @@
       <h1>Pair this device</h1>
       <p class="muted">Type the 6-digit code shown on the computer running the harness. It is in the banner at the top of the app there, and in the terminal that started it.</p>
       <form id="pair-form" class="field-row">
-        <input id="code" class="input pair-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="123456" aria-label="Pairing code" required>
+        <input id="code" class="input pair-code" inputmode="numeric" autocomplete="one-time-code" maxlength="16" placeholder="123456" aria-label="Pairing code" required>
         <button class="btn primary" type="submit">Pair</button>
       </form>
       <p id="msg" class="help" aria-live="polite"></p>

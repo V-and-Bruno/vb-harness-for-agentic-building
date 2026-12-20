@@ -1,7 +1,8 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
+require "uri"
 require_relative "../parse"
 
 module Harness
@@ -12,6 +13,7 @@ module Harness
                       tester: :reviewer }.freeze
 
     THINKING_CONTROLS = %w[probe chat_template_kwargs reasoning_effort budget none].freeze
+    THINKING_EFFORTS = %w[none minimal low medium high xhigh].freeze
     STRUCTURED_MODES = %w[probe json_schema json_object prompt].freeze
     TOOL_MODES = %w[probe native none].freeze
     CONTINUE_MODES = %w[probe prefill continue_final_message none].freeze
@@ -60,8 +62,17 @@ module Harness
 
       # @return [String] base URL without trailing slash
       def self.parse_url(value, path)
-        Parse.fail!(path, "http(s) URL", value) unless value.is_a?(String) && value.match?(%r{\Ahttps?://[^\s/]+})
+        unless value.is_a?(String) && !value.empty? && !value.match?(/\s/)
+          Parse.fail!(path, "http(s) URL", value)
+        end
+        uri = URI.parse(value)
+        valid_port = uri.port.nil? || uri.port.between?(1, 65_535)
+        unless %w[http https].include?(uri.scheme) && uri.host && !uri.host.empty? && valid_port
+          Parse.fail!(path, "http(s) URL", value)
+        end
         value.sub(%r{/+\z}, "")
+      rescue URI::InvalidURIError
+        Parse.fail!(path, "http(s) URL", value)
       end
 
       # @return [String, nil] the NAME of an environment variable (I12), never the key itself
@@ -93,7 +104,7 @@ module Harness
         budget = h["budgetTokens"]
         Thinking.new(
           control: Parse.enum!(h.fetch("control", "probe"), "#{path}.control", THINKING_CONTROLS),
-          effort: Parse.str!(h.fetch("effort", "low"), "#{path}.effort"),
+          effort: Parse.enum!(h.fetch("effort", "low"), "#{path}.effort", THINKING_EFFORTS),
           budget_tokens: budget.nil? ? nil : Parse.int!(budget, "#{path}.budgetTokens", min: 0)
         )
       end

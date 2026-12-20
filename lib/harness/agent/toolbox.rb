@@ -1,7 +1,8 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
+require "find"
 require "json"
 require "set"
 require_relative "../errors"
@@ -28,7 +29,11 @@ module Harness
       # Whole-file rewrites an agent may make of an existing file: larger than the pipeline's, since the agent can
       # read the file first and its result is checked by the same gates.
       REWRITE_MAX_BYTES = 64 * 1024
-      PARAM_WORD = %r{\A[A-Za-z0-9_.:/@][A-Za-z0-9_.:/@ -]{0,119}\z}
+      READ_MAX_LINE_BYTES = 2000
+      READ_MAX_OUTPUT_BYTES = 32 * 1024
+      MAX_QUESTION_CHARS = 2000
+      SHORT_OUTPUT_TAIL = 800
+      PARAM_WORD = %r{\A[A-Za-z0-9_.:/@'()\[\]+*?=][A-Za-z0-9_.:/@'()\[\]+*?= -]{0,119}\z}
       # A word may not name a place outside the worktree: no absolute path, drive letter, home folder or "..".
       PARAM_ESCAPE = %r{\A[/~]|\A[A-Za-z]:|(?:\A|/)\.\.(?:/|\z)}
       # Files read_file opens whole; larger ones are refused rather than loaded.
@@ -44,6 +49,8 @@ module Harness
       # Every tool call, for the record and the events.
       Call = Data.define(:tool, :args, :ok, :outcome)
 
+      # @return [String] worktree root
+      attr_reader :root
       # @return [Array<Call>]
       attr_reader :calls
       # @return [Set<String>] files written in this task, and those it created
@@ -70,8 +77,10 @@ module Harness
       #   writing one here would leave its task nothing to do, so it is refused unless this task's plan names it too
       # @param visible [Array<String>, nil] the only files that may be read, listed or searched; nil: no such limit. For a
       #   folder that holds more than committed files (a user's own checkout, not a run's copy)
+      # @param touched [Array<String>] initial set of files already written in this task
+      # @param created [Array<String>] initial set of files already created in this task
       def initialize(root:, protected:, stack:, settings:, runner: nil, worktree: nil, map: nil, writable: false, tests: [],
-                     planned: [], ask: nil, only: nil, deletable: [], reserved: {}, visible: nil)
+                     planned: [], ask: nil, only: nil, deletable: [], reserved: {}, visible: nil, touched: [], created: [])
         @root = root
         @protected = protected
         @runner = runner
@@ -81,16 +90,8 @@ module Harness
         @map = map
         @writable = writable
         @tests = tests
-        @planned = planned.filter_map do |p|
-          Repo::Paths.normalize(p)
-        rescue PathError
-          nil
-        end
-        @deletable = deletable.filter_map do |p|
-          Repo::Paths.normalize(p)
-        rescue PathError
-          nil
-        end
+        @planned = normalize_list(planned)
+        @deletable = normalize_list(deletable)
         @reserved = reserved.each_with_object({}) do |(p, id), out|
           out[Repo::Paths.normalize(p)] = id
         rescue PathError
@@ -99,10 +100,10 @@ module Harness
         @visible = visible && Set.new(visible)
         @visible_dirs = @visible && Set.new(@visible.flat_map { |f| ancestors(f) })
         @ask = ask
-        @only = only
+        @only = only && normalize_list(only)
         @calls = []
-        @touched = Set.new
-        @created = Set.new
+        @touched = Set.new(normalize_list(touched))
+        @created = Set.new(normalize_list(created))
         @finished = nil
       end
 
@@ -138,7 +139,8 @@ module Harness
         end
         if @ask
           defs << tool("ask_user", "Ask the user one short question when the task is ambiguous and the code cannot tell you the " \
-                                   "answer. Their answer comes back as the result; it may take minutes.", { "question" => str }, %w[question])
+                                   "answer (at most #{MAX_QUESTION_CHARS} characters). Their trusted answer comes back directly; it may take minutes.",
+                       { "question" => str }, %w[question])
         end
         defs << tool("finish", @writable ? "Say you are done, with a short summary of what you changed and why. The harness then runs " \
                                            "the project's checks itself." : "Hand in your findings.",
@@ -149,15 +151,16 @@ module Harness
       # Run one tool call. Unknown tools and bad arguments get an error text, never an exception.
       # @param name [String]
       # @param args [Object]
-      # @return [String] the fenced result
+      # @return [String] the fenced result (except trusted ask_user replies)
       def call(name, args)
         args = {} unless args.is_a?(Hash)
-        text = dispatch(name.to_s, args)
+        tool_name = name.to_s
+        text = dispatch(tool_name, args)
         ok = !text.start_with?("error:")
-        @calls << Call.new(tool: name.to_s[0, 40], args: args.transform_values { |v| v.to_s[0, 120] }, ok: ok,
+        @calls << Call.new(tool: tool_name[0, 40], args: args.transform_values { |v| v.to_s[0, 120] }, ok: ok,
                            outcome: text.lines.first.to_s.strip[0, 160])
-        Untrusted.fence(text)
-      rescue PathError => e
+        tool_name == "ask_user" && ok ? text : Untrusted.fence(text)
+      rescue PathError, ArgumentError, EncodingError => e
         @calls << Call.new(tool: name.to_s[0, 40], args: {}, ok: false, outcome: e.message[0, 160])
         Untrusted.fence("error: #{e.message}")
       end
@@ -188,12 +191,16 @@ module Harness
         when "run_command" then run_command(args["name"], args["params"])
         when "ask_user"
           return "error: there is no one to ask in this run" unless @ask
-          return "error: give the question" if args["question"].to_s.strip.empty?
 
-          @ask.call(args["question"].to_s.strip[0, 600])
+          question = args["question"].to_s.strip
+          return "error: give the question" if question.empty?
+          return "error: question is too long (#{question.length} characters; keep it to at most #{MAX_QUESTION_CHARS})" if question.length > MAX_QUESTION_CHARS
+
+          @ask.call(question)
         when "finish"
-          @finished = args["summary"].to_s.strip.empty? ? "(no summary)" : args["summary"].to_s[0, 4000]
-          "finished"
+          raw_summary = args["summary"].to_s
+          @finished = raw_summary.strip.empty? ? "(no summary)" : raw_summary[0, 4000]
+          raw_summary.length > 4000 ? "finished (warning: summary was truncated from #{raw_summary.length} to 4000 characters)" : "finished"
         else "error: unknown tool #{name[0, 40].inspect}"
         end
       end
@@ -220,16 +227,36 @@ module Harness
           return "error: #{path} is #{File.size(full) / 1024} KB; read_file opens files up to #{READ_MAX_BYTES / 1024 / 1024} MB"
         end
 
-        lines = File.binread(full).force_encoding(Encoding::UTF_8).scrub.lines
+        raw = File.binread(full).force_encoding(Encoding::UTF_8)
+        invalid_utf8 = !raw.valid_encoding?
+        lines = (invalid_utf8 ? raw.scrub : raw).lines
         from = [from.to_i, 1].max
         to = to.to_i.zero? ? from + READ_LINES - 1 : to.to_i
         to = [[to, from].max, from + READ_LINES - 1, lines.size].min
         return "#{path}: empty file" if lines.empty?
-        return "error: #{path} has #{lines.size} lines" if from > lines.size
+        return "error: #{path} has #{lines.size} lines (valid range: 1-#{lines.size})" if from > lines.size
 
-        body = lines[(from - 1)..(to - 1)].each_with_index.map { |l, i| "#{(from + i).to_s.rjust(5)}  #{l.chomp}" }
-        more = to < lines.size ? "\n(#{lines.size - to} more lines; read on from line #{to + 1})" : ""
-        "#{path} lines #{from}-#{to} of #{lines.size}:\n#{body.join("\n")}#{more}"
+        body = []
+        bytes = 0
+        shown_to = from - 1
+        lines[(from - 1)..(to - 1)].each_with_index do |l, i|
+          clean = l.chomp
+          if clean.bytesize > READ_MAX_LINE_BYTES
+            clean = "#{clean.byteslice(0, READ_MAX_LINE_BYTES).scrub('')}... (line truncated at #{READ_MAX_LINE_BYTES} bytes)"
+          end
+          row = "#{(from + i).to_s.rjust(5)}  #{clean}"
+          break if !body.empty? && bytes + row.bytesize + 1 > READ_MAX_OUTPUT_BYTES
+
+          body << row
+          bytes += row.bytesize + 1
+          shown_to = from + i
+        end
+        warn = invalid_utf8 ? " [warning: non-UTF-8 bytes replaced]" : ""
+        more = if shown_to < to then "\n(output capped at #{READ_MAX_OUTPUT_BYTES / 1024} KB; read on from line #{shown_to + 1})"
+               elsif shown_to < lines.size then "\n(#{lines.size - shown_to} more lines; read on from line #{shown_to + 1})"
+               else ""
+               end
+        "#{path} lines #{from}-#{shown_to} of #{lines.size}#{warn}:\n#{body.join("\n")}#{more}"
       end
 
       def list_dir(path)
@@ -239,11 +266,12 @@ module Harness
 
         entries = Dir.children(full).sort.reject do |e|
           child = rel.empty? ? e : "#{rel}/#{e}"
-          e == ".git" || generated?(child) || Repo::Paths.protected?(child, @protected) ||
-            (@visible && !@visible_dirs.include?(child) && !visible?(child, File.join(full, e)))
+          child_full = File.join(full, e)
+          e == ".git" || (File.directory?(child_full) && generated?(child, dir: true)) || Repo::Paths.protected?(child, @protected) ||
+            (@visible && !@visible_dirs.include?(child) && !visible?(child, child_full))
         end
         lines = entries.first(LIST_ENTRIES).map { |e| File.directory?(File.join(full, e)) ? "#{e}/" : e }
-        more = entries.size > LIST_ENTRIES ? "\n(#{entries.size - LIST_ENTRIES} more)" : ""
+        more = entries.size > LIST_ENTRIES ? "\n(#{entries.size - LIST_ENTRIES} more entries not shown; list a subdirectory to inspect further)" : ""
         "#{rel.empty? ? '.' : rel}:\n#{lines.join("\n")}#{more}"
       end
 
@@ -251,7 +279,7 @@ module Harness
         needle = text.to_s
         return "error: give the text to search for (at least 2 characters)" if needle.strip.length < 2
 
-        base = path.to_s.strip.empty? ? "" : Repo::Paths.normalize(path.to_s)
+        base = path.to_s.strip.empty? || path.to_s.strip == "." ? "" : Repo::Paths.normalize(path.to_s)
         hits = []
         files(base).each do |rel|
           File.binread(File.join(@root, rel)).force_encoding(Encoding::UTF_8).scrub.each_line.with_index(1) do |line, n|
@@ -264,7 +292,8 @@ module Harness
         end
         return "no match for #{needle[0, 80].inspect}#{base.empty? ? '' : " in #{base}"}" if hits.empty?
 
-        "#{hits.size}#{hits.size >= SEARCH_HITS ? '+' : ''} matches:\n#{hits.join("\n")}"
+        hint = hits.size >= SEARCH_HITS ? "\n(showing first #{SEARCH_HITS} matches; narrow the search text or pass a path to limit it)" : ""
+        "#{hits.size}#{hits.size >= SEARCH_HITS ? '+' : ''} matches:\n#{hits.join("\n")}#{hint}"
       end
 
       def find_symbol(name)
@@ -300,14 +329,46 @@ module Harness
         start = base.empty? ? root : Repo::Paths.resolve_in_worktree(@root, base, protected: @protected)
         return [base].select { |rel| visible?(rel, start) } if File.file?(start)
 
-        Dir.glob("**/*", File::FNM_DOTMATCH, base: start).filter_map do |r|
-          rel = base.empty? ? r : "#{base}/#{r}"
-          full = File.join(start, r)
-          next if r.split("/").include?(".git") || generated?(rel) || !File.file?(full) || File.size(full) > SEARCH_FILE_BYTES
-          next if Repo::Paths.protected?(rel, @protected) || !visible?(rel, full)
+        if @visible
+          prefix = base.empty? ? nil : "#{base}/"
+          return @visible.filter_map do |rel|
+            next if prefix && rel != base && !rel.start_with?(prefix)
+            next if rel.split("/").include?(".git") || generated?(rel) || Repo::Paths.protected?(rel, @protected)
 
-          rel
-        end.sort
+            full = File.join(root, rel)
+            next unless File.file?(full) && File.size(full) <= SEARCH_FILE_BYTES && visible?(rel, full)
+
+            rel
+          end.sort
+        end
+
+        start_norm = start.tr("\\", "/").chomp("/")
+        out = []
+        Find.find(start) do |full|
+          next if full == start
+
+          rel_from_start = full.tr("\\", "/").delete_prefix("#{start_norm}/")
+          rel = base.empty? ? rel_from_start : "#{base}/#{rel_from_start}"
+          if File.directory?(full)
+            Find.prune if File.basename(full) == ".git" || generated?(rel, dir: true) || Repo::Paths.protected?(rel, @protected)
+            next
+          end
+          next if generated?(rel) || !File.file?(full) || File.size(full) > SEARCH_FILE_BYTES
+          next if Repo::Paths.protected?(rel, @protected)
+
+          out << rel
+        end
+        out.sort
+      end
+
+      # @param paths [Array<String>]
+      # @return [Array<String>]
+      def normalize_list(paths)
+        Array(paths).filter_map do |p|
+          Repo::Paths.normalize(p)
+        rescue PathError
+          nil
+        end
       end
 
       # @param rel [String] normalized relative path
@@ -332,8 +393,8 @@ module Harness
       end
 
       # @return [Boolean]
-      def generated?(rel)
-        Repo::Filters::GENERATED_DIRS.any? { |d| "#{rel}/".start_with?(d) || rel.include?("/#{d}") }
+      def generated?(rel, dir: false)
+        !Repo::Filters.skip_reason(dir ? "#{rel}/" : rel).nil?
       end
 
       # --- writing (I2 through Task::Edits) ---
@@ -366,7 +427,7 @@ module Harness
         unless @deletable.include?(rel) || @created.include?(rel)
           allowed = (@deletable + @created.to_a).uniq.sort
           return "error: #{rel} is not a file this task may delete (#{allowed.empty? ? 'none' : allowed.join(', ')}); the " \
-                 "plan must list it under files.delete"
+                 "plan must list it under files.delete (or files.modify), or you must have created it in this task"
         end
         refused = refusal(rel)
         return refused if refused
@@ -450,7 +511,7 @@ module Harness
 
         files = @touched.select { |rel| File.file?(File.join(@root, rel)) }.sort
         result, output = @runner.run_with_output(gate, files: files, tests: @tests)
-        text = describe(result, output)
+        text = describe(result, output, scope: gate.scope, blocking: gate.blocking != false)
         gate.blocking == false && result.status != "passed" ? "#{text}\n#{OPTIONAL_NOTE}" : text
       end
 
@@ -459,9 +520,12 @@ module Harness
         @deletable.empty? ? "" : " (#{@deletable.join(', ')})"
       end
 
-      # @return [String] the gate names, with the ones that never block a task marked
+      # @return [String] the gate names, with blocking/optional and scope labels
       def gate_listing
-        @stack.gates.map { |name, gate| gate.blocking == false ? "#{name} (optional)" : name }.join(", ")
+        @stack.gates.map do |name, gate|
+          kind = gate.blocking == false ? "optional" : "blocking"
+          "#{name} (#{kind}, scope: #{gate.scope})"
+        end.join(", ")
       end
 
       def run_command(name, params)
@@ -501,7 +565,7 @@ module Harness
 
           rel.start_with?("-") ? "./#{rel}" : rel
         else
-          raise ArgumentError, "#{key}: letters, digits and . _ : / @ - only, not starting with -" unless value.match?(PARAM_WORD)
+          raise ArgumentError, "#{key}: allowed characters are letters, digits and . _ : / @ ' ( ) [ ] + * ? = - (not starting with - or containing control chars)" unless value.match?(PARAM_WORD)
           raise ArgumentError, "#{key}: must not name a place outside the repository" if value.match?(PARAM_ESCAPE)
 
           value
@@ -511,10 +575,21 @@ module Harness
       end
 
       # @return [String]
-      def describe(result, output)
-        head = "#{result.gate}: #{result.status}#{result.reason ? " (#{result.reason})" : ''}"
+      def describe(result, output, scope: nil, blocking: nil)
+        meta = []
+        meta << (blocking ? "blocking" : "optional") unless blocking.nil?
+        meta << "scope: #{scope}" if scope
+        label = meta.empty? ? "" : " [#{meta.join(', ')}]"
+        head = "#{result.gate}: #{result.status}#{result.reason ? " (#{result.reason})" : ''}#{label}"
+        structured = result.diagnostics.any? { |d| d.code != "output" && d.code != "timeout" }
         problems = result.diagnostics.first(20).map { |d| "- #{[d.file, d.line].compact.join(':')}: #{d.message}" }
-        [head, *problems, output.empty? ? nil : "output (end):\n#{output}"].compact.join("\n")
+        shown_output = if output.empty? then nil
+                       elsif structured && output.length > SHORT_OUTPUT_TAIL
+                         "output (end, shortened):\n…#{output[-SHORT_OUTPUT_TAIL..]}"
+                       else
+                         "output (end):\n#{output}"
+                       end
+        [head, *problems, shown_output].compact.join("\n")
       end
     end
   end

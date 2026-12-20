@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../ascii"
@@ -8,7 +8,7 @@ require_relative "../parse"
 
 module Harness
   module Gates
-    PARSERS = %w[astro_check tsc eslint vitest playwright].freeze
+    PARSERS = %w[astro_check tsc eslint vitest playwright jest minitest rspec pytest go_test cargo rubocop ruff mypy pyright].freeze
     SCOPES = %w[touched project tests].freeze
     PLACEHOLDERS = %w[{files} {tests}].freeze
 
@@ -49,9 +49,13 @@ module Harness
           raise ParseError, "#{path}.argv[#{i}]: {files} and {tests} must be whole arguments, got #{a.inspect}"
         end
         refuse_side_effects!(argv, path)
+        scope = Parse.enum!(h.fetch("scope", "project"), "#{path}.scope", SCOPES)
+        if scope == "project" && argv.include?("{files}")
+          raise ParseError, "#{path}.argv: {files} cannot be used with scope \"project\"; use scope \"touched\" or remove {files}"
+        end
         parser = h["parser"]
         Parse.enum!(parser, "#{path}.parser", PARSERS) unless parser.nil?
-        new(name: name, argv: argv.dup.freeze, scope: Parse.enum!(h.fetch("scope", "project"), "#{path}.scope", SCOPES),
+        new(name: name, argv: argv.dup.freeze, scope: scope,
             parser: parser, blocking: Parse.bool!(h.fetch("blocking", true), "#{path}.blocking"),
             cost_rank: Parse.int!(h.fetch("costRank", 5), "#{path}.costRank", min: 0),
             phase: Parse.enum!(h.fetch("when", "task"), "#{path}.when", %w[task integration]),
@@ -65,6 +69,9 @@ module Harness
         raise ParseError, "#{path}.argv: a gate may not run #{tool} (no git or remote calls, I4)" if NEVER.include?(tool)
         if PACKAGE_MANAGERS.include?(tool) && argv[1..].any? { |a| INSTALL_WORDS.include?(a) }
           raise ParseError, "#{path}.argv: a gate may not install packages (I10); install them yourself first"
+        end
+        if ((tool == "npm" && argv[1] == "exec") || (tool == "bun" && argv[1] == "x")) && argv[2..].any? { |a| AUTO_INSTALL.include?(a) }
+          raise ParseError, "#{path}.argv: #{argv[0]} #{argv[1]} with --yes/-y installs missing packages (I10)"
         end
         return unless %w[npx pnpx bunx].include?(tool) && argv[1..].any? { |a| AUTO_INSTALL.include?(a) }
 
@@ -125,7 +132,7 @@ module Harness
         new(name: name, detect: Parse.strings!(h.fetch("detect", []), "#{path}.detect").dup.freeze,
             framework: Parse.hash!(h.fetch("framework", {}), "#{path}.framework"),
             docs: Parse.hash!(h.fetch("docs", {}), "#{path}.docs"),
-            package_manager: Parse.enum!(h.fetch("packageManager", "auto"), "#{path}.packageManager", %w[auto npm pnpm yarn]),
+            package_manager: Parse.enum!(h.fetch("packageManager", "auto"), "#{path}.packageManager", %w[auto npm pnpm yarn bun]),
             gates: gates.freeze, always_gates: always.dup.freeze,
             protected_paths: protected_paths(h, path), dependency_dirs: dependency_dirs(h, path),
             fix_hints: fix_hints(h, path), review_notes: Parse.strings!(h.fetch("reviewNotes", []), "#{path}.reviewNotes").dup.freeze,

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # The app's API: chats, model switching, streamed Chat replies, Build runs with SSE replay from a seq, answers,
@@ -618,5 +618,99 @@ end
     in_build = post("/api/chats/#{id}/send", { "text" => "Build", "mode" => "build", "files" => [csv] })
     assert_equal 400, in_build.status
     assert_match(/read-only/i, in_build.json["error"])
+  end
+
+  def test_static_etag_304_efforts_blank_reads_and_settings_recovery
+    @model = Fake.new(models: [{ "id" => "m" }]) { |body, _n| body["stream"] ? sse_reply({ "content" => "ok" }) : Fake.ok("OK") }
+    start(config: RR.raw_config(@model.base_url))
+
+    css = get("/app.css")
+    assert_equal 200, css.status
+    assert_equal "no-cache", css.headers["cache-control"]
+    etag = css.headers["etag"]
+    assert etag
+    not_mod = C.request(@port, "GET", "/app.css", headers: { "If-None-Match" => etag })
+    assert_equal 304, not_mod.status
+    font = get("/fonts/InterVariable.woff2")
+    assert_includes font.headers["cache-control"], "immutable"
+
+    state = get("/api/state").json
+    assert_equal %w[careful balanced quick], state["efforts"].map { |e| e["id"] }
+
+    id = post("/api/chats").json["id"]
+    sent = post("/api/chats/#{id}/send", { "text" => "hi", "mode" => "chat", "reads" => "" })
+    assert_equal 200, sent.status, "blank reads is treated as nil"
+    get("/api/streams/#{sent.json['stream']}")
+
+    File.write(File.join(@home, "config.json"), "{broken json")
+    broken = get("/api/settings").json
+    assert_equal false, broken["configured"]
+    assert_match(/not valid JSON/, broken["error"])
+  end
+
+  def test_conversation_probes_once_preserves_summary_markers_and_skips_empty_stop
+    seen_prompts = []
+    @model = Fake.new(models: [{ "id" => "m" }]) do |body, _n|
+      sys = body["messages"].first["content"]
+      if sys.start_with?("You summarize")
+        seen_prompts << body["messages"].last["content"]
+        sse_reply({ "content" => "Updated recap." })
+      elsif body["stream"]
+        sse_reply({ "content" => "ok" })
+      else
+        Fake.ok("OK")
+      end
+    end
+    start(config: RR.raw_config(@model.base_url))
+    chats = Harness::UI::Chats.new(File.join(@home, "chats"))
+    chat = chats.create(model: { "profile" => "default", "model" => "m" })
+    chats.append(chat["id"], { "role" => "user", "content" => "Check report",
+                               "files" => [{ "name" => "data.csv", "content" => "rows" }],
+                               "design" => "frame", "images" => [JPEG] })
+    chats.append(chat["id"], { "role" => "assistant", "content" => "Done." })
+
+    cfg = Harness::Config.load(File.join(@home, "config.json"), env: ENV.to_h)
+    probe_calls = 0
+    fake_probe = lambda do |_p|
+      probe_calls += 1
+      Harness::Model::Probe::Result.new(model_id: "m", context_tokens: 16_384, context_source: "profile",
+                                        structured_output: "prompt", tool_calls: "none", thinking_control: "none",
+                                        reasoning: "none", prompt_tps: nil, gen_tps: nil, continuation: "none", images: "none")
+    end
+    conv = Harness::UI::Conversation.new(config: cfg, chats: chats, probe: fake_probe,
+                                         stream: Harness::Model::Stream.new(env: ENV.to_h),
+                                         http: Harness::Model::Http.new, env: ENV.to_h)
+    conv.compact(chat["id"])
+    assert_includes seen_prompts.last, "files: data.csv"
+    assert_includes seen_prompts.last, "figma design attached"
+    assert_includes seen_prompts.last, "1 image"
+
+    # Follow-up compact keeps previous summary outside the truncated tail.
+    chats.append(chat["id"], { "role" => "user", "content" => "x" * 20_000 })
+    conv.compact(chat["id"])
+    assert_includes seen_prompts.last, "Previous summary:\nUpdated recap."
+
+    # run resolves probe once.
+    sid = conv.prepare(chat["id"])
+    sse = Struct.new(:events) do
+      def event(name, data, id: nil) = events << [name, data]
+      def closed? = false
+    end.new([])
+    conv.run(sid, sse)
+    assert_equal 1, probe_calls
+
+    # Empty stopped reply is not saved.
+    before_count = chats.get(chat["id"])["messages"].size
+    stop_stream = ->(profile:, model:, messages:, max_tokens:, calls: [], tools: nil, tool_choice: nil, thinking_off: nil, stop: nil) { "stopped" }
+    conv2 = Harness::UI::Conversation.new(config: cfg, chats: chats, probe: fake_probe, stream: stop_stream,
+                                          http: Harness::Model::Http.new, env: ENV.to_h)
+    sid2 = conv2.prepare(chat["id"])
+    sse2 = Struct.new(:events) do
+      def event(name, data, id: nil) = events << [name, data]
+      def closed? = false
+    end.new([])
+    conv2.run(sid2, sse2)
+    assert_equal before_count, chats.get(chat["id"])["messages"].size
+    assert_equal ["done", { "finish" => "stopped" }], sse2.events.last
   end
 end

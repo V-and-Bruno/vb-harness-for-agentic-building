@@ -1,7 +1,8 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
+require "securerandom"
 require_relative "../errors"
 require_relative "../evidence/retrieve"
 require_relative "../model/client"
@@ -100,16 +101,17 @@ module Harness
         prepared.omitted.each { |path, why| @ctx.emit("review.discover", "skipped", subject: path, detail: why) }
         files = prepared.chunks.flat_map(&:files)
         docs = docs_for_change(files)
+        nonces = prepared.chunks.map { SecureRandom.hex(6) }
         runs = systems.each_with_index.map do |system, i|
           prepared.chunks.each_with_index.flat_map do |chunk, n|
-            discover(system, chunk, n, prepared, subject, docs, "discovery-#{i + 1}", failures)
+            discover(system, chunk, n, prepared, subject, docs, "discovery-#{i + 1}", failures, nonces[n])
           end
         end
         candidates = Findings.reconcile(runs[0], runs[1])
         @ctx.emit("review.reconcile", "stage_finished", detail: "run1=#{runs[0].size} run2=#{runs[1].size} distinct=#{candidates.size}")
         ids = candidates.each_with_index.map { |f, i| ["C#{i + 1}", f] }
         claims = ids.empty? ? [] : Verifier.new(@ctx).call(ids, files, typecheck_passed: typecheck_passed)
-        gaps = scope ? Coverage.new(@ctx).call(scope, prepared, subject, failures) : []
+        gaps = scope ? Coverage.new(@ctx).call(scope, prepared, subject, failures, chunk_nonce: nonces.first) : []
         Result.new(summary: @summary.to_s, claims: gaps + claims, suspicious: @suspicious.uniq, failures: failures)
       end
 
@@ -117,11 +119,11 @@ module Harness
 
       # One discovery run over one chunk: ask, check, re-evaluate once with the facts.
       # @return [Array<Finding>]
-      def discover(system, chunk, n, prepared, subject, docs, run, failures)
+      def discover(system, chunk, n, prepared, subject, docs, run, failures, nonce)
         not_shown = (prepared.skipped + prepared.omitted).first(30).map { |p, why| "#{p} (#{why})" }.join(", ")
         user = Prompts.render("review_user", framework: @ctx.framework.line, docs: docs, part: n + 1, parts: prepared.chunks.size,
                                              subject: subject, files: chunk.files.map(&:path).join(", "), not_shown: not_shown,
-                                             diff: Untrusted.fence(chunk.text))
+                                             diff: Untrusted.fence(chunk.text, nonce: nonce))
         problems = PromptCheck.problems("discovery", system: system, user: user, files: chunk.files.map(&:path))
         unless problems.empty?
           failures << "#{run}: prompt check failed: #{problems.join('; ')}"
@@ -131,18 +133,31 @@ module Harness
         @ctx.emit("review.discover", "stage_started", subject: run)
         c = ask(system, user, [], run)
         kept, rejected = Findings.validate(c.value.findings, chunk.files)
+        first_summary = c.value.summary
+        first_suspicious = c.value.suspicious
         REEVALUATION_ROUNDS.times do
           break if rejected.empty?
 
           rejected.each { |r| @ctx.emit("review.discover", "rejected", subject: run, reason: "claim.failed_checks", detail: r.fact[0, 300]) }
           history = [{ "role" => "user", "content" => user }, { "role" => "assistant", "content" => c.text }]
           facts = rejected.first(12).each_with_index.map { |r, i| "#{i + 1}. #{r.fact}" }.join("\n")
-          c = ask(system, Prompts.render("review_reeval", facts: Untrusted.fence(facts)), history, "#{run}.reevaluate")
-          kept, rejected = Findings.validate(c.value.findings, chunk.files)
+          begin
+            c = ask(system, Prompts.render("review_reeval", facts: Untrusted.fence(facts)), history, "#{run}.reevaluate")
+            kept, rejected = Findings.validate(c.value.findings, chunk.files)
+            first_summary = c.value.summary
+            first_suspicious = c.value.suspicious
+          rescue ModelOutputError, ContextOverflowError => e
+            failures << "#{run}.reevaluate: #{e.message[0, 200]}"
+            @ctx.emit("review.discover", "rejected", subject: "#{run}.reevaluate",
+                                                     reason: e.is_a?(ModelOutputError) ? e.reason : "model.context_overflow",
+                                                     detail: e.message[0, 300])
+            rejected = []
+            break
+          end
         end
         rejected.each { |r| @ctx.emit("review.discover", "rejected", subject: run, reason: "claim.failed_checks", detail: r.fact[0, 300]) }
-        @summary ||= c.value.summary
-        @suspicious.concat(Untrusted.filter_model_suspicious(c.value.suspicious, chunk.text))
+        @summary ||= first_summary
+        @suspicious.concat(Untrusted.filter_model_suspicious(first_suspicious, chunk.text))
         @ctx.emit("review.discover", "stage_finished", subject: run, detail: "#{kept.size} claims passed the checks")
         kept.map { |f| f.with(found_by: [run]) }
       rescue ModelOutputError, ContextOverflowError => e
