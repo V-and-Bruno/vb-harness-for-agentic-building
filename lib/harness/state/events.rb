@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -33,7 +33,8 @@ module Harness
         @run_id = run_id
         @clock = clock
         @mutex = Mutex.new
-        @seq = self.class.read(path).last&.fetch("seq", 0) || 0
+        @dir_ready = false
+        @seq = self.class.read(path).filter_map { |e| e["seq"].is_a?(Integer) ? e["seq"] : nil }.max || 0
       end
 
       # Append one event. A task's final outcome uses kind done, blocked or skipped with subject "task".
@@ -54,10 +55,27 @@ module Harness
           @seq += 1
           event = { "seq" => @seq, "at" => @clock.call.utc.iso8601, "run" => @run_id, "stage" => stage, "kind" => kind }
           fields.each { |k, v| event[k.to_s] = v unless v.nil? }
-          FileUtils.mkdir_p(File.dirname(@path))
-          File.write(@path, "#{JSON.generate(event)}\n", mode: "a", encoding: "UTF-8")
+          unless @dir_ready
+            FileUtils.mkdir_p(File.dirname(@path))
+            @dir_ready = true
+          end
+          prefix = self.class.needs_newline?(@path) ? "\n" : ""
+          File.write(@path, "#{prefix}#{JSON.generate(event)}\n", mode: "a", encoding: "UTF-8")
           event
         end
+      end
+
+      # @param path [String]
+      # @return [Boolean] true if file exists, is non-empty, and does not end with a newline
+      def self.needs_newline?(path)
+        return false unless File.file?(path) && File.size(path).positive?
+
+        File.open(path, "rb") do |f|
+          f.seek(-1, IO::SEEK_END)
+          f.read(1) != "\n"
+        end
+      rescue Errno::ENOENT
+        false
       end
 
       # @param path [String]
@@ -66,29 +84,40 @@ module Harness
       def self.read(path, after: 0)
         return [] unless File.file?(path)
 
-        File.foreach(path, encoding: "UTF-8").filter_map do |line|
-          event = JSON.parse(line)
+        File.foreach(path, mode: "rb").filter_map do |line|
+          event = JSON.parse(line.force_encoding(Encoding::UTF_8).scrub)
           event if event.is_a?(Hash) && event["seq"].to_i > after
-        rescue JSON::ParserError
+        rescue JSON::ParserError, ArgumentError
           nil
         end
       end
 
       # Fold the log into counters (cached in summary.json next to it, rebuilt when stale or missing).
+      # Uses file size + mtime to avoid re-reading and re-parsing events.jsonl on cache hits.
       # @param path [String] events.jsonl
       # @return [Hash] "stages", "reasons", "tasks", "totals", "seq"
       def self.summary(path)
         cache = File.join(File.dirname(path), "summary.json")
-        events = read(path)
-        last = events.last&.fetch("seq", 0) || 0
+        stat = File.file?(path) ? File.stat(path) : nil
         cached = begin
           JSON.parse(File.read(cache, encoding: "UTF-8"))
         rescue Errno::ENOENT, JSON::ParserError
           nil
         end
-        return cached if cached.is_a?(Hash) && cached["seq"] == last
+        if stat && cached.is_a?(Hash) && cached["_size"] == stat.size && cached["_mtime"] == stat.mtime.to_f
+          return cached.reject { |k, _| k.start_with?("_") }
+        end
+        return fold([]) unless stat
 
-        fold(events).tap { |s| State.write_json(cache, s) }
+        events = read(path)
+        last = events.filter_map { |e| e["seq"].is_a?(Integer) ? e["seq"] : nil }.max || 0
+        if cached.is_a?(Hash) && cached["seq"] == last && !cached.key?("_size")
+          return cached
+        end
+
+        folded = fold(events)
+        State.write_json(cache, folded.merge("_size" => stat.size, "_mtime" => stat.mtime.to_f))
+        folded
       end
 
       # @param events [Array<Hash>]
@@ -127,7 +156,7 @@ module Harness
         # A task's own outcome is the done/blocked/skipped event whose subject is "task".
         if %w[done blocked skipped].include?(e["kind"]) && e["subject"] == "task"
           t["status"] = e["kind"]
-        elsif t["status"] == "pending"
+        elsif t["status"] == "pending" || (e["kind"] == "stage_started" && t["status"] == "blocked")
           t["status"] = "running"
         end
       end

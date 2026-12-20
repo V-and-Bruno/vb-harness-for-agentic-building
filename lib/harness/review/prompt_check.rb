@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../untrusted"
@@ -24,7 +24,8 @@ module Harness
       # @param claims [Array<String>] claim texts that must appear
       # @return [Array<String>] problems; empty when the prompt may be sent
       def self.problems(stage, system:, user:, files: [], claims: [])
-        all = "#{system}\n#{user}"
+        sys_text = system
+        all = "#{sys_text}\n#{user}"
         out = []
         opens = all.scan(OPEN).flatten
         out << "no untrusted-data fence" if opens.empty? && stage != "challenge"
@@ -35,7 +36,8 @@ module Harness
         out << "framework version line missing" if %w[discovery verify].include?(stage) && !all.include?("Framework: ")
         files.each { |f| out << "file #{f} missing from prompt (truncated?)" unless all.include?("### FILE: #{f}") }
         out << "a claim to verify is missing from the prompt" unless claims.all? { |c| all.include?(c) }
-        if stage == "verify" && all.match?(/\b(?:severity|confidence)\s*:\s*(?:low|medium|high)\b/i)
+        unfenced = all.gsub(%r{<#{Untrusted::TAG} id="(\h+)">.*?</#{Untrusted::TAG} id="\1">}m, "")
+        if stage == "verify" && unfenced.match?(/\b(?:severity|confidence)\s*:\s*(?:low|medium|high)\b/i)
           out << "verify prompt leaks the original reviewer's severity/confidence"
         end
         out

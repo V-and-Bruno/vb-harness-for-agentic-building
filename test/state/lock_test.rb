@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Port of the REVIEWER lock behaviour: one process per run, stale locks taken over.
@@ -51,5 +51,16 @@ class LockTest < Minitest::Test
   def test_alive_checks_a_real_process
     assert L.alive?(Process.pid)
     refute L.alive?(4_194_000 + rand(1000))
+  end
+
+  def test_stale_release_never_deletes_a_newer_holders_lock
+    old_release = L.acquire(@path, pid: 999_999)
+    new_release = L.acquire(@path, pid: Process.pid, alive: ->(pid) { pid != 999_999 })
+    refute_nil new_release
+    old_release.call
+    assert File.exist?(@path), "a stale handle must not remove the new holder's lock"
+    assert_equal Process.pid, JSON.parse(File.read(@path))["pid"]
+    new_release.call
+    refute File.exist?(@path)
   end
 end

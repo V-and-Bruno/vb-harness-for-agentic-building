@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -24,5 +24,19 @@ class EnvTest < Minitest::Test
   def test_fixed_values_cannot_be_overridden_by_the_parent
     env = E.build({ "CI" => "0", "npm_config_yes" => "true" }, allow: %w[CI npm_config_yes])
     assert_equal %w[1 false], [env["CI"], env["npm_config_yes"]], "npx must never auto-install (I10)"
+  end
+
+  def test_toolchain_vars_pass_and_injection_vars_stay_scrubbed
+    parent = { "GEM_HOME" => "/gems", "VIRTUAL_ENV" => "/venv", "GOPATH" => "/go", "CARGO_HOME" => "/cargo",
+               "LC_ALL" => "C.UTF-8", "RUBYOPT" => "-reval", "PYTHONPATH" => "/evil", "NODE_OPTIONS" => "--require x" }
+    env = E.build(parent)
+    assert_equal "/gems", env["GEM_HOME"]
+    assert_equal "/venv", env["VIRTUAL_ENV"]
+    assert_equal "/go", env["GOPATH"]
+    assert_equal "/cargo", env["CARGO_HOME"]
+    assert_equal "C.UTF-8", env["LC_ALL"]
+    refute env.key?("RUBYOPT")
+    refute env.key?("PYTHONPATH")
+    refute env.key?("NODE_OPTIONS")
   end
 end

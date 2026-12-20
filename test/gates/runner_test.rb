@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -58,16 +58,38 @@ class RunnerTest < Minitest::Test
   end
 
   def test_timeout
-    r = @runner.run(ruby_gate("sleep 30", timeoutSec: 1))
+    r = @runner.run(ruby_gate("STDOUT.sync = true; puts 'slow start'; sleep 30", timeoutSec: 1))
     assert_equal "timeout", r.status
     refute r.passed?
+    assert_equal "timeout", r.diagnostics.first&.code
+    assert_includes r.diagnostics.first&.message.to_s, "slow start"
   end
 
   def test_missing_binary_is_skipped_with_a_reason
     r = @runner.run(gate(["harness-missing-tool-#{Process.pid}", "check"]))
     assert_equal "skipped", r.status
-    assert_match(/command not found/, r.reason)
+    assert_match(/command not found.*ensure it is installed and on PATH/, r.reason)
     refute r.passed?
+  end
+
+  def test_gate_validation_for_bun_exec_and_project_files
+    stack = G::Stack.parse("b", { "packageManager" => "bun", "gates" => {} })
+    assert_equal "bun", stack.package_manager
+    assert_raises(Harness::ParseError) { gate(%w[npm exec --yes eslint]) }
+    assert_raises(Harness::ParseError) { gate(%w[bun x -y tsc]) }
+    assert_raises(Harness::ParseError) { gate(["eslint", "{files}"], scope: "project") }
+  end
+
+  def test_output_keeps_head_and_tail_and_respects_explicit_tests_and_diagnostics
+    big_runner = G::Runner.new(root: @root, env: G::Env.build(ENV), max_output: 16_384)
+    r, out = big_runner.run_with_output(ruby_gate("puts 'HEAD_MARKER'; puts 'x' * 7000; puts 'TAIL_MARKER'; exit 1"))
+    assert_equal "failed", r.status
+    assert_includes out, "HEAD_MARKER"
+    assert_includes out, "TAIL_MARKER"
+    assert_includes out, "chars omitted"
+
+    no_tests = @runner.run(ruby_gate("warn 'No test files found'; exit 1", scope: "tests"), tests: ["tests/missing.test.ts"])
+    assert_equal "failed", no_tests.status, "explicit non-empty {tests} must fail rather than skip"
   end
 
   def test_a_launcher_that_cannot_find_the_tool_is_skipped
@@ -173,5 +195,36 @@ class ParsersTest < Minitest::Test
   def test_windows_paths_are_made_relative
     d = P.parse("tsc", "C:\\path\\to\\repo\\src\\a.ts(1,1): error TS1005: ';' expected.", root: "C:/path/to/repo").then { |list| one(list) }
     assert_equal "src/a.ts", d.file
+  end
+
+  def test_tsc_nextjs_paths_continuations_vitest_playwright_and_eslint_headers
+    tsc_out = "  src/app/(auth)/page.tsx(12,3): error TS2322: Type 'number'\n    is not assignable to type 'string'.\n"
+    d = one(P.parse("tsc", tsc_out, root: "/r"))
+    assert_equal ["src/app/(auth)/page.tsx", 12, 3, "TS2322"], [d.file, d.line, d.col, d.code]
+    assert_includes d.message, "is not assignable to type 'string'."
+
+    v = one(P.parse("vitest", " FAIL  |unit| tests/my app.test.ts > suite > case 12ms\n  → expected 1 to be 2\n", root: "/r"))
+    assert_equal "tests/my app.test.ts", v.file
+    assert_includes v.message, "expected 1 to be 2"
+
+    pw = one(P.parse("playwright", "  1) tests/my spec.spec.ts:12:5 > home loads\n  Error: timeout\n", root: "/r"))
+    assert_equal ["tests/my spec.spec.ts", 12], [pw.file, pw.line]
+    assert_includes pw.message, "Error: timeout"
+
+    es = P.parse("eslint", "Warning: noise\nsrc/a.ts\n  1:2  error  bad  no-undef\n", root: "/r")
+    assert_equal ["src/a.ts"], es.map(&:file)
+  end
+
+  def test_extra_language_parsers
+    assert_equal "spec/a_spec.rb", one(P.parse("rspec", "rspec ./spec/a_spec.rb:12 # fails\n", root: "/r")).file
+    assert_equal "test/a_test.rb", one(P.parse("minitest", "FooTest#test_bar [test/a_test.rb:9]:\nExpected 1\n", root: "/r")).file
+    assert_equal "tests/test_a.py", one(P.parse("pytest", "FAILED tests/test_a.py::test_one - AssertionError\n", root: "/r")).file
+    assert_equal "src/main.rs", one(P.parse("cargo", "error[E0308]: mismatched types\n --> src/main.rs:4:5\n", root: "/r")).file
+    assert_equal "lib/a.rb", one(P.parse("rubocop", "lib/a.rb:2:1: C: Style/Foo: msg\n", root: "/r")).file
+    assert_equal "app/a.py", one(P.parse("ruff", "app/a.py:3:1: E501 [*] Line too long\n", root: "/r")).file
+    assert_equal "app/a.py", one(P.parse("mypy", "app/a.py:4: error: bad type  [assignment]\n", root: "/r")).file
+    assert_equal "app/a.py", one(P.parse("pyright", "  /r/app/a.py:5:2 - error: bad (reportGeneralTypeIssues)\n", root: "/r")).file
+    assert_equal "pkg/a_test.go", P.parse("go_test", "--- FAIL: TestX\n    pkg/a_test.go:7: boom\n", root: "/r").last.file
+    assert_equal "src/a.test.js", one(P.parse("jest", "FAIL src/a.test.js\n", root: "/r")).file
   end
 end

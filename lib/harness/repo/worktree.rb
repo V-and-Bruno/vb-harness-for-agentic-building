@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -33,7 +33,9 @@ module Harness
       # @raise [GitError] when repo is not a git repository, has uncommitted changes, or the worktree exists
       # @raise [ArgumentError] on a malformed run id
       def self.create(repo:, run_id:, git:, workspaces:)
-        raise ArgumentError, "run id #{run_id.inspect}: expected letters, digits, - or _" unless run_id.to_s.match?(RUN_ID)
+        unless run_id.to_s.match?(RUN_ID)
+          raise ArgumentError, "run id #{run_id.inspect}: expected 1-64 characters starting with a letter or digit (letters, digits, - or _)"
+        end
 
         top = top_level(repo, git)
         dirty = git.run(%w[status --porcelain --untracked-files=all], chdir: top)
@@ -87,6 +89,29 @@ module Harness
         @git.run(%w[log -1 --format=%s], chdir: @root).strip
       end
 
+      # @return [String] full message of the last commit
+      # @raise [GitError]
+      def head_message
+        @git.run(%w[log -1 --format=%B], chdir: @root).strip
+      end
+
+      # @return [Array<String>] repository-relative paths changed or untracked in the worktree
+      # @raise [GitError]
+      def changed_files
+        entries = @git.run(%w[status --porcelain -z --untracked-files=all], chdir: @root).split("\0")
+        files = []
+        i = 0
+        while i < entries.size
+          e = entries[i]
+          if e && e.bytesize >= 4
+            files << e[3..]
+            i += 1 if e[0] == "R" || e[0] == "C"
+          end
+          i += 1
+        end
+        files
+      end
+
       # @return [Boolean] true when the worktree has uncommitted changes or untracked files
       # @raise [GitError]
       def dirty?
@@ -99,16 +124,17 @@ module Harness
       # @raise [GitError] also when there is nothing to commit
       def commit(message)
         @git.run(%w[add -A], chdir: @root)
-        @git.run(["commit", "--no-verify", "-m", message], chdir: @root)
+        @git.run(["commit", "--no-verify", "--no-gpg-sign", "-m", message], chdir: @root)
         head
       end
 
-      # Put the worktree back to its last commit: tracked files restored, untracked files removed,
+      # Put the worktree back to its last commit: index unstaged, tracked files restored, untracked files removed,
       # and the given created files deleted even when .gitignore hides them from git clean.
       # @param created [Array<String>] relative paths the task created
       # @return [void]
       # @raise [GitError]
       def revert!(created: [])
+        @git.run(%w[reset -q HEAD --], chdir: @root)
         @git.run(%w[checkout -- .], chdir: @root)
         @git.run(%w[clean -fd], chdir: @root)
         created.each do |rel|
@@ -125,9 +151,7 @@ module Harness
         tracked = @git.run(["diff", "-U#{context.to_i}", "HEAD"], chdir: @root)
         untracked = @git.run(%w[status --porcelain -z --untracked-files=all], chdir: @root)
                         .split("\0").select { |e| e.start_with?("?? ") }.map { |e| e[3..] }
-        added = untracked.map do |rel|
-          @git.run(["diff", "--no-index", "-U#{context.to_i}", "--", "/dev/null", rel], chdir: @root, ok_codes: [0, 1])
-        end
+        added = untracked.map { |rel| new_file_patch(rel, context: context.to_i) }
         ([tracked] + added).reject(&:empty?).join
       end
 
@@ -145,6 +169,42 @@ module Harness
       # @raise [GitError]
       def remove(force: false)
         @git.run(["worktree", "remove", *(force ? ["--force"] : []), @root], chdir: @repo)
+      end
+
+      private
+
+      # Build a unified diff in Ruby for untracked text files (avoiding one git subprocess per file), falling back
+      # to git diff --no-index for symlinks or non-UTF-8 files.
+      # @return [String]
+      def new_file_patch(rel, context:)
+        full = Paths.resolve_in_worktree(@root, rel)
+        return "" unless File.exist?(full) || File.symlink?(full)
+        if File.symlink?(full) || !File.file?(full)
+          return @git.run(["diff", "--no-index", "-U#{context}", "--", "/dev/null", rel], chdir: @root, ok_codes: [0, 1])
+        end
+
+        data = File.binread(full)
+        return "diff --git a/#{rel} b/#{rel}\nnew file mode 100644\nBinary files /dev/null and b/#{rel} differ\n" if data.include?("\0")
+
+        text = data.force_encoding(Encoding::UTF_8)
+        unless text.valid_encoding?
+          return @git.run(["diff", "--no-index", "-U#{context}", "--", "/dev/null", rel], chdir: @root, ok_codes: [0, 1])
+        end
+
+        lines = text.split("\n", -1)
+        no_nl = false
+        if !lines.empty? && lines.last.empty?
+          lines.pop
+        elsif !lines.empty?
+          no_nl = true
+        end
+        body = lines.map { |l| "+#{l}\n" }.join
+        body += "\\ No newline at end of file\n" if no_nl
+        hunk = lines.empty? ? "" : "@@ -0,0 +1,#{lines.size} @@\n#{body}"
+        mode = File.executable?(full) ? "100755" : "100644"
+        "diff --git a/#{rel} b/#{rel}\nnew file mode #{mode}\n--- /dev/null\n+++ b/#{rel}\n#{hunk}"
+      rescue PathError
+        ""
       end
     end
   end

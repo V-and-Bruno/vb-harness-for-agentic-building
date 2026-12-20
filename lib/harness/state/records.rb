@@ -1,9 +1,10 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
 require "json"
+require "securerandom"
 
 module Harness
   module State
@@ -15,7 +16,7 @@ module Harness
       # @param dir [String] the records directory
       def initialize(dir)
         @dir = dir
-        @count = 0
+        @count = max_existing_count(dir)
         @mutex = Mutex.new
       end
 
@@ -39,17 +40,37 @@ module Harness
       def slug(value)
         value.to_s.gsub(/[^A-Za-z0-9._-]+/, "_")[0, 60]
       end
+
+      # Continue numbering past any existing records in dir so resume never overwrites earlier attempts.
+      # @return [Integer]
+      def max_existing_count(dir)
+        return 0 unless File.directory?(dir)
+
+        Dir.children(dir).filter_map { |f| f[/\A(\d+)-.*\.json\z/, 1]&.to_i }.max || 0
+      end
     end
 
-    # Atomic JSON write: <file>.tmp, then rename (DESIGN.md 10.1).
+    # Atomic write using a unique sibling temp file, sharing_safe retries on Windows, and cleanup on failure.
+    # @param path [String]
+    # @param bytes [String]
+    # @return [void]
+    def self.write_atomic_bytes(path, bytes)
+      FileUtils.mkdir_p(File.dirname(path))
+      tmp = "#{path}.#{SecureRandom.hex(4)}.tmp"
+      begin
+        sharing_safe { File.binwrite(tmp, bytes) }
+        sharing_safe { File.rename(tmp, path) }
+      ensure
+        FileUtils.rm_f(tmp) if File.exist?(tmp)
+      end
+    end
+
+    # Atomic JSON write: unique temp file, then rename (DESIGN.md 10.1).
     # @param path [String]
     # @param data [Object] JSON-serializable
     # @return [void]
     def self.write_json(path, data)
-      FileUtils.mkdir_p(File.dirname(path))
-      tmp = "#{path}.tmp"
-      sharing_safe { File.write(tmp, "#{JSON.pretty_generate(data)}\n", encoding: "UTF-8") }
-      sharing_safe { File.rename(tmp, path) }
+      write_atomic_bytes(path, "#{JSON.pretty_generate(data)}\n".encode(Encoding::UTF_8))
     end
 
     # Read a JSON file that another thread may be replacing with write_json. On Windows the file can look missing
@@ -64,12 +85,24 @@ module Harness
         JSON.parse(sharing_safe(sleeper: sleeper) { File.read(path, encoding: "UTF-8") })
       rescue Errno::ENOENT
         attempts += 1
-        raise if attempts > SHARING_RETRIES || !(File.exist?("#{path}.tmp") || File.exist?(path))
+        raise if attempts > SHARING_RETRIES || !rename_in_progress?(path)
 
         sleeper.call(SHARING_PAUSE)
         retry
       end
     end
+
+    # @return [Boolean]
+    def self.rename_in_progress?(path)
+      return true if File.exist?("#{path}.tmp") || File.exist?(path)
+
+      dir = File.dirname(path)
+      return false unless File.directory?(dir)
+
+      prefix = "#{File.basename(path)}."
+      Dir.children(dir).any? { |name| name.start_with?(prefix) && name.end_with?(".tmp") }
+    end
+    private_class_method :rename_in_progress?
 
     SHARING_RETRIES = 100
     SHARING_PAUSE = 0.01

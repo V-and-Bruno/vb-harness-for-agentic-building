@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../errors"
@@ -49,6 +49,8 @@ module Harness
         "properties" => { "establishes" => { "type" => "string", "enum" => %w[yes no partly] }, "reason" => { "type" => "string" } }
       }.freeze
 
+      UNSEEN_SENTINELS = /\A(?:none|n\/a|na|nothing|no|empty|null|nil|-|\.)\z/i
+
       # result: survives | holds | abstain.
       Challenge = Data.define(:result, :why)
 
@@ -59,7 +61,10 @@ module Harness
       # @return [String]
       def self.excerpt(file, line, radius = EXCERPT_RADIUS)
         lines, cited = window(file, line, radius)
-        lines.map { |l| "#{l.new_line.to_s.rjust(5)} #{l.kind}#{l.text}#{l.equal?(cited) ? '   <-- cited line' : ''}" }.join("\n")
+        lines.map do |l|
+          num = l.kind == "-" ? l.old_line : l.new_line
+          "#{num.to_s.rjust(5)} #{l.kind}#{l.text}#{l.equal?(cited) ? '   <-- cited line' : ''}"
+        end.join("\n")
       end
 
       # The same window as plain code: what quotes are checked against.
@@ -79,11 +84,20 @@ module Harness
       def self.parse_verdicts(obj, expected)
         raise ParseError, "the verifier reply has no verdicts list" unless obj.is_a?(Hash) && obj["verdicts"].is_a?(Array)
 
-        list = obj["verdicts"].select { |v| v.is_a?(Hash) }.map(&:dup)
+        list = obj["verdicts"].select { |v| v.is_a?(Hash) }.map do |v|
+          d = v.dup
+          d["id"] = d["id"].strip.to_i if d["id"].is_a?(String) && d["id"].strip.match?(/\A\d+\z/)
+          d
+        end
         ids = list.map { |v| v["id"] }
-        ids_ok = ids.all? { |i| i.is_a?(Integer) && i.between?(1, expected) } && ids.uniq.size == ids.size
-        list.each_with_index { |v, i| v["id"] = i + 1 } if !ids_ok && list.size == expected
-        list.select { |v| v["id"].is_a?(Integer) }.to_h { |v| [v["id"], normalise(v)] }
+        dups = ids.tally.select { |i, count| i.is_a?(Integer) && count > 1 }.keys
+        ids_ok = ids.all? { |i| i.is_a?(Integer) && i.between?(1, expected) } && dups.empty?
+        if !ids_ok && list.size == expected
+          list.each_with_index { |v, i| v["id"] = i + 1 }
+        elsif !dups.empty?
+          raise ParseError, "the verifier reply has duplicate verdict id(s): #{dups.join(', ')}"
+        end
+        list.select { |v| v["id"].is_a?(Integer) && v["id"].between?(1, expected) }.to_h { |v| [v["id"], normalise(v)] }
       end
 
       # The claim survives only when the defence explicitly does not hold and a concrete failing scenario is given.
@@ -94,6 +108,7 @@ module Harness
         return Challenge.new(result: "holds", why: "challenge output unusable") unless obj.is_a?(Hash)
 
         unseen = obj["unseen"].is_a?(String) ? obj["unseen"].strip : ""
+        unseen = "" if unseen.match?(UNSEEN_SENTINELS)
         return Challenge.new(result: "abstain", why: "depends on code not shown: #{unseen[0, 200]}") unless unseen.empty?
 
         concede = obj["concede_reason"].is_a?(String) ? obj["concede_reason"].strip : ""

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -74,5 +74,31 @@ class PlanTest < Minitest::Test
     cycle = linked_plan(["T1", ["a.ts"], ["b.ts"], []], ["T2", ["b.ts"], ["a.ts"], []])
     assert_equal 1, cycle.tasks.sum { |t| t.depends_on.size }, "one way round is fine; the other would be a cycle"
     assert_equal cycle.tasks.size, cycle.ordered.size
+  end
+
+  def test_linked_includes_delete_and_normalizes_paths
+    raw = [
+      { "id" => "T1", "title" => "T1", "intent" => "i", "files" => { "create" => ["./src/tmp.ts"] },
+        "acceptance" => [{ "kind" => "gate", "gate" => "typecheck" }] },
+      { "id" => "T2", "title" => "T2", "intent" => "i", "files" => { "delete" => ["src/tmp.ts"] },
+        "acceptance" => [{ "kind" => "gate", "gate" => "typecheck" }] }
+    ]
+    assert_equal ["T1"], P.parse({ "tasks" => raw }).linked.task("T2").depends_on
+  end
+
+  def test_parse_with_root_puts_existing_written_test_in_modify
+    Dir.mktmpdir("harness-plan-") do |dir|
+      FileUtils.mkdir_p(File.join(dir, "tests"))
+      File.write(File.join(dir, "tests", "x.test.ts"), "ok")
+      t = P.parse({ "tasks" => [task("T1", acceptance: [{ "kind" => "test", "path" => "tests/x.test.ts", "write" => true, "describe" => "x" }])] },
+                  root: dir).tasks.first
+      assert_empty t.files.create
+      assert_equal %w[src/T1.ts tests/x.test.ts], t.files.modify
+    end
+  end
+
+  def test_id_validation_message_explains_rules
+    msg = error({ "tasks" => [task("1bad")] })
+    assert_includes msg, "starts with a letter, 1-16"
   end
 end

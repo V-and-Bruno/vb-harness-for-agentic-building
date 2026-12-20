@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -20,6 +20,7 @@ module Harness
     # commands, add projects or change settings: those POSTs are refused before the app sees them.
     class Server
       HOST = "127.0.0.1"
+      MAX_THREADS = 64
       CSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; " \
             "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
       SECURITY = { "Content-Security-Policy" => CSP, "X-Content-Type-Options" => "nosniff", "Referrer-Policy" => "no-referrer",
@@ -34,13 +35,16 @@ module Harness
       PAIRING_FILES = %w[/pair.js /app.css /theme.css /favicon.png /fonts/InterVariable.woff2 /fonts/InterVariable-Italic.woff2 /fonts/NewsreaderVariable.woff2].freeze
       PUBLIC = File.expand_path("public", __dir__)
 
-      attr_reader :port, :token, :lan
+      attr_reader :port, :token
+
+      # @return [Lan, nil]
+      def lan = @lan_mutex.synchronize { @lan }
 
       # @param app [#call] Request -> Response
       # @param port [Integer] 0 picks a free port
       # @param token [String]
       # @param log [#call, nil] (message) for errors
-      # @param lan [Lan, nil] LAN mode, off when nil; its port is ignored and the server's is used
+      # @param lan [Lan, nil] LAN mode, off when nil; its port is updated to match the bound server port
       # @param listen_lan [Boolean] false skips opening the LAN socket (tests call respond directly)
       def initialize(app:, port: 4567, token: SecureRandom.hex(32), log: nil, lan: nil, listen_lan: true)
         @app = app
@@ -50,8 +54,15 @@ module Harness
         @port = @server.addr[1]
         @listen_lan = listen_lan
         @lan_mutex = Mutex.new
-        @lan = lan && Lan.new(ip: lan.ip, port: @port)
+        @lan_loop = nil
+        if lan
+          lan.bind_port(@port) if lan.port != @port
+          @lan = lan
+        else
+          @lan = nil
+        end
         @lan_server = @lan && @listen_lan ? TCPServer.new(@lan.ip, @port) : nil
+        @threads_mutex = Mutex.new
         @threads = []
       end
 
@@ -61,7 +72,11 @@ module Harness
       # Serve until stop is called.
       # @return [void]
       def run
-        @lan_loop = Thread.new { accept(@lan_server, :lan) } if @lan_server
+        lan_sock = @lan_mutex.synchronize { @lan_server }
+        if lan_sock
+          t = Thread.new { accept(lan_sock, :lan) }
+          @lan_mutex.synchronize { @lan_loop = t }
+        end
         accept(@server, :local)
       end
 
@@ -75,7 +90,9 @@ module Harness
         @server.close unless @server.closed?
         stop_lan
         @loop&.join(2)
-        @threads.each { |t| t.kill if t.alive? }
+        threads = @threads_mutex.synchronize { @threads.dup }
+        threads.each { |t| t.kill if t.alive? }
+        threads.each { |t| t.join(0.5) }
       end
 
       # The I15 checks, then the app.
@@ -100,8 +117,22 @@ module Harness
       def accept(socket, via)
         loop do
           client = socket.accept
-          @threads.select!(&:alive?)
-          @threads << Thread.new(client) { |c| handle(c, via) }
+          busy = @threads_mutex.synchronize do
+            @threads.select!(&:alive?)
+            if @threads.size >= MAX_THREADS
+              true
+            else
+              @threads << Thread.new(client) { |c| handle(c, via) }
+              false
+            end
+          end
+          if busy
+            begin
+              HTTP.write(client, Response.error(503, "server busy"), SECURITY)
+            ensure
+              client.close unless client.closed?
+            end
+          end
         rescue IOError, SystemCallError
           break if socket.closed?
         end
@@ -126,13 +157,16 @@ module Harness
       # @return [Response, nil] nil when the request is not one of them
       def lan_route(request)
         case [request.method, request.path]
-        when ["GET", "/api/lan"] then Response.json(@lan ? @lan.to_json_hash : { "on" => false })
+        when ["GET", "/api/lan"]
+          cur = @lan_mutex.synchronize { @lan }
+          Response.json(cur ? cur.to_json_hash : { "on" => false })
         when ["POST", "/api/lan/start"] then start_lan(request)
         when ["POST", "/api/lan/code"]
-          return Response.error(409, "LAN mode is off") unless @lan&.on?
+          cur = @lan_mutex.synchronize { @lan }
+          return Response.error(409, "LAN mode is off") unless cur&.on?
 
-          @lan.new_code
-          Response.json(@lan.to_json_hash)
+          cur.new_code
+          Response.json(cur.to_json_hash)
         when ["POST", "/api/lan/stop"]
           stop_lan
           Response.json({ "on" => false })
@@ -167,12 +201,13 @@ module Harness
       # A request that came in on the LAN address.
       # @return [Response]
       def lan_respond(request)
-        return Response.error(403, "LAN mode is off") unless @lan&.on?
-        return Response.error(421, "unknown host") unless request.headers["host"].to_s.downcase == "#{@lan.ip}:#{@port}"
+        cur = @lan_mutex.synchronize { @lan }
+        return Response.error(403, "LAN mode is off") unless cur&.on?
+        return Response.error(421, "unknown host") unless request.headers["host"].to_s.downcase == "#{cur.ip}:#{@port}"
         return Response.error(405, "method not allowed") unless %w[GET POST].include?(request.method)
-        return pair(request) if request.method == "POST" && request.path == "/api/lan/pair"
+        return pair(request, cur) if request.method == "POST" && request.path == "/api/lan/pair"
 
-        paired = @lan.paired?(request.headers["cookie"])
+        paired = cur.paired?(request.headers["cookie"])
         if request.method == "GET"
           return pairing_page if !paired && request.path == "/"
           return static("pair.js", "text/javascript; charset=utf-8") if request.path == "/pair.js"
@@ -184,7 +219,7 @@ module Harness
         end
         return Response.error(401, "pair this device first") unless paired
         return Response.error(403, "missing or wrong token") unless token_ok?(request.headers["x-harness-token"])
-        return Response.error(403, "cross-origin request") unless request.headers["origin"].to_s.downcase == "http://#{@lan.ip}:#{@port}"
+        return Response.error(403, "cross-origin request") unless request.headers["origin"].to_s.downcase == "http://#{cur.ip}:#{@port}"
         return Response.error(400, "expected a JSON body") unless request.headers["content-type"].to_s.start_with?("application/json")
         return Response.error(403, "only on the computer running the harness") unless LAN_POST.any? { |re| re.match?(request.path) }
         # Chat on a paired device talks; it does not read the computer's project files.
@@ -195,12 +230,12 @@ module Harness
 
       # POST /api/lan/pair {"code": "123456"} from the pairing page: same Origin and a JSON body; no token yet.
       # @return [Response]
-      def pair(request)
-        return Response.error(403, "cross-origin request") unless request.headers["origin"].to_s.downcase == "http://#{@lan.ip}:#{@port}"
+      def pair(request, cur)
+        return Response.error(403, "cross-origin request") unless request.headers["origin"].to_s.downcase == "http://#{cur.ip}:#{@port}"
         return Response.error(400, "expected a JSON body") unless request.headers["content-type"].to_s.start_with?("application/json")
 
         data = request.json
-        session = @lan.pair(data.is_a?(Hash) ? data["code"] : nil)
+        session = cur.pair(data.is_a?(Hash) ? data["code"] : nil)
         r = Response.json({ "paired" => true })
         cookie = "#{Lan::COOKIE}=#{session}; Path=/; HttpOnly; SameSite=Strict"
         Response.new(status: r.status, headers: r.headers.merge("Set-Cookie" => cookie), body: r.body, stream: nil)
@@ -209,7 +244,10 @@ module Harness
       end
 
       def pairing_page
-        static("pair.html", "text/html; charset=utf-8")
+        mode = @app.respond_to?(:appearance_mode) ? @app.appearance_mode : "system"
+        html = File.read(File.join(PUBLIC, "pair.html"), encoding: "UTF-8").sub("{{MODE}}", mode)
+        Response.new(status: 200, headers: { "Content-Type" => "text/html; charset=utf-8", "Cache-Control" => "no-cache" },
+                     body: html, stream: nil)
       end
 
       def static(file, type)
@@ -218,12 +256,19 @@ module Harness
       end
 
       def stop_lan
-        @lan&.stop
-        @lan_server.close if @lan_server && !@lan_server.closed?
+        loop_thread = nil
+        @lan_mutex.synchronize do
+          @lan&.stop
+          @lan_server.close if @lan_server && !@lan_server.closed?
+          @lan_server = nil
+          loop_thread = @lan_loop
+          @lan_loop = nil
+        end
+        loop_thread&.join(2)
       end
 
       # @return [Array<String>]
-      def origins = ["#{HOST}:#{@port}", "localhost:#{@port}"]
+      def origins = ["#{HOST}:#{@port}", "localhost:#{@port}", "[::1]:#{@port}"]
 
       def allowed_host?(host) = origins.include?(host.to_s.downcase)
 

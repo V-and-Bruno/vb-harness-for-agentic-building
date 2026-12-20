@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # DESIGN.md 7: the bundle is filled in priority order and trimmed from the lowest priority up.
@@ -76,6 +76,20 @@ class GatherTest < Minitest::Test
     roomy = build(100_000)
     tight = build(roomy.tokens, reserved: ["x" * 300])
     refute_empty tight.omitted
+  end
+
+  def test_reserved_overflow_raises_task_too_large
+    err = assert_raises(Harness::TaskTooLargeError) { build(200, reserved: ["x" * 900]) }
+    assert_match(/plus ~\d+ reserved/, err.message)
+  end
+
+  def test_summarizer_not_called_when_remaining_budget_is_too_small
+    b_no_sum = G.build(task: @task, root: @root, budget: 100_000, protected: MF::PROTECTED, task_text: "T1: Round prices",
+                       done: [], map: @map, summarize: nil)
+    calls = 0
+    G.build(task: @task, root: @root, budget: b_no_sum.tokens + 5, protected: MF::PROTECTED, task_text: "T1: Round prices",
+            done: [], map: @map, summarize: ->(_p, _c) { calls += 1; "Summary." })
+    assert_equal 0, calls
   end
 
   def test_a_task_whose_own_files_do_not_fit_is_too_large

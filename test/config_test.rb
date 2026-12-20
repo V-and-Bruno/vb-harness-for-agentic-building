@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "test_helper"
@@ -107,5 +107,97 @@ class ConfigTest < Minitest::Test
     assert_match(/\Astacks.astro.gates.lint.parser: expected one of/,
                  error({ "profiles" => { "default" => BASE },
                          "stacks" => { "astro" => { "gates" => { "lint" => { "argv" => ["x"], "parser" => "pylint" } } } } }))
+  end
+
+  def test_url_thinking_effort_empty_env_figma_token_cycles_and_projects
+    assert_match(/baseUrl/, error({ "profiles" => { "default" => { "baseUrl" => "http://127.0.0.1:8080/v1 bad" } } }))
+    assert_match(/baseUrl/, error({ "profiles" => { "default" => { "baseUrl" => "http://127.0.0.1:99999/v1" } } }))
+    assert_match(/thinking.effort/, error({ "profiles" => { "default" => BASE.merge("thinking" => { "effort" => "ultra" }) } }))
+
+    env = { "HARNESS_DEFAULT_BASE_URL" => "", "HARNESS_DEFAULT_MODEL" => "" }
+    p = parse({ "profiles" => { "default" => BASE.merge("model" => "kept") } }, env: env).profiles["default"]
+    assert_equal ["http://127.0.0.1:8080/v1", "kept"], [p.base_url, p.model]
+
+    msg = error({ "profiles" => { "default" => BASE }, "figmaTokenEnv" => "figd-secret-value" })
+    refute_includes msg, "figd-secret-value"
+    assert_includes msg, "not the token itself"
+
+    assert_match(/fallback cycle/, error({ "profiles" => { "a" => BASE.merge("fallback" => "b"), "b" => BASE.merge("fallback" => "a") } }))
+
+    abs = File.expand_path("repo")
+    assert_match(/duplicate project name/, error({ "profiles" => { "default" => BASE },
+                                                   "projects" => [{ "name" => "p1", "path" => abs }, { "name" => "p1", "path" => abs }] }))
+    assert_match(/absolute path/, error({ "profiles" => { "default" => BASE },
+                                          "projects" => [{ "name" => "p1", "path" => "relative/path" }] }))
+  end
+
+  def test_modes_defaults_and_primary_profile
+    assert_equal "balanced", Harness::Modes.current({ "review" => "light" })
+    assert_equal "quick", Harness::Modes.current({ "review" => "off", "maxFixRounds" => 2 })
+    assert_nil Harness::Modes.current({})
+    cfg = { "profiles" => { "main" => BASE, "big" => BASE }, "roles" => { "implementer" => "main" } }
+    Harness::Modes.assign_second(cfg, "big")
+    assert_equal "big", Harness::Modes.second(cfg)
+    assert_equal "big", cfg["roles"]["tester"]
+    Harness::Modes.assign_second(cfg, nil)
+    assert_nil Harness::Modes.second(cfg)
+    assert_equal "main", cfg["roles"]["tester"]
+  end
+
+  def test_providers_detect_setup_and_actions_fixes
+    # Detect strips trailing slashes, rejects HTML 200, respects OLLAMA_HOST.
+    fake_http = Object.new
+    seen_urls = []
+    fake_http.define_singleton_method(:get) do |url, **_kw|
+      seen_urls << url
+      if url.include?("/api/tags")
+        Harness::Model::Http::Response.new(status: 200, body: "<html>hi</html>", json: nil)
+      else
+        Harness::Model::Http::Response.new(status: 200, body: "<html>nope</html>", json: nil)
+      end
+    end
+    found = Harness::Providers::Detect.local(http: fake_http, env: { "OLLAMA_HOST" => "127.0.0.1:11435/" }, clis: { "lms" => ["lms"], "ollama" => ["ollama"] },
+                                             urls: { "lmstudio" => "http://127.0.0.1:1234/v1///", "local" => "http://127.0.0.1:8080/v1/" })
+    refute found[0].up
+    refute found[1].up
+    refute found[2].up
+    assert_includes seen_urls, "http://127.0.0.1:1234/v1/models"
+    assert_includes seen_urls, "http://127.0.0.1:11435/api/tags"
+    assert_includes seen_urls, "http://127.0.0.1:8080/v1/models"
+
+    # Setup resets probe fields on model/URL change, guards second overwriting implementer, rejects corrupt JSON.
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "config.json")
+      Harness::Providers::Setup.use(path: path, name: "my_local", base_url: "http://127.0.0.1:8080/v1///", model: "m1")
+      cfg = JSON.parse(File.read(path))
+      assert_equal "http://127.0.0.1:8080/v1", cfg["profiles"]["my_local"]["baseUrl"]
+      cfg["profiles"]["my_local"]["contextTokens"] = 32_768
+      cfg["profiles"]["my_local"]["thinking"]["control"] = "reasoning_effort"
+      File.write(path, JSON.generate(cfg))
+      Harness::Providers::Setup.use(path: path, name: "my_local", base_url: "http://127.0.0.1:8080/v1", model: "m2")
+      updated = JSON.parse(File.read(path))["profiles"]["my_local"]
+      assert_equal "probe", updated["contextTokens"]
+      assert_equal "probe", updated["thinking"]["control"]
+
+      planning_path = File.join(dir, "planning.json")
+      Harness::Providers::Setup.use(path: planning_path, name: "planning", base_url: "http://127.0.0.1:8080/v1", model: "m1")
+      assert_raises(Harness::ParseError) do
+        Harness::Providers::Setup.use(path: planning_path, name: "planning", base_url: "http://127.0.0.1:8080/v1", model: "m2", second: true)
+      end
+
+      corrupt = File.join(dir, "bad.json")
+      File.write(corrupt, "{bad")
+      assert_raises(Harness::ParseError) { Harness::Providers::Setup.update(path: corrupt, mode: "quick") }
+    end
+
+    # Actions.lms_models handles [WARN] prefix and Windows backslashes; child_env preserves proxy/TLS/home vars.
+    assert_equal ["vendor/model"], Harness::Providers::Actions.lms_models("[WARN] notice\n[{\"type\":\"llm\",\"path\":\"vendor\\\\model\"}]")
+    env = Harness::Providers::Actions.child_env({ "PATH" => "/bin", "HTTPS_PROXY" => "http://proxy", "SSL_CERT_FILE" => "/cert",
+                                                  "HOMEDRIVE" => "C:", "HOMEPATH" => "\\Users\\x", "OPENAI_API_KEY" => "secret" })
+    assert_equal "http://proxy", env["HTTPS_PROXY"]
+    assert_equal "/cert", env["SSL_CERT_FILE"]
+    assert_equal "C:", env["HOMEDRIVE"]
+    assert_equal "\\Users\\x", env["HOMEPATH"]
+    refute env.key?("OPENAI_API_KEY")
   end
 end

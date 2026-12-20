@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "errors"
@@ -35,7 +35,7 @@ module Harness
     # @return [String]
     # @raise [ParseError]
     def str!(value, path)
-      fail!(path, "non-empty string", value) unless value.is_a?(String) && !value.strip.empty?
+      fail!(path, "non-empty string", value) unless value.is_a?(String) && value.valid_encoding? && !value.strip.empty?
       value
     end
 
@@ -76,7 +76,9 @@ module Harness
       extra = hash.keys.reject { |k| allowed.include?(k) || k.to_s.start_with?("_") }
       return if extra.empty?
 
-      raise ParseError, "#{join(path, extra.first)}: unknown key (allowed: #{allowed.join(', ')})"
+      names = extra.map { |k| join(path, k) }.join(", ")
+      label = extra.size == 1 ? "unknown key" : "unknown keys"
+      raise ParseError, "#{names}: #{label} (allowed: #{allowed.join(', ')})"
     end
 
     # @param path [String]

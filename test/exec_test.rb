@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "test_helper"
@@ -135,5 +135,15 @@ echo ONE=[%~1] TWO=[%~2]
       assert_equal "ONE=[a b] TWO=[c]", r.stdout.strip
       assert_equal ["hello", "a b", "c"], r.argv, "the result shows the argv as given"
     end
+  end
+
+  def test_background_handles_non_ascii_output
+    bg = Harness::Exec.start([RbConfig.ruby, "-e", "$stdout.sync = true; puts \"\\u279c ready\""], chdir: Dir.tmpdir, env: TestSupport.child_env)
+    deadline = Time.now + 5
+    sleep 0.05 while bg.alive? && Time.now < deadline
+    sleep 0.1
+    assert_includes bg.output, "ready"
+  ensure
+    bg&.stop
   end
 end

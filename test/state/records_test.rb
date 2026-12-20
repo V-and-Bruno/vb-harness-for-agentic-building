@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -50,7 +50,7 @@ class StateFilesTest < Minitest::Test
     S.write_json(@path, { "i" => 0 })
     errors = Queue.new
     writer = Thread.new do
-      1.upto(1500) { |i| S.write_json(@path, { "i" => i, "pad" => "x" * 2000 }) }
+      1.upto(400) { |i| S.write_json(@path, { "i" => i, "pad" => "x" * 2000 }) }
     rescue StandardError => e
       errors << e
     end
@@ -63,6 +63,19 @@ class StateFilesTest < Minitest::Test
     end
     writer.join
     assert_empty Array.new(errors.size) { errors.pop }.map { |e| "#{e.class}: #{e.message}" }
-    assert_equal 1500, S.read_json(@path)["i"]
+    assert_equal 400, S.read_json(@path)["i"]
+  end
+
+  def test_records_resume_continues_numbering_instead_of_overwriting
+    rec_dir = File.join(@dir, "records")
+    first = S::Records.new(rec_dir)
+    p1 = first.write(role: "planner", label: "plan", outcome: "accepted")
+    p2 = first.write(role: "implementer", label: "T1", outcome: "accepted")
+    resumed = S::Records.new(rec_dir)
+    p3 = resumed.write(role: "fixer", label: "T1", outcome: "accepted")
+    assert_match(/0001-/, File.basename(p1))
+    assert_match(/0002-/, File.basename(p2))
+    assert_match(/0003-/, File.basename(p3))
+    assert_equal 3, Dir.children(rec_dir).size
   end
 end

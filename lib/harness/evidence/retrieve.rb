@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "local_docs"
@@ -44,7 +44,7 @@ module Harness
 
         notes = []
         out = []
-        hits = @docs ? @docs.search(q, 6).select { |h| h.matched >= MIN_MATCHED } : []
+        hits = @docs ? @docs.search(q, 6, min_matched: MIN_MATCHED) : []
         notes << "local docs checkout unavailable" unless @docs
         repo_major = @framework&.known ? @framework.major : nil
         local_major = @docs&.major
@@ -69,6 +69,18 @@ module Harness
       # @return [Record, nil]
       def get(id)
         @ledger.find { |r| r.id == id }
+      end
+
+      # Clear the evidence ledger so a new task/reviewer starts clean.
+      # @return [void]
+      def reset_ledger!
+        @ledger = []
+      end
+
+      # Return a new retriever with an empty ledger sharing the same docs index.
+      # @return [Retriever]
+      def fresh
+        self.class.new(framework: @framework, local_docs: @docs, site_url: @site_url)
       end
 
       # @param query [Object]
@@ -99,11 +111,30 @@ module Harness
         url = @site_url && "#{@site_url}/#{d['slug']}/#{d['anchor'].empty? ? '' : "##{d['anchor']}"}"
         rec = Record.new(id: "E#{@ledger.size + 1}", source_type: "official-docs",
                          ref: "#{LocalDocs::CONTENT}/#{d['path']}#L#{d['lineStart']}-L#{d['lineEnd']}", url: url,
-                         section: d["heading"], excerpt: d["text"][0, EXCERPT],
+                         section: d["heading"], excerpt: excerpt_for(d["text"], query),
                          docs_version: "#{@docs.documents_up_to} (checkout #{@docs.commit.to_s[0, 9]})", major: @docs.major,
                          version_matched: matched, label: label, query: query)
         @ledger << rec
         rec
+      end
+
+      # Window EXCERPT chars around the best matching query term instead of always taking the head.
+      # @return [String]
+      def excerpt_for(text, query)
+        return text[0, EXCERPT] if text.length <= EXCERPT
+
+        terms = TextIndex.tokenize(query).uniq.reject { |t| t.length < 3 }
+        lower = text.downcase
+        best_pos = terms.filter_map { |t| lower.index(t) }.min
+        return text[0, EXCERPT] unless best_pos
+
+        start = [best_pos - (EXCERPT / 4), 0].max
+        if start.positive?
+          nl = text.index("\n", start)
+          start = nl + 1 if nl && nl < best_pos
+        end
+        start = [text.length - EXCERPT, 0].max if start + EXCERPT > text.length
+        text[start, EXCERPT]
       end
     end
   end

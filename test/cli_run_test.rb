@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # harness run --from-plan through the CLI, with the real probe against a fake server.
@@ -226,6 +226,14 @@ class CliRunTest < Minitest::Test
     File.write(request, "Make prices double.")
     _, out, = cli("run", "--repo", @repo, "--request", request, "--config", @config_path, "--json")
     run_id = JSON.parse(out)["run"]
+
+    eof_input = Struct.new(:lines) { def gets = lines.shift }.new([])
+    eof_err = TestSupport::Sink.new
+    eof_code = Harness::CLI.run(["answer", run_id, "--config", @config_path], out: TestSupport::Sink.new, err: eof_err,
+                                                                              env: ENV.to_h.merge(@git_env), input: eof_input)
+    assert_equal 2, eof_code
+    assert_includes eof_err.string, "end of input"
+
     input = Struct.new(:lines) { def gets = lines.shift }.new(["USD\n"])
     err = TestSupport::Sink.new
     code = Harness::CLI.run(["answer", run_id, "--config", @config_path], out: TestSupport::Sink.new, err: err,

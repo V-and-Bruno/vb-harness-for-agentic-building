@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "test_helper"
@@ -44,5 +44,26 @@ class CliTest < Minitest::Test
     code, _out, err = run_cli("--nope")
     assert_equal 2, code
     assert_includes err, "invalid option"
+  end
+
+  def test_version_and_help_exit_immediately_with_trailing_args
+    code, out, = run_cli("--version", "extra")
+    assert_equal 0, code
+    assert_equal Harness::VERSION, out.strip
+    code, out, = run_cli("--help", "extra")
+    assert_equal 0, code
+    assert_includes out, "Usage: harness"
+  end
+
+  def test_inspect_rejects_traversal_and_commands_reject_extra_args_and_eof
+    code, _out, err = run_cli("report", "../../etc/passwd")
+    assert_equal 2, code
+    assert_includes err, "no run"
+    code, _out, err = run_cli("run", "--repo", ".", "--request", "x", "extra")
+    assert_equal 2, code
+    assert_includes err, "unexpected argument"
+    code, _out, err = run_cli("eval", "stray")
+    assert_equal 2, code
+    assert_includes err, "unexpected argument"
   end
 end

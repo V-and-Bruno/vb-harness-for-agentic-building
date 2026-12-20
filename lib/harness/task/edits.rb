@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -172,6 +172,9 @@ module Harness
         raise PathError.new("#{File.basename(full)} is a directory", reason: "edit.outside_worktree") if File.directory?(full)
 
         before = File.file?(full) ? File.binread(full).force_encoding(Encoding::UTF_8) : nil
+        if before && !before.valid_encoding?
+          raise PathError.new("#{File.basename(full)} is not valid UTF-8 text", reason: "edit.invalid_encoding")
+        end
         eol = before&.include?("\r\n") ? "\r\n" : "\n"
         { full: full, before: before, after: before, eol: eol }
       end
@@ -182,7 +185,12 @@ module Harness
       # @return [Rejection, nil]
       def self.stage_create(edit, rel, f, declared_modify, rewrite_max_bytes, own = [])
         if f[:after] && !own.include?(rel)
-          small = f[:before].nil? || f[:before].bytesize < rewrite_max_bytes
+          if f[:before].nil?
+            return Rejection.new(edit: edit, reason: "edit.create_exists",
+                                 message: "#{rel} was already created by an earlier edit (duplicate create in this reply); " \
+                                          "send a single create edit with the final content")
+          end
+          small = f[:before].bytesize < rewrite_max_bytes
           unless small && declared_modify.include?(rel)
             return Rejection.new(edit: edit, reason: "edit.create_exists",
                                  message: "#{rel} already exists; use replace edits (whole-file rewrites are allowed only " \
@@ -240,13 +248,14 @@ module Harness
         end
       end
 
-      # The file lines most similar to the first non-blank line of the search text.
+      # The file lines most similar to the longest (most distinctive) non-blank line of the search text.
       # @param text [String]
       # @param search [String]
       # @param limit [Integer]
       # @return [String] "  12: line" entries
       def self.closest_lines(text, search, limit: 3)
-        wanted = search.lines.map(&:strip).find { |l| !l.empty? } || ""
+        non_blank = search.lines.map(&:strip).reject(&:empty?)
+        wanted = non_blank.each_with_index.max_by { |l, i| [l.length, -i] }&.first || ""
         scored = text.lines.each_with_index.map { |line, i| [similarity(wanted, line.strip), i + 1, line.rstrip] }
         best = scored.select { |s, _, _| s.positive? }.max_by(limit) { |s, n, _| [s, -n] }
         return "  (no similar lines)" if best.empty?

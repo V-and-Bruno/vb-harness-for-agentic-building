@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # dependencyDirs: git-ignored folders (node_modules) are mirrored into each worktree so gates can run there.
@@ -33,6 +33,12 @@ class MirrorTest < Minitest::Test
     assert_equal "run()", File.read(File.join(to, "astro", "bin", "astro.mjs"))
     assert_nil Harness::Repo::Mirror.link(from, to), "an existing folder is never overwritten"
     assert_nil Harness::Repo::Mirror.link(File.join(@tmp, "missing"), File.join(@tmp, "x"))
+
+    partial = File.join(@tmp, "partial", "node_modules")
+    FileUtils.mkdir_p(partial)
+    repaired = Harness::Repo::Mirror.link(from, partial)
+    assert_equal [2, []], [repaired.files, repaired.skipped], "an empty target directory is repaired"
+    assert_equal "run()", File.read(File.join(partial, "astro", "bin", "astro.mjs"))
   end
 
   def test_intake_mirrors_the_stacks_dependency_dirs

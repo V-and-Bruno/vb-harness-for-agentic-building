@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Ported from REVIEWER test/diff.test.js and test/findings.test.js.
@@ -18,7 +18,7 @@ class DiffFindingsTest < Minitest::Test
     assert_equal({ "package-lock.json" => "lockfile", "public/logo.png" => "binary" }, p.skipped.to_h)
     assert_includes p.chunks.first.text, "### FILE: app/models/user.rb"
     assert_includes p.chunks.first.text, %(    3 +    first_name + " " + last_name)
-    assert_includes p.chunks.first.text, %(      -    "\#{first_name} \#{last_name}")
+    assert_includes p.chunks.first.text, %(    3 -    "\#{first_name} \#{last_name}")
   end
 
   def test_large_files_are_truncated_with_a_marker
@@ -91,5 +91,39 @@ class DiffFindingsTest < Minitest::Test
          good.with(line: 6, problem: "Something else entirely about admins", evidence: "admin", found_by: ["discovery-2"])]
     merged = Findings.reconcile(a, b)
     assert_equal [%w[discovery-1 discovery-2], ["discovery-2"]], merged.map(&:found_by)
+  end
+
+  def test_diff_hunk_counts_renames_and_minification_heuristic
+    diff = <<~DIFF
+      diff --git a/old.rb b/new.rb
+      rename from old.rb
+      rename to new.rb
+      --- a/old.rb
+      +++ b/new.rb
+      @@ -1,3 +1,3 @@
+       line1
+      -diff --git a/fake b/fake
+      +diff --git a/real b/real
+
+      diff --git a/single_long.ts b/single_long.ts
+      --- a/single_long.ts
+      +++ b/single_long.ts
+      @@ -1,10 +1,10 @@
+      #{Array.new(9) { " const a = 1;" }.join("\n")}
+      +const url = "#{'x' * 1200}";
+    DIFF
+    files = Diff.parse(diff)
+    assert_equal %w[new.rb single_long.ts], files.map(&:path)
+    assert_equal "old.rb", files.first.old_path
+    assert_nil Diff.skip_reason(files.last), "one long line in a normal file is not minified"
+  end
+
+  def test_evidence_requires_full_line_or_20_chars_and_stays_in_hunk
+    good = RF.finding
+    _, rejected = Findings.validate([good.with(evidence: "first_name +")], RF.files)
+    assert_equal ["evidence not found in diff"], rejected.map(&:reason)
+    two_hunks = Diff.parse("diff --git a/a.rb b/a.rb\n--- a/a.rb\n+++ b/a.rb\n@@ -1,0 +1,1 @@\n+first_unique_line_alpha\n@@ -50,0 +50,1 @@\n+second_unique_line_beta\n")
+    _, cross = Findings.validate([good.with(file: "a.rb", line: 1, evidence: "first_unique_line_alpha\nsecond_unique_line_beta")], two_hunks)
+    assert_equal ["evidence not found in diff"], cross.map(&:reason), "multi-line evidence cannot span hunk headers"
   end
 end

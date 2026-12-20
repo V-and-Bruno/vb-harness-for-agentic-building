@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 module Harness
@@ -21,15 +21,25 @@ module Harness
 
       # @param max [Integer] agent.maxRecoveries
       # @param stronger [Boolean] whether the rescuer role is a different profile from the implementer
-      def initialize(max:, stronger:)
-        @rungs = [FRESH, NARROW, *(stronger ? [STRONGER] : [])].first(max)
+      # @param touched [Boolean] whether the prior attempt already touched files (runs checks on FRESH)
+      def initialize(max:, stronger:, touched: false)
+        @touched = touched
+        base = if max == 2 && stronger then [FRESH, STRONGER]
+               else [FRESH, NARROW, *(stronger ? [STRONGER] : [])]
+               end
+        @rungs = base.first(max)
         @used = []
       end
 
+      # @param touched [Boolean, nil] override whether prior attempt touched files
       # @return [Rung, nil] the next try, or nil when none is left
-      def next
+      def next(touched: nil)
         rung = @rungs.shift
-        @used << rung.name if rung
+        return nil unless rung
+
+        use_checks = touched.nil? ? @touched : touched
+        rung = rung.with(checks: true) if rung == FRESH && use_checks
+        @used << rung.name
         rung
       end
     end

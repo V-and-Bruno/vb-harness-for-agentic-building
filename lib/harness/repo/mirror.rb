@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -20,10 +20,13 @@ module Harness
 
       # @param from [String] the folder in the user's repository
       # @param to [String] the same folder in the worktree
-      # @return [Result, nil] nil when there is nothing to mirror or the target exists
+      # @return [Result, nil] nil when there is nothing to mirror or the target already looks complete
       def self.link(from, to)
         return nil unless File.directory?(from) && !File.symlink?(from)
-        return nil if File.exist?(to)
+
+        if File.exist?(to)
+          return nil unless File.directory?(to) && !File.symlink?(to) && incomplete?(from, to)
+        end
 
         base = File.expand_path(from)
         files = 0
@@ -34,11 +37,15 @@ module Harness
           dest = rel.empty? ? to : File.join(to, rel)
           begin
             if File.symlink?(path)
+              next if File.exist?(dest) || File.symlink?(dest)
+
               relink(path, dest)
               files += 1
             elsif File.directory?(path)
               FileUtils.mkdir_p(dest)
             elsif File.file?(path)
+              next if File.exist?(dest) || File.symlink?(dest)
+
               hard_link(path, dest)
               files += 1
             end
@@ -48,6 +55,18 @@ module Harness
         end
         Result.new(files: files, skipped: skipped)
       end
+
+      # Fast top-level check for an empty or partially mirrored directory.
+      # @return [Boolean]
+      def self.incomplete?(from, to)
+        return true if Dir.empty?(to)
+
+        expected = Dir.children(from) - CACHES
+        !(expected - Dir.children(to)).empty?
+      rescue SystemCallError
+        false
+      end
+      private_class_method :incomplete?
 
       # @return [void]
       def self.hard_link(path, dest)

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Hard invariants (DESIGN.md section 1). Never weaken or delete these tests; if one blocks
@@ -36,7 +36,7 @@ class GuardrailsTest < Minitest::Test
   end
 
   def walk_files
-    skip_re = %r{\A(?:\.git|runs|logs|\.cache|chats)/|\Aconfig\.json\z}
+    skip_re = %r{\A(?:\.git|runs|logs|\.cache|chats|eval-out|workspaces|projects|demo)/|\A(?:config|appearance)\.json\z}
     Dir.glob("**/*", File::FNM_DOTMATCH, base: ROOT).select { |f| File.file?(File.join(ROOT, f)) }.grep_v(skip_re)
   end
 
@@ -78,7 +78,7 @@ class GuardrailsTest < Minitest::Test
     samples = [
       "out = `ls`", "x = %x(ls)", "system(\"ls\")", "system \"ls -la\"", "Kernel.system(cmd)",
       "exec(\"ls\")", "spawn(cmd)", "Process.spawn(\"ls\")", "IO.popen(cmd)", "Open3.capture2(cmd)",
-      "open(\"|ls\")", "IO.read(\"|ls\")", "pid = fork { }"
+      "open(\"|ls\")", "IO.read(\"|ls\")", "File.read(\"|ls\")", "\"\#{system('id')}\"", "pid = fork { }"
     ]
     samples.each { |s| refute_empty Scan.shell_hits("#{s}\n", "lib/x.rb"), "missed: #{s}" }
     clean = "msgs = Messages.new(system: \"You review code.\", user: u)\nrole = \"system\"\nExec.run(argv)\n"
@@ -403,7 +403,7 @@ class GuardrailsTest < Minitest::Test
   # --- I13: nothing personal or secret in committed files ---
 
   def test_i13_no_home_paths_or_secrets_in_committed_files
-    hits = committable_files.flat_map { |f| Scan.leak_hits(read(f), f) }
+    hits = committable_files.flat_map { |f| Scan.leak_hits_bytes(File.binread(File.join(ROOT, f)), f) }
     assert_empty hits, "I13: personal paths or secrets:\n#{report(hits)}"
   end
 
@@ -436,7 +436,8 @@ class GuardrailsTest < Minitest::Test
   end
 
   def test_i14_requires_are_on_the_allowlist
-    hits = Scan.files_in(ROOT, %w[lib exe bin test]).flat_map { |f| Scan.require_hits(read(f), f) }
+    files = Scan.files_in(ROOT, %w[lib exe bin test eval]) + Dir.glob("*.gemspec", base: ROOT).sort
+    hits = files.flat_map { |f| Scan.require_hits(read(f), f) }
     assert_empty hits, "I14: requires outside the allowlist:\n#{report(hits)}"
   end
 
@@ -453,7 +454,7 @@ class GuardrailsTest < Minitest::Test
     missing = files.reject do |f|
       head = read(f).lines.first(5).join
       head.include?("# frozen_string_literal: true") &&
-        head.include?("# SPDX-License-Identifier: Apache-2.0") &&
+        head.include?("# SPDX-License-Identifier: LicenseRef-MITNC-1.0") &&
         head.include?("# Copyright 2026 V and Bruno LLC")
     end
     assert_empty missing, "files without the header from DESIGN.md section 16:\n#{missing.join("\n")}"

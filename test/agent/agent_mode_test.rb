@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Agent mode end to end against a scripted model that calls tools: the task agent investigates, edits, runs the
@@ -214,7 +214,10 @@ class AgentModeTest < Minitest::Test
     plain = [["fresh start", :implementer], ["narrower task", :implementer]]
     assert_equal plain, names.call(Harness::Agent::Ladder.new(max: 3, stronger: false))
     assert_equal plain + [["stronger model", :rescuer]], names.call(Harness::Agent::Ladder.new(max: 3, stronger: true))
+    assert_equal [["fresh start", :implementer], ["stronger model", :rescuer]], names.call(Harness::Agent::Ladder.new(max: 2, stronger: true))
     assert_equal plain.first(1), names.call(Harness::Agent::Ladder.new(max: 1, stronger: true))
+    assert Harness::Agent::Ladder.new(max: 1, stronger: false, touched: true).next.checks
+    assert Harness::Agent::Ladder.new(max: 1, stronger: false).next(touched: true).checks
   end
 
   TESTER = "You write acceptance tests"

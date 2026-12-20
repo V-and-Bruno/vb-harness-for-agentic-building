@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -80,17 +80,27 @@ class WorktreeTest < Minitest::Test
     refute File.exist?(File.join(wt.root, "src/new/c.ts"))
     refute File.exist?(File.join(wt.root, "dist/out.js"))
     refute wt.dirty?
+
+    File.write(File.join(wt.root, "src/a.ts"), "staged change")
+    @git.run(%w[add -A], chdir: wt.root)
+    wt.revert!
+    assert_equal "export const a = 1;\n", File.read(File.join(wt.root, "src/a.ts"))
+    refute wt.dirty?, "staged changes are unstaged and reverted"
   end
 
   def test_patch_contains_tracked_changes_and_new_files
     wt = create
     File.write(File.join(wt.root, "src/a.ts"), "export const a = 2;\n")
     File.write(File.join(wt.root, "src/new file.ts"), "export const n = 3;\n")
+    File.write(File.join(wt.root, "src/no_nl.ts"), "no newline")
+    File.binwrite(File.join(wt.root, "src/bin.dat"), "a\0b")
     patch = wt.patch
     assert_includes patch, "-export const a = 1;"
     assert_includes patch, "+export const a = 2;"
     assert_includes patch, "+export const n = 3;"
     assert_includes patch, "new file mode"
+    assert_includes patch, "\\ No newline at end of file"
+    assert_includes patch, "Binary files /dev/null and b/src/bin.dat differ"
   end
 
   def test_remove_deletes_the_directory_but_keeps_the_branch
@@ -127,7 +137,8 @@ class WorktreeTest < Minitest::Test
   end
 
   def test_git_allowlist
-    allowed = [%w[status --porcelain], %w[diff HEAD], %w[add -A], ["commit", "--no-verify", "-m", "msg"], %w[checkout -- .],
+    allowed = [%w[status --porcelain], %w[diff HEAD], %w[add -A], ["commit", "--no-verify", "-m", "msg"],
+               ["commit", "--no-verify", "--no-gpg-sign", "-m", "msg"], %w[reset -q HEAD --], %w[checkout -- .],
                %w[clean -fd], %w[rev-parse HEAD], %w[log --oneline], %w[worktree add -b harness/r1 /path/to/wt HEAD],
                %w[worktree remove --force /path/to/wt]]
     refused = [%w[push origin main], %w[fetch], %w[pull], %w[reset --hard], %w[checkout main], %w[clean -fdx],

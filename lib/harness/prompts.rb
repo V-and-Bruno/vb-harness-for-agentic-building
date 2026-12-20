@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "erb"
@@ -13,6 +13,9 @@ module Harness
     DIR = File.expand_path("../../prompts", __dir__)
     NAME = /\A[a-z][a-z0-9_]{0,40}\z/
 
+    @cache = {}
+    @mutex = Mutex.new
+
     # @param name [String] template name without extension, e.g. "implement_system"
     # @param locals [Hash{Symbol=>Object}]
     # @return [String]
@@ -23,7 +26,18 @@ module Harness
       path = File.join(DIR, "#{name}.md.erb")
       raise ArgumentError, "no prompt template #{name}" unless File.file?(path)
 
-      ERB.new(File.read(path, encoding: "UTF-8"), trim_mode: "-").result_with_hash(locals).strip
+      mtime = File.mtime(path)
+      erb = @mutex.synchronize do
+        entry = @cache[path]
+        if entry && entry[0] == mtime
+          entry[1]
+        else
+          compiled = ERB.new(File.read(path, encoding: "UTF-8"), trim_mode: "-")
+          @cache[path] = [mtime, compiled]
+          compiled
+        end
+      end
+      erb.result_with_hash(locals).strip
     end
   end
 end

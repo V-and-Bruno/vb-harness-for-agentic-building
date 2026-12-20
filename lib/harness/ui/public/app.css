@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: Apache-2.0 */
+/* SPDX-License-Identifier: LicenseRef-MITNC-1.0 */
 /* Copyright 2026 V and Bruno LLC */
 /* The harness app's own styles: calm colours that carry meaning, Inter, soft corners (docs/decisions.md). */
 
@@ -121,6 +121,7 @@ svg.i.sm { width: 15px; height: 15px; }
 .faint { color: var(--faint); }
 .grow { flex: 1; min-width: 0; }
 .mono { font-family: var(--mono); font-size: 13px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 /* buttons, inputs */
 .btn {
@@ -336,6 +337,11 @@ details.thinking .th-body { white-space: pre-wrap; overflow-wrap: anywhere; marg
 .composer:focus-within {
   border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent), var(--shadow);
+}
+.composer.is-dragover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--surface), var(--accent) 6%);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent), var(--shadow);
 }
 .composer textarea {
   display: block; width: 100%; border: 0; background: transparent; color: var(--text); font: inherit;
@@ -956,5 +962,11 @@ a.help-link svg { color: var(--faint); flex: none; }
   .ll-run .ll-cell:not([data-hole]) { animation-delay: 0ms !important; animation-duration: 1400ms !important; }
   .ll-mark { transform: none; }
 }
+
+.preview-list { display: flex; flex-direction: column; gap: 8px; }
+.preview-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-sidebar); flex-wrap: wrap; }
+.preview-row .grow { min-width: 0; }
+.preview-row .name { font-weight: 500; font-size: 13.5px; overflow-wrap: anywhere; }
+.lan-ip-select { min-width: 140px; }
 
 @media (max-width: 760px) { .keys, .help-grid { grid-template-columns: 1fr; } .key-row:nth-last-child(2) { border-bottom: 1px solid var(--border); } }

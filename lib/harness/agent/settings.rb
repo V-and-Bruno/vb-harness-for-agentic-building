@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../errors"
@@ -59,19 +59,28 @@ module Harness
         h = Parse.hash!(raw, path)
         Parse.known_keys!(h, COMMAND_KEYS, path)
         argv = Parse.strings!(h["argv"], "#{path}.argv")
-        raise ParseError, "#{path}.argv: at least the program" if argv.empty?
+        raise ParseError, "#{path}.argv: at least the program" if argv.empty? || argv.first.strip.empty?
 
         params = Parse.hash!(h.fetch("params", {}), "#{path}.params").to_h do |p, kind|
           raise ParseError, "#{path}.params.#{p}: a name of lowercase letters, digits and _" unless p.match?(NAME)
 
           [p, Parse.enum!(kind, "#{path}.params.#{p}", PARAM_KINDS)]
         end
+        if argv.first.include?("{") || argv.first.include?("}")
+          raise ParseError, "#{path}.argv: the program cannot be a parameter"
+        end
+        argv.each_with_index do |a, i|
+          next unless a.match?(/\{[a-z][a-z0-9_]*\}/)
+          next if a.match?(/\A\{[a-z][a-z0-9_]*\}\z/)
+
+          raise ParseError, "#{path}.argv[#{i}]: parameter placeholders must be whole {name} arguments, got #{a.inspect}"
+        end
         holes = argv.filter_map { |a| a[/\A\{([a-z][a-z0-9_]*)\}\z/, 1] }
         unknown = holes - params.keys
         raise ParseError, "#{path}.argv: {#{unknown.first}} is not declared in params" unless unknown.empty?
-        if argv.first.include?("{")
-          raise ParseError, "#{path}.argv: the program cannot be a parameter"
-        end
+
+        unused = params.keys - holes
+        raise ParseError, "#{path}.params: #{unused.first} is declared but never used in argv" unless unused.empty?
 
         Command.new(name: name, description: Parse.str!(h.fetch("description", name), "#{path}.description"), argv: argv.freeze,
                     params: params.freeze, timeout_sec: Parse.int!(h.fetch("timeoutSec", 300), "#{path}.timeoutSec", min: 1))

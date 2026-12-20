@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../ascii"
@@ -10,7 +10,12 @@ module Harness
     # variables, the names in config gateEnvAllow, and CI=1. Children run with unsetenv_others, so nothing
     # else reaches them.
     module Env
-      BASE = %w[PATH PATHEXT HOME USERPROFILE SystemRoot COMSPEC TEMP TMP APPDATA LOCALAPPDATA LANG].freeze
+      BASE = %w[
+        PATH PATHEXT HOME USERPROFILE SystemRoot COMSPEC TEMP TMP APPDATA LOCALAPPDATA LANG
+        GEM_HOME GEM_PATH BUNDLE_PATH BUNDLE_APP_CONFIG BUNDLE_GEMFILE VIRTUAL_ENV
+        GOPATH GOROOT GOMODCACHE GOCACHE CARGO_HOME RUSTUP_HOME PLAYWRIGHT_BROWSERS_PATH PNPM_HOME
+        XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME LC_ALL LC_CTYPE SystemDrive ProgramFiles ProgramData
+      ].freeze
       SECRET = /TOKEN|SECRET|KEY|PASSWORD|^GH_|^GITHUB_|^AWS_|^AZURE_|^GOOGLE_|^OPENAI_|^ANTHROPIC_/i
       # Fixed values: CI mode, and npx must never download a missing package on its own (I10).
       FIXED = { "CI" => "1", "npm_config_yes" => "false" }.freeze

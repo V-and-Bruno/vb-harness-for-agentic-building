@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -23,6 +23,8 @@ module Harness
         @dir = dir
         @clock = clock
         @mutex = Mutex.new
+        @index_mutex = Mutex.new
+        @index = {}
       end
 
       # @return [Array<Hash>] id, title and updated, newest first; a chat that started a build also has "run", the id
@@ -30,8 +32,23 @@ module Harness
       def list
         return [] unless File.directory?(@dir)
 
-        Dir.glob(File.join(@dir, "*.json")).filter_map { |f| read_file(f) }
-           .map { |c| summary(c) }.sort_by { |c| c["updated"].to_s }.reverse
+        files = Dir.glob(File.join(@dir, "*.json"))
+        seen = {}
+        summaries = files.filter_map do |f|
+          seen[f] = true
+          summary_for_file(f)
+        end
+        @index_mutex.synchronize { @index.keep_if { |k, _| seen.key?(k) } }
+        summaries.sort_by { |c| c["updated"].to_s }.reverse
+      end
+
+      # Lightweight sidebar summary for one chat (cached by mtime and size).
+      # @param id [String]
+      # @return [Hash, nil]
+      def summary_of(id)
+        return nil unless id.is_a?(String) && id.match?(ID)
+
+        summary_for_file(path(id))
       end
 
       # @param model [Hash, nil] {"profile", "model"}
@@ -109,12 +126,31 @@ module Harness
       # @return [void]
       def delete(id)
         get(id)
-        @mutex.synchronize { File.delete(path(id)) }
+        file = path(id)
+        @mutex.synchronize { File.delete(file) }
+        @index_mutex.synchronize { @index.delete(file) }
       end
 
       private
 
       def path(id) = File.join(@dir, "#{id}.json")
+
+      def summary_for_file(file)
+        st = File.stat(file)
+        sig = [st.mtime, st.size]
+        cached = @index_mutex.synchronize { @index[file] }
+        return cached[:summary].dup if cached && cached[:sig] == sig
+
+        data = read_file(file)
+        return nil unless data
+
+        sum = summary(data)
+        @index_mutex.synchronize { @index[file] = { sig: sig, summary: sum } }
+        sum.dup
+      rescue Errno::ENOENT
+        @index_mutex.synchronize { @index.delete(file) }
+        nil
+      end
 
       # @return [Hash] what the sidebar needs of a chat
       def summary(chat)
@@ -125,7 +161,12 @@ module Harness
       end
 
       def save(chat)
-        State.write_json(path(chat["id"]), chat)
+        file = path(chat["id"])
+        State.write_json(file, chat)
+        st = File.stat(file)
+        @index_mutex.synchronize { @index[file] = { sig: [st.mtime, st.size], summary: summary(chat) } }
+        chat
+      rescue Errno::ENOENT
         chat
       end
 

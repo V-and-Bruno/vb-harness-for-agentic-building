@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -67,8 +67,13 @@ module Harness
       # @param tasks [Array<Task>]
       # @return [Hash{String=>Array<Score>}]
       def call(mappings, tasks)
-        mappings.to_h do |name, over|
-          config = Config.parse(merged(over))
+        mappings.reject { |name, _| name.to_s.start_with?("_") }.to_h do |name, over|
+          raise ParseError, "profile map #{name.inspect}: expected object, got #{over.class}" unless over.is_a?(Hash)
+          unless name.to_s.match?(/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/)
+            raise ParseError, "profile map #{name.inspect}: invalid name (use letters, digits, '.', '_' or '-')"
+          end
+
+          config = Config.parse(merged(over), env: @env)
           [name, tasks.map { |t| score(name, config, t) }]
         end
       end
@@ -114,13 +119,19 @@ module Harness
       # @return [Hash]
       def merged(over)
         cfg = JSON.parse(JSON.generate(@raw))
-        cfg["profiles"] = cfg.fetch("profiles", {}).merge(over.fetch("profiles", {}))
+        base_profiles = cfg.fetch("profiles", {})
+        over_profiles = over.fetch("profiles", {})
+        over_profiles.each do |k, v|
+          base_profiles[k] = base_profiles[k].is_a?(Hash) && v.is_a?(Hash) ? base_profiles[k].merge(v) : v
+        end
+        cfg["profiles"] = base_profiles
         cfg["roles"] = cfg.fetch("roles", {}).merge(over.fetch("roles", {}))
         cfg
       end
 
       # @return [Score]
       def score(mapping, config, task)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         check_commit!(config, task)
         home = File.join(@out, mapping)
         pipeline = @pipeline_for.call(config, home)
@@ -128,8 +139,10 @@ module Harness
         store = State::RunStore.new(runs_dir: File.join(home, "runs"), run_id: result.run_id)
         run = store.read_run
         solved, note = hidden_tests(config, task, run)
-        finish(mapping, task, store, result, solved, [note, rounds.positive? ? "questions answered for it: #{rounds}" : nil].compact.reject(&:empty?).join("; "))
-      rescue ConfigError, GitError, ParseError, ModelUnavailableError, ModelOutputError, ContextOverflowError => e
+        elapsed_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
+        finish(mapping, task, store, result, solved, elapsed_ms,
+               [note, rounds.positive? ? "questions answered for it: #{rounds}" : nil].compact.reject(&:empty?).join("; "))
+      rescue ConfigError, GitError, ParseError, PathError, TaskTooLargeError, KeyError, ModelUnavailableError, ModelOutputError, ContextOverflowError => e
         Score.new(task: task.id, mapping: mapping, status: "error", solved: false, no_fix: false, regressions: 0, findings: 0,
                   claims: 0, fix_rounds: 0, tokens: 0, ms: 0, roles: {}, note: e.message.gsub(/\s+/, " ")[0, 120].gsub("|", "/"))
       end
@@ -172,29 +185,35 @@ module Harness
         end
         env = Gates::Env.build(@env, allow: config.gate_env_allow)
         r = Gates::Runner.new(root: run["worktree"], env: env, max_output: config.limits.max_gate_output_bytes).run(gate, tests: task.hidden)
-        [r.passed?, r.passed? ? "" : "hidden tests #{r.status}"]
+        note = if r.passed? then ""
+               elsif r.status == "skipped" && r.reason then "hidden tests skipped (#{r.reason})"
+               else "hidden tests #{r.status}"
+               end
+        [r.passed?, note]
       ensure
         remove_worktree(config, run) unless @keep
       end
 
       # @return [Score]
-      def finish(mapping, task, store, result, solved, note)
+      def finish(mapping, task, store, result, solved, elapsed_ms, note)
         plan = read_json(store.plan_path, { "tasks" => [] })
         states = Array(plan["tasks"]).map { |t| store.read_task_state(t["id"]) || {} }
         fix = states.sum { |s| s["fixRounds"].to_i }
         integration = read_json(File.join(store.dir, "integration.json"), [])
         reviews = Dir.glob(File.join(store.dir, "tasks", "*", "review.json")) + [store.final_review_path]
-        found, claims = reviews.select { |f| File.file?(f) }.map { |f| JSON.parse(File.read(f)) }.reduce([0, 0]) do |(a, b), r|
+        found, claims = reviews.select { |f| File.file?(f) }.filter_map { |f| read_json(f, nil) }.reduce([0, 0]) do |(a, b), r|
           f = Array(r["findings"]).size
-          [a + f, b + f + Array(r["questions"]).count { |q| q["reason"].to_s.start_with?("confirm.") }]
+          tested = Array(r["questions"]).count { |q| (reason = q["reason"].to_s).start_with?("confirm.") && reason != "confirm.test_not_writable" }
+          [a + f, b + f + tested]
         end
-        records = Dir.glob(File.join(store.records_dir, "*.json")).map { |f| JSON.parse(File.read(f)) }
+        records = Dir.glob(File.join(store.records_dir, "*.json")).filter_map { |f| read_json(f, nil) }
         roles = records.group_by { |r| r["role"] }.transform_values do |rs|
           { "tokens" => rs.sum { |r| r.dig("usage", "in").to_i + r.dig("usage", "out").to_i }, "ms" => rs.sum { |r| r["ms"].to_i } }
         end
+        model_ms = roles.values.sum { |v| v["ms"] }
         Score.new(task: task.id, mapping: mapping, status: result.status, solved: solved, no_fix: solved && fix.zero?,
                   regressions: integration.count { |c| c["verdict"] == "regressed" }, findings: found, claims: claims,
-                  fix_rounds: fix, tokens: roles.values.sum { |v| v["tokens"] }, ms: roles.values.sum { |v| v["ms"] },
+                  fix_rounds: fix, tokens: roles.values.sum { |v| v["tokens"] }, ms: elapsed_ms.positive? ? elapsed_ms : model_ms,
                   roles: roles, note: note)
       end
 

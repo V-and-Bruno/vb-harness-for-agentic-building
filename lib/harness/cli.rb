@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "optparse"
@@ -45,9 +45,10 @@ module Harness
     # @return [Integer] process exit code
     def self.run(argv, out: $stdout, err: $stderr, env: ENV, input: $stdin)
       args = argv.dup
-      parser = global_parser(out)
+      handled = false
+      parser = global_parser(out) { handled = true }
       parser.order!(args)
-      return EXIT_OK if args.empty? && parser_handled?(argv)
+      return EXIT_OK if handled
 
       name = args.shift || "ui"
       unless SUBCOMMANDS.include?(name)
@@ -88,6 +89,7 @@ module Harness
     private_class_method :init
 
     # @param out [IO]
+    # @yield when a global flag (--version / --help) already handled output
     # @return [OptionParser]
     def self.global_parser(out)
       OptionParser.new do |o|
@@ -97,17 +99,16 @@ module Harness
         COMMANDS.each { |name, text| o.separator format("    %<name>-8s %<text>s", name: name, text: text) }
         o.separator ""
         o.separator "Documentation: #{DOCS_URL}"
-        o.on("--version", "Print the version") { out.puts VERSION }
-        o.on("-h", "--help", "Show this help") { out.puts o.help }
+        o.on("--version", "Print the version") do
+          out.puts VERSION
+          yield
+        end
+        o.on("-h", "--help", "Show this help") do
+          out.puts o.help
+          yield
+        end
       end
     end
     private_class_method :global_parser
-
-    # @param argv [Array<String>]
-    # @return [Boolean] true when a global flag already produced the output
-    def self.parser_handled?(argv)
-      argv.any? { |a| %w[--version -h --help].include?(a) }
-    end
-    private_class_method :parser_handled?
   end
 end

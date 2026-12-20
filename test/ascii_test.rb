@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # ruby2shell (GHSA-34m4-m9fh-gqp5): a one-byte heap overflow in Ruby's case mapping of legacy single-byte encodings,

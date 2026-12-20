@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -35,5 +35,57 @@ class HttpTest < Minitest::Test
   ensure
     stub&.kill
     server&.close
+  end
+
+  def test_persistent_connection_reuse_stale_retry_and_retry_after
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    accepts = 0
+    stub = Thread.new do
+      # Connection 1: serve two keep-alive requests, then close on the 3rd to simulate a stale socket.
+      client = server.accept
+      accepts += 1
+      2.times do |i|
+        read_http_request(client)
+        body = JSON.generate({ "n" => i })
+        client.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nRetry-After: 5\r\n" \
+                     "Content-Length: #{body.bytesize}\r\nConnection: keep-alive\r\n\r\n#{body}")
+      end
+      read_http_request(client)
+      client.close
+
+      # Connection 2: serves the retried 3rd request.
+      client2 = server.accept
+      accepts += 1
+      read_http_request(client2)
+      body = JSON.generate({ "n" => 2 })
+      client2.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" \
+                    "Content-Length: #{body.bytesize}\r\nConnection: close\r\n\r\n#{body}")
+      client2.close
+    end
+
+    http = Harness::Model::Http.new(open_timeout: 2)
+    r1 = http.get("http://127.0.0.1:#{port}/v1/models", timeout: 5)
+    r2 = http.get("http://127.0.0.1:#{port}/v1/models", timeout: 5)
+    r3 = http.get("http://127.0.0.1:#{port}/v1/models", timeout: 5)
+    assert_equal [0, 1, 2], [r1.json["n"], r2.json["n"], r3.json["n"]]
+    assert_equal "5", r1.retry_after
+    assert_nil r3.retry_after
+    assert_equal 2, accepts, "first two reused one socket; third retried once after EOF"
+    assert_nil Harness::Model::Http::Response.new(status: 200, body: "{}", json: {}).retry_after
+  ensure
+    stub&.kill
+    server&.close
+  end
+
+  def read_http_request(client)
+    headers = {}
+    client.gets
+    while (line = client.gets) && line != "\r\n"
+      k, v = line.split(":", 2)
+      headers[k.strip.downcase] = v.to_s.strip
+    end
+    len = headers["content-length"].to_i
+    client.read(len) if len.positive?
   end
 end

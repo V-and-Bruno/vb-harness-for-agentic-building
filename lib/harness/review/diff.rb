@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../repo/filters"
@@ -47,19 +47,24 @@ module Harness
         files = []
         cur = nil
         old_ln = new_ln = 0
+        old_left = new_left = 0
         text.to_s.gsub("\r\n", "\n").split("\n").each do |raw|
-          if raw.start_with?("diff --git ")
+          in_hunk = old_left.positive? || new_left.positive?
+          if !in_hunk && raw.start_with?("diff --git ")
             m = raw.match(%r{\Adiff --git "?a/(.+?)"? "?b/(.+?)"?\z})
             cur = DiffFile.new(m ? m[2] : raw[11..])
             files << cur
+            old_left = new_left = 0
             next
           end
           next unless cur
 
-          if raw.start_with?("@@")
-            m = raw.match(/\A@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+          if !in_hunk && raw.start_with?("@@")
+            m = raw.match(/\A@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
             old_ln = m ? m[1].to_i : 0
-            new_ln = m ? m[2].to_i : 0
+            old_left = m ? (m[2] ? m[2].to_i : 1) : 0
+            new_ln = m ? m[3].to_i : 0
+            new_left = m ? (m[4] ? m[4].to_i : 1) : 0
             cur.lines << DiffLine.new(kind: "@", text: raw, old_line: nil, new_line: nil)
             next
           end
@@ -67,19 +72,26 @@ module Harness
             header(cur, raw)
             next
           end
+          if !in_hunk && raw.empty?
+            next
+          end
           case raw[0]
           when "+"
             cur.lines << DiffLine.new(kind: "+", text: raw[1..], old_line: nil, new_line: new_ln)
             new_ln += 1
+            new_left -= 1 if new_left.positive?
           when "-"
             cur.lines << DiffLine.new(kind: "-", text: raw[1..], old_line: old_ln, new_line: nil)
             old_ln += 1
+            old_left -= 1 if old_left.positive?
           when " ", nil
             cur.lines << DiffLine.new(kind: " ", text: raw[1..].to_s, old_line: old_ln, new_line: new_ln)
             old_ln += 1
             new_ln += 1
+            old_left -= 1 if old_left.positive?
+            new_left -= 1 if new_left.positive?
           when "\\" then next # "\ No newline at end of file"
-          else cur.binary = true if raw.start_with?("Binary files", "GIT binary patch")
+          else cur.binary = true if !in_hunk && raw.start_with?("Binary files", "GIT binary patch")
           end
         end
         files
@@ -94,18 +106,28 @@ module Harness
         reason = Repo::Filters.skip_reason(file.path)
         return reason if reason
         return "deleted" if file.deleted
-        return "minified (very long lines)" if file.lines.any? { |l| l.text.size > MAX_LINE_LEN }
+
+        code_lines = file.code
+        unless code_lines.empty?
+          long = code_lines.count { |l| l.text.size > MAX_LINE_LEN }
+          if long >= 1
+            avg = code_lines.sum { |l| l.text.size }.fdiv(code_lines.size)
+            huge = code_lines.any? { |l| l.text.size > MAX_LINE_LEN * 4 }
+            return "minified (very long lines)" if avg > 500 || long.fdiv(code_lines.size) >= 0.2 || huge
+          end
+        end
 
         nil
       end
 
-      # A line as the model sees it: the new-file number first, so it never does hunk arithmetic.
+      # A line as the model sees it: the new-file number (or old-file number on deleted lines) first.
       # @param line [DiffLine]
       # @return [String]
       def self.render_line(line)
         return line.text if line.kind == "@"
 
-        "#{line.new_line.to_s.rjust(5)} #{line.kind}#{line.text}"
+        num = line.kind == "-" ? line.old_line : line.new_line
+        "#{num.to_s.rjust(5)} #{line.kind}#{line.text}"
       end
 
       # @param file [DiffFile]
@@ -168,6 +190,10 @@ module Harness
           cur.path = p if p
         elsif raw.start_with?("--- ")
           cur.old_path = strip_prefix(raw[4..].strip)
+        elsif raw.start_with?("rename from ")
+          cur.old_path = raw[12..].strip.delete_prefix('"').delete_suffix('"')
+        elsif raw.start_with?("rename to ")
+          cur.path = raw[10..].strip.delete_prefix('"').delete_suffix('"')
         elsif raw.start_with?("deleted file mode")
           cur.deleted = true
         elsif raw.start_with?("new file mode")

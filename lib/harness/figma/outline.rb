@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -57,7 +57,8 @@ module Harness
 
         style = node["style"].is_a?(Hash) ? node["style"] : {}
         size = style["fontSize"].is_a?(Numeric) ? "#{number(style['fontSize'])}px" : nil
-        font = [style["fontFamily"], style["fontWeight"], size].compact.join(" ")
+        italic = style["italic"] == true ? "italic" : nil
+        font = [style["fontFamily"], style["fontWeight"], italic, size].compact.join(" ")
         height = style["lineHeightPx"].is_a?(Numeric) ? "line height #{number(style['lineHeightPx'])}" : nil
         align = style["textAlignHorizontal"]
         [quoted(node["characters"]), (font unless font.empty?), height, (align && align != "LEFT" ? "align #{align.to_s.downcase}" : nil)]
@@ -70,14 +71,27 @@ module Harness
         return nil unless %w[HORIZONTAL VERTICAL].include?(mode)
 
         pads = PADDING.map { |key| node[key].is_a?(Numeric) ? node[key] : 0 }
-        [mode.downcase, (node["itemSpacing"].is_a?(Numeric) ? "gap #{number(node['itemSpacing'])}" : nil),
-         (pads.any?(&:positive?) ? "padding #{pads.map { |p| number(p) }.join(' ')}" : nil)]
+        gap = node["itemSpacing"]
+        wrap = node["layoutWrap"] == "WRAP" ? "wrap" : nil
+        main_align = node["primaryAxisAlignItems"]
+        cross_align = node["counterAxisAlignItems"]
+        align_parts = []
+        align_parts << "justify #{main_align.downcase.tr('_', '-')}" if main_align.is_a?(String) && main_align != "MIN"
+        align_parts << "align #{cross_align.downcase.tr('_', '-')}" if cross_align.is_a?(String) && cross_align != "MIN"
+        [mode.downcase, wrap, (gap.is_a?(Numeric) && gap.positive? ? "gap #{number(gap)}" : nil),
+         (pads.any?(&:positive?) ? "padding #{pads.map { |p| number(p) }.join(' ')}" : nil), *align_parts]
       end
       private_class_method :layout
 
-      # @return [String, nil] the top visible paint, the one that shows
+      # @return [String, nil] the top visible non-transparent paint, the one that shows
       def self.paint(label, paints)
-        top = (paints.is_a?(Array) ? paints : []).select { |p| p.is_a?(Hash) && p["visible"] != false }.last
+        top = (paints.is_a?(Array) ? paints : []).select do |p|
+          next false unless p.is_a?(Hash) && p["visible"] != false
+
+          op = p["opacity"].is_a?(Numeric) ? p["opacity"] : 1
+          ca = p.dig("color", "a").is_a?(Numeric) ? p.dig("color", "a") : 1
+          (op * ca).positive?
+        end.last
         return nil unless top
 
         case top["type"]
@@ -95,14 +109,27 @@ module Harness
 
         hex = %w[r g b].map { |k| format("%02X", (c[k] * 255).round.clamp(0, 255)) }.join
         alpha = (c["a"].is_a?(Numeric) ? c["a"] : 1) * (paint["opacity"].is_a?(Numeric) ? paint["opacity"] : 1)
-        alpha < 1 ? "##{hex} at #{(alpha * 100).round}%" : "##{hex}"
+        pct = (alpha * 100).round.clamp(0, 100)
+        pct < 100 ? "##{hex} at #{pct}%" : "##{hex}"
       end
       private_class_method :colour
 
       # @return [String, nil]
       def self.stroke(node)
         line = paint("stroke", node["strokes"])
-        line && node["strokeWeight"].is_a?(Numeric) ? "#{line} #{number(node['strokeWeight'])}px" : line
+        return nil unless line
+
+        indiv = node["individualStrokeWeights"]
+        if indiv.is_a?(Hash)
+          weights = %w[top right bottom left].map { |k| indiv[k].is_a?(Numeric) ? indiv[k] : 0 }
+          return nil if weights.none?(&:positive?)
+
+          return "#{line} #{weights.map { |w| "#{number(w)}px" }.join(' ')}"
+        end
+        w = node["strokeWeight"]
+        return nil if w.is_a?(Numeric) && !w.positive?
+
+        w.is_a?(Numeric) ? "#{line} #{number(w)}px" : line
       end
       private_class_method :stroke
 
@@ -121,7 +148,10 @@ module Harness
       # @return [String, nil]
       def self.opacity(node)
         o = node["opacity"]
-        o.is_a?(Numeric) && o < 1 ? "opacity #{(o * 100).round}%" : nil
+        return nil unless o.is_a?(Numeric)
+
+        pct = (o * 100).round.clamp(0, 100)
+        pct < 100 ? "opacity #{pct}%" : nil
       end
       private_class_method :opacity
 

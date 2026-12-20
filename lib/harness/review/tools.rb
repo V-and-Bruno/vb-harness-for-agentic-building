@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -16,11 +16,14 @@ module Harness
     class Toolbox
       MAX_LINES = 120
       MAX_SYMBOL_FILES = 3
+      READ_MAX_BYTES = 2 * 1024 * 1024
+      READ_MAX_LINE_BYTES = 2000
+      READ_MAX_OUTPUT_BYTES = 32 * 1024
 
       # Every fetch, for the record: tool name, its arguments and a short outcome.
       Call = Data.define(:tool, :args, :outcome)
 
-      attr_reader :calls
+      attr_reader :calls, :seen_by_file
 
       # @param root [String] worktree root
       # @param protected [Array<String>]
@@ -33,6 +36,7 @@ module Harness
         @retriever = retriever
         @calls = []
         @seen = []
+        @seen_by_file = {}
       end
 
       # @return [String] the code fetched so far
@@ -80,15 +84,37 @@ module Harness
       def read_file(path, from, to)
         full = Repo::Paths.resolve_in_worktree(@root, path.to_s, protected: @protected)
         return "error: #{path} does not exist" unless File.file?(full)
+        if File.size(full) > READ_MAX_BYTES
+          return "error: #{path} is #{File.size(full) / 1024} KB; read_file opens files up to #{READ_MAX_BYTES / 1024 / 1024} MB"
+        end
 
+        rel = Repo::Paths.normalize(path.to_s)
         lines = File.read(full, mode: "rb").force_encoding(Encoding::UTF_8).scrub.lines
         from = [from.to_i, 1].max
         to = [[to.to_i, from].max, from + MAX_LINES - 1, lines.size].min
         return "error: #{path} has #{lines.size} lines" if from > lines.size
 
-        chunk = lines[(from - 1)..(to - 1)]
-        @seen << chunk.join
-        (["#{path} lines #{from}-#{to} of #{lines.size}:"] + chunk.each_with_index.map { |l, i| "#{(from + i).to_s.rjust(5)}  #{l.chomp}" }).join("\n")
+        chunk = []
+        rows = []
+        bytes = 0
+        shown_to = from - 1
+        lines[(from - 1)..(to - 1)].each_with_index do |l, i|
+          clean = l.chomp
+          if clean.bytesize > READ_MAX_LINE_BYTES
+            clean = "#{clean.byteslice(0, READ_MAX_LINE_BYTES).scrub('')}... (line truncated at #{READ_MAX_LINE_BYTES} bytes)"
+          end
+          row = "#{(from + i).to_s.rjust(5)}  #{clean}"
+          break if !rows.empty? && bytes + row.bytesize + 1 > READ_MAX_OUTPUT_BYTES
+
+          chunk << l
+          rows << row
+          bytes += row.bytesize + 1
+          shown_to = from + i
+        end
+        text_chunk = chunk.join
+        @seen << text_chunk
+        @seen_by_file[rel] = @seen_by_file[rel] ? "#{@seen_by_file[rel]}\n#{text_chunk}" : text_chunk
+        (["#{path} lines #{from}-#{shown_to} of #{lines.size}:"] + rows).join("\n")
       rescue PathError => e
         "error: #{e.message}"
       end
@@ -104,6 +130,7 @@ module Harness
         files.first(MAX_SYMBOL_FILES).map do |rel|
           sig = @map.signature(rel)
           @seen << sig
+          @seen_by_file[rel] = @seen_by_file[rel] ? "#{@seen_by_file[rel]}\n#{sig}" : sig
           sig
         end.join("\n\n")
       end
@@ -126,6 +153,8 @@ module Harness
 
       # history: the conversation so far as chat messages (the first user message included); text: the last reply.
       Research = Data.define(:history, :text)
+      # Sentinel returned when tool-call arguments fail JSON parsing.
+      BadArgs = Data.define(:message)
 
       # @param client [Model::Client]
       # @param role [Symbol]
@@ -149,23 +178,40 @@ module Harness
         history = []
         prompt = user
         used = 0
-        loop do
-          tools = used < max_calls ? toolbox.definitions : nil
-          c = client.complete(role, Model::Messages.new(system: system, user: prompt, history: history), label: "#{label}.research", tools: tools)
-          history << { "role" => "user", "content" => prompt }
-          return Research.new(history: history, text: c.text) if tools.nil? || c.tool_calls.empty?
+        if max_calls <= 0
+          return Research.new(history: [{ "role" => "user", "content" => prompt }], text: "")
+        end
 
-          history << { "role" => "assistant", "content" => c.text.to_s, "tool_calls" => c.tool_calls }
-          c.tool_calls.each do |tc|
-            fn = tc.is_a?(Hash) ? tc["function"] || {} : {}
-            content = if used >= max_calls then "error: lookup limit reached; answer with the evidence you have"
+        loop do
+          c = client.complete(role, Model::Messages.new(system: system, user: prompt, history: history), label: "#{label}.research",
+                                                                                                         tools: toolbox.definitions)
+          history << { "role" => "user", "content" => prompt }
+          return Research.new(history: history, text: c.text) if c.tool_calls.empty?
+
+          accepted_tcs = Array(c.tool_calls).select { |tc| tc.is_a?(Hash) && tc["function"].is_a?(Hash) && tc["function"]["name"].is_a?(String) }
+          return Research.new(history: history, text: c.text) if accepted_tcs.empty?
+
+          history << { "role" => "assistant", "content" => c.text.to_s, "tool_calls" => accepted_tcs }
+          accepted_tcs.each do |tc|
+            fn = tc["function"]
+            content = if used >= max_calls
+                        Untrusted.fence("error: lookup limit reached; answer with the evidence you have")
                       else
                         used += 1
-                        toolbox.call(fn["name"], arguments(fn["arguments"]))
+                        parsed = arguments(fn["arguments"])
+                        if parsed.is_a?(BadArgs)
+                          Untrusted.fence("error: invalid JSON in tool arguments (#{parsed.message}); pass a valid JSON object")
+                        else
+                          toolbox.call(fn["name"], parsed)
+                        end
                       end
             history << { "role" => "tool", "tool_call_id" => tc["id"].to_s, "content" => content }
           end
           prompt = CONTINUE
+          if used >= max_calls
+            history << { "role" => "user", "content" => prompt }
+            return Research.new(history: history, text: "")
+          end
         end
       end
 
@@ -192,7 +238,8 @@ module Harness
       # @raise [ParseError]
       def self.lookup_request(obj)
         raise ParseError, "expected {\"lookup\": ...} or {\"done\": true}" unless obj.is_a?(Hash)
-        return nil if obj["done"] == true || !obj.key?("lookup")
+        return nil if obj["done"] == true
+        raise ParseError, "expected {\"lookup\": ...} or {\"done\": true}" unless obj.key?("lookup")
 
         l = obj["lookup"]
         raise ParseError, "lookup must be an object with a tool name" unless l.is_a?(Hash) && l["tool"].is_a?(String)
@@ -200,11 +247,12 @@ module Harness
         { "tool" => l["tool"], "args" => l["args"].is_a?(Hash) ? l["args"] : {} }
       end
 
-      # @return [Hash]
+      # @return [Hash, BadArgs]
       def self.arguments(raw)
-        raw.is_a?(Hash) ? raw : JSON.parse(raw.to_s)
-      rescue JSON::ParserError
-        {}
+        parsed = raw.is_a?(Hash) ? raw : JSON.parse(raw.to_s)
+        parsed.is_a?(Hash) ? parsed : BadArgs.new("expected a JSON object")
+      rescue JSON::ParserError => e
+        BadArgs.new(e.message.lines.first.to_s.strip[0, 120])
       end
       private_class_method :native, :emulated, :arguments
     end

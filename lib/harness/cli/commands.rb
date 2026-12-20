@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -71,10 +71,12 @@ module Harness
         end
         rest = parser.parse(args)
         if name == "run"
+          raise OptionParser::InvalidArgument, "unexpected argument #{rest.first.inspect}" unless rest.empty?
           raise OptionParser::MissingArgument, "--repo" unless opts[:repo]
           raise OptionParser::InvalidArgument, "give --request, --from-plan, or both" if opts[:request].nil? && opts[:from_plan].nil?
         else
-          raise OptionParser::MissingArgument, "RUN_ID" unless rest.size == 1
+          raise OptionParser::MissingArgument, "RUN_ID" if rest.empty?
+          raise OptionParser::InvalidArgument, "unexpected argument #{rest[1].inspect}" if rest.size > 1
 
           opts[:run_id] = rest.first
         end
@@ -125,7 +127,10 @@ module Harness
           questions.map do |q|
             err.puts "Q: #{q}"
             err.print "A: " if err.respond_to?(:print)
-            input.gets.to_s.strip
+            line = input.gets
+            raise ParseError, "no answer received (end of input)" if line.nil?
+
+            line.strip
           end
         end
       end

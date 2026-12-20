@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -41,6 +41,14 @@ class EventsTest < Minitest::Test
     @events.emit(stage: "intake", kind: "stage_started")
     File.write(@path, "{\"seq\": 2, \"st", mode: "a")
     assert_equal [1], S::Events.read(@path).map { |e| e["seq"] }
+    @events.emit(stage: "report", kind: "done")
+    assert_equal [1, 2], S::Events.read(@path).map { |e| e["seq"] }
+  end
+
+  def test_a_retried_blocked_task_transitions_back_to_running
+    @events.emit(stage: "task.implement", kind: "blocked", task: "T1", subject: "task", reason: "model.unavailable")
+    @events.emit(stage: "task.implement", kind: "stage_started", task: "T1")
+    assert_equal "running", S::Events.summary(@path).dig("tasks", "T1", "status")
   end
 
   def test_summary_folds_counts_reasons_tasks_and_rejection_rate

@@ -7,6 +7,13 @@ logs/
 harness.lock
 *.log
 *.gem
+*.tmp
+demo/
+
+# Secrets
+.env
+.env.*
+!.env.example
 
 # Editors and OS
 .DS_Store

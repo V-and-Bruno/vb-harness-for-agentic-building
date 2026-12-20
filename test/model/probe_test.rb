@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../test_helper"
@@ -259,5 +259,81 @@ class ProbeTest < Minitest::Test
     File.write(path, JSON.generate(JSON.parse(File.read(path)).except("continuation")))
     assert_equal "prefill", probe_for(srv).continuation
     assert_equal "prefill", JSON.parse(File.read(path))["continuation"], "the new result is cached"
+  end
+
+  def test_auto_skips_embedding_and_tolerates_malformed_model_entry
+    srv = fake(models: ["bad", { "id" => "text-embed-v1" }, { "id" => "chat-model" }])
+    assert_equal "chat-model", probe_for(srv).model_id
+  end
+
+  def test_tools_of_validates_arguments_and_thinking_short_circuits
+    bad_args_srv = Fake.new do |body, _n|
+      if body["tools"]
+        Fake.ok(nil, finish: "tool_calls", tool_calls: [{ "id" => "1", "function" => { "name" => "record_value", "arguments" => '{"value":7}' } }])
+      else
+        Fake.ok("OK", usage: { "completion_tokens" => 2 })
+      end
+    end
+    @servers << bad_args_srv
+    r = probe_for(bad_args_srv)
+    assert_equal "none", r.tool_calls
+    thinking_calls = bad_args_srv.chat_bodies.select { |b| b["messages"].last["content"] == "Reply with OK" }
+    assert_equal 1, thinking_calls.size, "short non-reasoning base reply short-circuits thinking probes"
+    assert_equal 0, thinking_calls.first["temperature"]
+  end
+
+  def test_context_patterns_and_all_failed_chat_probes_not_cached
+    r = probe_for(fake(overflow: "input exceeds exceeding limit of 16384"))
+    assert_equal [16_384, "overflow"], [r.context_tokens, r.context_source]
+
+    r2 = probe_for(fake(models: [{ "id" => "m-ctx", "max_context_length" => 24_576 }]))
+    assert_equal [24_576, "models"], [r2.context_tokens, r2.context_source]
+
+    dead_chat_http = Object.new
+    dead_chat_http.define_singleton_method(:get) do |_url, **_kw|
+      M::Http::Response.new(status: 200, body: "{}", json: { "data" => [{ "id" => "dead" }] })
+    end
+    dead_chat_http.define_singleton_method(:post) do |_url, _body, **_kw|
+      raise Harness::ModelUnavailableError, "connection reset"
+    end
+    cache = File.join(@dir, "dead-cache")
+    probe = M::Probe.new(http: dead_chat_http, cache_dir: cache, env: {}, timeout: 5)
+    assert_raises(Harness::ModelUnavailableError) { probe.call(TestSupport.config("http://127.0.0.1:9/v1").profiles["default"]) }
+    assert_empty Dir.glob(File.join(cache, "probe", "*.json")), "all-failed probe is not cached"
+  end
+
+  def test_skipped_overrides_reprobe_when_later_requested
+    srv = fake(continuation: "prefill")
+    probe_for(srv, contextTokens: 4096, structuredOutput: "prompt", toolCalls: "none",
+                   thinking: { "control" => "none" }, continuation: "none")
+    refute(srv.chat_bodies.any? { |b| b["tools"] }, "overridden toolCalls skips tool probe")
+    refute(srv.chat_bodies.any? { |b| b["messages"].last["content"] == "Reply with OK" }, "overridden thinking skips thinking probe")
+
+    r = probe_for(srv)
+    assert_equal "native", r.tool_calls
+    assert_equal "prefill", r.continuation
+    assert_equal "json_schema", r.structured_output
+  end
+
+  def test_to_json_hash_keys_and_infinite_throughput_guard
+    r = M::Probe::Result.new(**TestSupport::CAPS, prompt_tps: 10.0, gen_tps: 5.0)
+    assert_equal M::Probe::Result::KEYS.sort, r.to_json_hash.keys.sort
+    assert_equal "test-model", r.to_json_hash["modelId"]
+
+    inf_http = Object.new
+    inf_http.define_singleton_method(:get) do |_url, **_kw|
+      M::Http::Response.new(status: 200, body: "{}", json: { "data" => [{ "id" => "inf", "context_length" => 4096 }] })
+    end
+    inf_http.define_singleton_method(:post) do |_url, _body, **_kw|
+      M::Http::Response.new(status: 200, body: "{}", json: {
+        "choices" => [{ "message" => { "content" => "OK" }, "finish_reason" => "stop" }],
+        "usage" => { "completion_tokens" => 5 },
+        "timings" => { "prompt_per_second" => Float::INFINITY, "predicted_per_second" => Float::NAN }
+      })
+    end
+    probe = M::Probe.new(http: inf_http, cache_dir: File.join(@dir, "inf-cache"), env: {}, timeout: 5)
+    res = probe.call(TestSupport.config("http://127.0.0.1:9/v1").profiles["default"])
+    assert_nil res.prompt_tps
+    assert_nil res.gen_tps
   end
 end

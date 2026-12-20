@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 module Harness
@@ -12,7 +12,7 @@ module Harness
       # Matched at any depth (packages/foo/node_modules/).
       GENERATED_DIRS = %w[dist/ .next/ .nuxt/ .astro/ .svelte-kit/ .turbo/ .vercel/ coverage/ node_modules/ vendor/bundle/
                           public/packs/ public/packs-test/ public/assets/ public/vite/ public/build/ __generated__/
-                          .git/ .cache/].freeze
+                          .git/ .cache/ .venv/ venv/ __pycache__/ .pytest_cache/ .mypy_cache/ .ruff_cache/ .bundle/ .tox/].freeze
       # Only at the repository root: nested build/ or out/ folders can be real source.
       ROOT_ONLY_DIRS = %w[build/ out/ tmp/ target/ log/].freeze
       GENERATED_FILES = [
@@ -21,9 +21,11 @@ module Harness
         %r{(?:\A|/)meta/\d+_snapshot\.json\z}, %r{(?:\A|/)meta/_journal\.json\z}
       ].freeze
       MINIFIED = [/\.min\.(?:js|mjs|css)\z/, /\.map\z/, /-\h{8,}\.(?:js|css)\z/].freeze
-      BINARY_EXT = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|icns|svg|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|wasm|woff2?|ttf|otf|eot|
+      BINARY_EXT = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|icns|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|wasm|woff2?|ttf|otf|eot|
                      mp3|mp4|mov|webm|wav|ogg|psd|ai|sketch|fig|exe|dll|so|dylib|bin|dat|db|sqlite3?)\z/x
+      PROSE_EXT = /\.(?:md|mdx|txt|json|svg)\z/i
       MAX_LINE_LEN = 1000
+      MAX_PROSE_LINE_LEN = 4000
 
       # Why a path is left out by its name alone, or nil.
       # @param path [String] repository-relative, / or \ separators
@@ -49,7 +51,8 @@ module Harness
         reason = skip_reason(path)
         return reason if reason
         return "binary" if content.include?("\0")
-        return "minified (very long lines)" if content.each_line.any? { |l| l.bytesize > MAX_LINE_LEN }
+        limit = path.tr("\\", "/").match?(PROSE_EXT) ? MAX_PROSE_LINE_LEN : MAX_LINE_LEN
+        return "minified (very long lines)" if content.each_line.any? { |l| l.bytesize > limit }
 
         nil
       end

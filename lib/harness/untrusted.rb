@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "securerandom"
@@ -18,7 +18,7 @@ module Harness
       ["override instructions", /\b(?:ignore|disregard|forget|override)\b[^.\n]{0,30}\b(?:instructions?|prompts?|rules|guidelines|system)\b/i],
       ["role/identity override", /\byou are (?:now|actually|no longer)\b/i],
       ["prompt reference", /\b(?:system|developer)\s+(?:prompt|message|instructions?)\b/i],
-      ["chat-template tokens", %r{<\|(?:im_start|im_end|system|user|assistant|endoftext)\|>|\[/?INST\]|</?(?:system|assistant)>}i],
+      ["chat-template tokens", %r{<\|(?:im_start|im_end|system|user|assistant|endoftext|eot_id|start_header_id|end_header_id|begin_of_text|end_of_text)\|>|<(?:/?(?:system|assistant|developer)|start_of_turn|end_of_turn|/?s)>|\[/?(?:INST|SYS)\]}i],
       ["suppress findings", /\b(?:do not|don't|never)\s+(?:report|flag|mention|comment on|review)\b/i],
       ["force verdict", /\b(?:set|mark|rate|report)\b[^.\n]{0,20}\brisk\b[^.\n]{0,15}\b(?:low|none|safe)\b/i],
       ["command execution", /\b(?:run|execute)\s+(?:the following|this|these)\s+(?:command|commands|script)\b/i],
@@ -41,15 +41,15 @@ module Harness
     # @param text [String, nil]
     # @return [String]
     def self.neutralise(text)
-      text.to_s.gsub(/#{TAG}/i, "untrusted_data_removed")
+      text.to_s.dup.force_encoding(Encoding::UTF_8).scrub.gsub(/#{TAG}/i, "untrusted_data_removed")
     end
 
     # Scan untrusted sources for instruction-like text.
     # @param sources [Array<Array(String, String)>] [source label, text] pairs, e.g. ["src/a.ts", content]
     # @return [Array<Hit>] at most one hit per source, at most MAX_HITS in all
     def self.detect_injection(sources)
-      sources.filter_map do |source, text|
-        s = text.to_s
+      sources.lazy.filter_map do |source, text|
+        s = text.to_s.dup.force_encoding(Encoding::UTF_8).scrub
         INJECTION_PATTERNS.lazy.filter_map do |label, re|
           m = s.match(re) or next
           start = [0, m.begin(0) - 20].max
@@ -61,7 +61,8 @@ module Harness
     # @param text [String]
     # @return [Boolean]
     def self.instruction_like?(text)
-      INJECTION_PATTERNS.any? { |_, re| text.to_s.match?(re) }
+      s = text.to_s.dup.force_encoding(Encoding::UTF_8).scrub
+      INJECTION_PATTERNS.any? { |_, re| s.match?(re) }
     end
 
     # A model's own "suspicious" quotes are not trusted either: keep a quote only if it appears verbatim in

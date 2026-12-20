@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # M7 acceptance (DESIGN.md 13): an eval table produced for two different profile mappings, here two fake model
@@ -125,5 +125,18 @@ class EvalRunnerTest < Minitest::Test
     assert_equal 10, tasks.size
     assert(tasks.all? { |t| t.hidden.size == 1 && t.hidden.first.start_with?("tests/hidden/") && t.commit == "HEAD" })
     assert(tasks.all? { |t| t.request.size > 80 })
+  end
+
+  def test_profile_map_example_ignores_comment_keys_and_deep_merges
+    example = File.join(TestSupport::ROOT, "eval", "profile-map.example.json")
+    FileUtils.rm_rf(File.join(@tasks, "02-pinned"))
+    raw = RR.raw_config(@good.base_url)
+    runner = Harness::Eval::Runner.new(raw_config: raw, env: @env, out_dir: File.join(@tmp, "ex"),
+                                       pipeline_for: ->(config, home) { Harness::Pipeline.new(config: config, home: home, env: @env, client_factory: ->(store) { F.client(config, store) }) })
+    parsed = JSON.parse(File.read(example, encoding: "UTF-8"))
+    # Only run the one-model mapping (two-models points at a placeholder port).
+    results = runner.call(parsed.reject { |k, _| k == "two-models" }, Harness::Eval::Runner.load_tasks(File.join(@tasks, "*"), root: @tasks, env: @env))
+    assert_equal ["one-model"], results.keys
+    assert_equal true, results["one-model"].first.solved
   end
 end

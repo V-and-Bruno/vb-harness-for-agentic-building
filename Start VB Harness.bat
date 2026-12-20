@@ -1,5 +1,5 @@
 @echo off
-rem SPDX-License-Identifier: Apache-2.0
+rem SPDX-License-Identifier: LicenseRef-MITNC-1.0
 rem Copyright 2026 V and Bruno LLC
 rem
 rem Double-click this file to start VB Harness on Windows.
@@ -35,7 +35,7 @@ echo.
 rem --- Node.js -------------------------------------------------------------
 where node >nul 2>nul
 if not errorlevel 1 goto :node_ok
-echo   Node.js is missing. It runs website projects: "New Astro site" needs it. You can skip it if you
+echo   Node.js is missing. It runs website projects (Astro, Next.js, Vite). You can skip it if you
 echo   only build other kinds of projects.
 call :offer "Node.js" "OpenJS.NodeJS.LTS" "https://nodejs.org/en/download"
 echo.
@@ -53,6 +53,7 @@ echo   Ruby is missing. VB Harness is written in Ruby, so it cannot start withou
 :ruby_offer
 set "RUBY_MISSING=1"
 call :offer "Ruby 3.4" "RubyInstallerTeam.Ruby.3.4" "https://rubyinstaller.org/downloads/"
+if not errorlevel 1 set "RUBY_MISSING="
 echo.
 :ruby_ok
 
@@ -75,6 +76,9 @@ echo   double-click "Start VB Harness" there.
 goto :wait_and_fail
 
 :restart
+if defined RUBY_MISSING (
+  echo   Ruby 3.3 or newer is still missing; install it from https://rubyinstaller.org/downloads/
+)
 echo   Done installing. Close this window and double-click "Start VB Harness" again,
 echo   so Windows picks up the new tools.
 echo.

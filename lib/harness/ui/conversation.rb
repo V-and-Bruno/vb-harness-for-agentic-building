@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "securerandom"
@@ -19,7 +19,8 @@ module Harness
     # context with the budget rules of section 7: the newest messages are kept, and the oldest become a summary.
     class Conversation
       SUMMARY_TOKENS = 600
-      LIST_TIMEOUT = 3
+      LIST_TIMEOUT = 2
+      JOB_TTL = 300
       # Room kept for one picture when fitting a chat to the context. Servers count pictures differently; this is a
       # safe middle, and only decides how many old messages are kept.
       IMAGE_TOKENS = 1500
@@ -73,14 +74,11 @@ module Harness
       # Every model of every configured profile, as "profile · model id".
       # @return [Array<Hash>] profile, model, label, and error when the server could not be asked
       def models
-        @config.profiles.values.flat_map do |p|
-          res = @http.get("#{p.base_url}/models", headers: Model::Probe.headers(p, @env), timeout: LIST_TIMEOUT)
-          ids = res.ok? && res.json.is_a?(Hash) ? Array(res.json["data"]).filter_map { |m| m["id"] if m.is_a?(Hash) } : []
-          ids = [p.model] if ids.empty?
-          ids.map { |id| { "profile" => p.name, "model" => id, "label" => "#{p.name} · #{id}" } }
-        rescue ModelUnavailableError => e
-          [{ "profile" => p.name, "model" => p.model, "label" => "#{p.name} · #{p.model}", "error" => e.message }]
-        end
+        profiles = @config.profiles.values
+        return [] if profiles.empty?
+        return fetch_models(profiles.first) if profiles.size == 1
+
+        profiles.map { |p| Thread.new { fetch_models(p) } }.flat_map(&:value)
       end
 
       # What the chosen model can do, for the page: measured by the probe, never assumed (I1).
@@ -118,25 +116,37 @@ module Harness
         chat = @chats.get(chat_id)
         cached = chat["summary"]
         prev_upto = cached.is_a?(Hash) && cached["upTo"].is_a?(Integer) ? cached["upTo"] : -1
-        turns = Array(chat["messages"]).each_with_index.select { |m, i| i > prev_upto && %w[user assistant].include?(m["role"]) }
+        messages_snapshot = Array(chat["messages"])
+        turns = messages_snapshot.each_with_index.select { |m, i| i > prev_upto && %w[user assistant].include?(m["role"]) }
         raise ParseError, "nothing new to compact yet" if turns.empty?
 
         profile, model = choice(chat)
-        parts = []
-        parts << "Previous summary:\n#{cached['text']}" if prev_upto >= 0 && !cached["text"].to_s.empty?
-        parts.concat(turns.map { |m, _| "#{m['role']}: #{m['content']}" })
-        transcript = parts.join("\n\n")
+        prev = prev_upto >= 0 ? cached["text"].to_s.strip : ""
+        max_chars = SUMMARY_TOKENS * 20
+        turns_text = turns.map { |m, _| transcript_line(m) }.join("\n\n")
+        tail = turns_text[-max_chars..] || turns_text
+        transcript = prev.empty? ? tail : "Previous summary:\n#{prev}\n\n#{tail}"
         prompt = [{ "role" => "system", "content" => Prompts.render("chat_summary") },
-                  { "role" => "user", "content" => Untrusted.fence(transcript[-(SUMMARY_TOKENS * 20)..] || transcript) }]
+                  { "role" => "user", "content" => Untrusted.fence(transcript) }]
         text = +""
         @stream.call(profile: profile, model: model, messages: prompt, max_tokens: SUMMARY_TOKENS) do |piece|
           text << piece.text if piece.kind == "text"
         end
-        raise ModelUnavailableError, "the model returned an empty summary" if text.strip.empty?
+        cleaned = text.strip
+        raise ModelUnavailableError, "the model returned an empty summary" if cleaned.empty?
 
         upto = turns.last[1]
+        snapshot_count = messages_snapshot.size
+        last_msg = messages_snapshot[upto]
         @chats.update(chat_id) do |c|
-          c["summary"] = { "upTo" => upto, "text" => text.strip }
+          cur = c["summary"]
+          cur_upto = cur.is_a?(Hash) && cur["upTo"].is_a?(Integer) ? cur["upTo"] : -1
+          if cur_upto != prev_upto || Array(c["messages"]).size < snapshot_count ||
+             c["messages"][upto]&.slice("role", "at", "content") != last_msg&.slice("role", "at", "content")
+            raise ParseError, "the chat changed while compacting; try again"
+          end
+
+          c["summary"] = { "upTo" => upto, "text" => cleaned }
           c["messages"] << { "role" => "note", "content" => "Compacted earlier messages into a summary to free context." }
         end
       end
@@ -164,7 +174,11 @@ module Harness
       # @return [String] the stream id
       def prepare(chat_id)
         id = SecureRandom.hex(8)
-        @mutex.synchronize { @jobs[id] = { chat: chat_id, stop: false } }
+        now = @clock.call
+        @mutex.synchronize do
+          @jobs.delete_if { |_, j| !j[:started] && (now - j[:created]) > JOB_TTL }
+          @jobs[id] = { chat: chat_id, stop: false, started: false, created: now }
+        end
         id
       end
 
@@ -183,25 +197,32 @@ module Harness
       # @param sse [SSE]
       # @return [void]
       def run(id, sse)
-        job = @mutex.synchronize { @jobs[id] }
+        job = @mutex.synchronize do
+          j = @jobs[id]
+          if j && !j[:started]
+            j[:started] = true
+            j
+          end
+        end
         return sse.event("error", { "error" => "no such stream" }) unless job
 
         chat = @chats.get(job[:chat])
         profile, model = choice(chat)
         active = profile.with(model: model)
+        caps = @probe.call(active)
         text = +""
         thinking = +""
         timer = ThinkingTimer.new(@clock)
         last = chat["messages"].reverse.find { |m| m["role"] == "user" } || {}
         sse.event("notice", { "text" => last["designError"] }) if last["designError"]
-        tools = reading(chat, last, active)
-        messages = fit(chat, active, tools ? last["reads"] : nil)
+        tools = reading(chat, last, caps)
+        messages = fit(chat, active, tools ? last["reads"] : nil, caps: caps)
         calls = []
         reply = lambda do |off|
           calls.clear
           @stream.call(profile: profile, model: model, messages: messages, max_tokens: profile.max_output_tokens, calls: calls,
                        tools: tools&.definitions, tool_choice: tools && !tools.more? ? "none" : nil,
-                       thinking_off: off, stop: -> { job[:stop] || sse.closed? }) do |piece|
+                       thinking_off: off, stop: -> { @mutex.synchronize { job[:stop] } || sse.closed? }) do |piece|
             (piece.kind == "text" ? text : thinking) << piece.text
             timer.piece(piece.kind)
             sse.event(piece.kind, { "text" => piece.text })
@@ -213,7 +234,7 @@ module Harness
         loop do
           said = text.size
           finish = reply.call(off)
-          control = out_of_room?(finish, text[said..]) && calls.empty? && !retried ? @probe.call(active).thinking_control : "none"
+          control = out_of_room?(finish, text[said..]) && calls.empty? && !retried ? caps.thinking_control : "none"
           if control != "none"
             # Like the model client: a reply that spent its whole allowance thinking is asked again once, thinking off.
             retried = true
@@ -230,6 +251,9 @@ module Harness
           return sse.event("error", { "error" => "The model used its whole output allowance (#{profile.max_output_tokens} tokens) " \
                                                  "on thinking and gave no answer#{retried ? ', even with thinking off' : ''}. Raise " \
                                                  "maxOutputTokens for this profile, or ask a narrower question." })
+        end
+        if finish == "stopped" && text.strip.empty? && thinking.empty?
+          return sse.event("done", { "finish" => finish })
         end
 
         thought = thinking.empty? ? nil : timer.ms
@@ -275,6 +299,15 @@ module Harness
 
       private
 
+      def fetch_models(profile)
+        res = @http.get("#{profile.base_url}/models", headers: Model::Probe.headers(profile, @env), timeout: LIST_TIMEOUT)
+        ids = res.ok? && res.json.is_a?(Hash) ? Array(res.json["data"]).filter_map { |m| m["id"] if m.is_a?(Hash) } : []
+        ids = [profile.model] if ids.empty?
+        ids.map { |id| { "profile" => profile.name, "model" => id, "label" => "#{profile.name} · #{id}" } }
+      rescue ModelUnavailableError => e
+        [{ "profile" => profile.name, "model" => profile.model, "label" => "#{profile.name} · #{profile.model}", "error" => e.message }]
+      end
+
       # @return [Model::Probe::Result, nil] nil when the server cannot be asked
       def capabilities(chat)
         profile, model = choice(chat)
@@ -285,10 +318,10 @@ module Harness
 
       # @return [ChatTools, nil] when the user picked a project for this message and the model can call tools
       # @raise [ConfigError] when the project is gone or cannot be read
-      def reading(chat, message, profile)
-        return nil unless @tools && message["reads"] && uses_tools?(chat)
+      def reading(_chat, message, caps)
+        return nil unless @tools && message["reads"] && caps.tool_calls == "native"
 
-        @tools.call(message["reads"], (@probe.call(profile).context_tokens * TOOL_SHARE * CHARS_PER_TOKEN).to_i)
+        @tools.call(message["reads"], (caps.context_tokens * TOOL_SHARE * CHARS_PER_TOKEN).to_i)
       rescue GitError => e
         raise ConfigError, "#{message['reads']} could not be read: #{e.message}"
       end
@@ -321,10 +354,11 @@ module Harness
 
       # The newest messages that fit, after a summary of the older ones.
       # @return [Array<Hash>]
-      def fit(chat, profile, reads = nil)
+      def fit(chat, profile, reads = nil, caps: nil)
+        caps ||= @probe.call(profile)
         system = Prompts.render("chat_system")
         system = "#{system}\n\n#{Prompts.render('chat_tools', project: reads, calls: ChatTools::MAX_CALLS)}" if reads
-        context = @probe.call(profile).context_tokens
+        context = caps.context_tokens
         budget = context - profile.max_output_tokens - Model::Tokens.estimate(system) - SUMMARY_TOKENS
         budget -= (context * TOOL_SHARE).to_i if reads
         cached = chat["summary"]
@@ -343,12 +377,28 @@ module Harness
         older = turns.take(turns.size - kept.size)
         out = [{ "role" => "system", "content" => system }]
         if !older.empty?
-          out << { "role" => "system", "content" => "Summary of the earlier conversation:\n#{summary(chat, older, profile)}" }
+          sum_text = summary(chat, older, profile)
+          out << { "role" => "system", "content" => "Summary of the earlier conversation:\n#{sum_text}" } unless sum_text.empty?
         elsif compacted_upto >= 0 && !cached["text"].to_s.empty?
           out << { "role" => "system", "content" => "Summary of the earlier conversation:\n#{cached['text']}" }
         end
-        sees = kept.any? { |m, _| m["images"] } && sees_images?(chat)
+        sees = kept.any? { |m, _| m["images"] } && caps.images == "native"
         out + kept.map { |m, _| { "role" => m["role"], "content" => content(m, sees) } }
+      end
+
+      # @param message [Hash]
+      # @return [String] compact line for summarization transcripts, preserving attachment/design/image markers
+      def transcript_line(message)
+        markers = []
+        files = Array(message["files"]).filter_map { |f| f["name"] if f.is_a?(Hash) && !f["name"].to_s.empty? }
+        markers << "files: #{files.join(', ')}" unless files.empty?
+        markers << "figma design attached" if message["design"]
+        markers << "design error: #{message['designError']}" if message["designError"]
+        imgs = Array(message["images"]).size
+        markers << "#{imgs} image#{imgs == 1 ? '' : 's'}" if imgs.positive?
+        body = message["content"].to_s.strip
+        body = [body, "[#{markers.join('; ')}]"].reject(&:empty?).join(" ") unless markers.empty?
+        "#{message['role']}: #{body}"
       end
 
       # @param message [Hash]
@@ -371,15 +421,33 @@ module Harness
         cached = chat["summary"]
         return cached["text"] if cached.is_a?(Hash) && cached["upTo"] == upto
 
-        transcript = older.map { |m, _| "#{m['role']}: #{m['content']}" }.join("\n\n")
+        prev_upto = cached.is_a?(Hash) && cached["upTo"].is_a?(Integer) ? cached["upTo"] : -1
+        prev = prev_upto >= 0 ? cached["text"].to_s.strip : ""
+        max_chars = SUMMARY_TOKENS * 20
+        turns_text = older.map { |m, _| transcript_line(m) }.join("\n\n")
+        tail = turns_text[-max_chars..] || turns_text
+        transcript = prev.empty? ? tail : "Previous summary:\n#{prev}\n\n#{tail}"
         prompt = [{ "role" => "system", "content" => Prompts.render("chat_summary") },
-                  { "role" => "user", "content" => Untrusted.fence(transcript[-(SUMMARY_TOKENS * 20)..] || transcript) }]
+                  { "role" => "user", "content" => Untrusted.fence(transcript) }]
         text = +""
         @stream.call(profile: profile, model: choice(chat)[1], messages: prompt, max_tokens: SUMMARY_TOKENS) do |piece|
           text << piece.text if piece.kind == "text"
         end
-        @chats.update(chat["id"]) { |c| c["summary"] = { "upTo" => upto, "text" => text.strip } }
-        text.strip
+        cleaned = text.strip
+        return prev if cleaned.empty?
+
+        messages_snapshot = Array(chat["messages"])
+        snapshot_count = messages_snapshot.size
+        last_msg = messages_snapshot[upto]
+        @chats.update(chat["id"]) do |c|
+          cur = c["summary"]
+          cur_upto = cur.is_a?(Hash) && cur["upTo"].is_a?(Integer) ? cur["upTo"] : -1
+          next if cur_upto != prev_upto || Array(c["messages"]).size < snapshot_count ||
+                  c["messages"][upto]&.slice("role", "at", "content") != last_msg&.slice("role", "at", "content")
+
+          c["summary"] = { "upTo" => upto, "text" => cleaned }
+        end
+        cleaned
       end
     end
   end

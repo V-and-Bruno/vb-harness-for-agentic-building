@@ -33,7 +33,7 @@ local model implement them one at a time, proves every change with your project'
 tests, and re-reviews what it built with an evidence gate. It is built around the weak spots of local models:
 hallucinated APIs and defects, wrong edits, broken JSON, and small context windows.
 
-AstroJS is the first supported stack. Any OpenAI-compatible endpoint works: LM Studio, Ollama, llama.cpp's server,
+AstroJS, Next.js and Vite ship with ready-made profiles. Any OpenAI-compatible endpoint works: LM Studio, Ollama, llama.cpp's server,
 vLLM, or a hosted API.
 
 **Documentation: [vb-harness.vandbruno.net](https://vb-harness.vandbruno.net)**, with the guides, the cookbook and the design
@@ -339,7 +339,8 @@ everywhere else, a profile names the environment variable that holds its key.
 | Enter | Send (Shift+Enter adds a line); with **Ctrl+Enter sends** chosen in Settings, Enter adds a line |
 | Ctrl+Enter | Send, always |
 | `/compact` + Enter | In Chat: sum up the earlier turns to free context |
-| Esc | Close a dialog, the chat menu or the report |
+| `/clear` + Enter | In Chat: clear the conversation (after confirmation) |
+| Esc | Close the top dialog, the chat menu or the report |
 
 On macOS, Alt is the Option key, and ⌘+Enter also sends. New chat is Alt+N because Ctrl+Shift+N belongs to the
 browser (it opens a private window).
@@ -405,6 +406,7 @@ ruby exe/harness answer RUN_ID                          # answer the planner's b
 ruby exe/harness steer RUN_ID "a note"                  # steer a running agent-mode run, or answer its question
 ruby exe/harness resume RUN_ID                          # continue after a stop, a crash or new answers
 ruby exe/harness report RUN_ID                          # (re)write runs/RUN_ID/report.md and print its path
+ruby exe/harness eval --config config.json              # score the eval tasks under one or more profile mappings
 ```
 
 `request.md` is plain text, as you would write it to a colleague:
@@ -419,7 +421,7 @@ Useful options:
 | Option | Where | What it does |
 | --- | --- | --- |
 | `--config FILE` | every command | Use another config; runs and caches live next to it. |
-| `--json` | every command | Machine-readable output. |
+| `--json` | every command except `init` | Machine-readable output. |
 | `--plan-only` | `run` | Stop after planning; edit `runs/<id>/plan.json`, then `resume`. |
 | `--dry-run` | `run` | Run intake, the baseline gates and, with `--from-plan`, the plan checks, then stop. No model is called and the worktree is removed. `"dryRun": true` in the config does the same for every `run`. |
 | `--require-green-baseline` | `run` | Stop after intake when a blocking gate already fails (see `requireGreenBaseline`). |
@@ -428,7 +430,7 @@ Useful options:
 | `--from-plan FILE` | `run` | Skip the planner and run a plan you wrote (format below). With `--request` too, the request is kept as context for the implementer and reviewers. |
 | `--answers FILE` | `answer` | A JSON array of answers instead of typing them. |
 | `--accept-changes` | `answer`, `resume` | Continue a run although the harness version or its prompts changed since it started (see Troubleshooting). |
-| `--port N`, `--[no-]open` | `ui` | The app's port, and whether to open the browser. |
+| `--port N`, `--[no-]open`, `--lan [IP]` | `ui` | The app's port, whether to open the browser, and optional Phone (LAN mode) sharing. |
 
 A plan for `--from-plan` is the JSON the planner writes (`runs/<id>/plan.json`), and it is checked the same way:
 
@@ -452,7 +454,7 @@ A plan for `--from-plan` is the JSON the planner writes (`runs/<id>/plan.json`),
 }
 ```
 
-Each task creates or modifies at most `maxFilesPerTask` files and needs at least one `gate` or `test` item; a
+Each task creates, modifies or deletes at most `maxFilesPerTask` files and needs at least one `gate` or `test` item (when the stack has a test gate); a
 `test` path must be a test file. `read` and `modify` list existing files or files a task in `dependsOn` creates.
 
 Progress lines go to stderr; the result goes to stdout. Exit codes: `0` done, `1` the run failed (planning
@@ -642,7 +644,8 @@ read-only. The token goes only into the request to Figma, and layer names and te
   }
 },
 "roles": { "planner": "default", "implementer": "default", "fixer": "default",
-           "reviewer": "default", "verifier": "default", "summarizer": "default" }
+           "reviewer": "default", "verifier": "default", "summarizer": "default",
+           "rescuer": "default", "tester": "default" }
 ```
 
 Use two profiles to plan and review with a larger model and implement with a faster one. `HARNESS_<PROFILE>_BASE_URL`
@@ -687,7 +690,7 @@ pitfalls the reviewer and verifier are given). The example's Astro stack has a f
 version), `{checks}` (how many gates passed) and `{gates}` (their names), for example
 `"Commit by {model} from vb-harness {version}. {checks} checks passed"`.
 
-**Review** (`review`, default `full`): `full` reviews every task and the whole run; `light` skips the per-task
+**Review** (`review`, default `full` in `Config.parse`; `init` and the app start Balanced with `light`): `full` reviews every task and the whole run; `light` skips the per-task
 review of a small change (80 changed lines or fewer) whose gates passed first time, and keeps the final review;
 `off` skips review. In every mode the verifier stops when the run has used `maxVerifierCalls`, or after
 `maxRefutedInARow` claims in a row were refuted by the code; the claims left are recorded as unverified
@@ -877,8 +880,8 @@ rounds, tokens and time, plus tokens and time per role. Preparing the starting r
 
 ## Limitations
 
-- AstroJS is the only stack with a ready-made profile. Other projects use [their own checks](#projects-and-workspaces),
-  without the Astro-aware context map and docs. A project with no checks at all cannot be built in.
+- AstroJS, Next.js and Vite ship with ready-made profiles in `config.example.json` (Astro also has the Astro-aware
+  context map and local docs support). Other projects use [their own checks](#projects-and-workspaces). A project with no checks at all cannot be built in.
 - Review evidence uses a local docs checkout only; online docs are not fetched.
 - Gates run your tools on your machine: a gate is as trustworthy as the command you configure.
 - `harness cleanup` and `push` are not implemented yet; use `git` directly to push a branch.
@@ -917,11 +920,11 @@ and paste its summary, as described in [CONTRIBUTING.md](CONTRIBUTING.md). Desig
 
 ## License
 
-Apache-2.0, by [V and Bruno LLC](https://vandbruno.net/). See [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled
+[MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`), by [V and Bruno LLC](https://vandbruno.net/). See [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled
 Inter font is under the SIL Open Font License ([OFL.txt](lib/harness/ui/public/fonts/OFL.txt)).
 
 ## Disclaimer
 
 All local AI models are prone to mistakes: always check their output before you use it. VB Harness is for
 experimentation only. It is provided as is, with no warranty or guarantee of any kind (see the
-[Apache-2.0 license](LICENSE)); you run it at your own risk, and using it means you accept that.
+[MITNC-1.0 license](LICENSE)); you run it at your own risk, and using it means you accept that.

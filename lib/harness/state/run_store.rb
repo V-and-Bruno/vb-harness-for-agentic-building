@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "fileutils"
@@ -25,6 +25,7 @@ module Harness
       def initialize(runs_dir:, run_id:)
         @run_id = run_id
         @dir = File.join(runs_dir, run_id)
+        @mutex = Mutex.new
       end
 
       # @return [String]
@@ -49,8 +50,7 @@ module Harness
       # @param text [String] the feature request, saved as runs/<runId>/request.md
       # @return [void]
       def write_request(text)
-        FileUtils.mkdir_p(@dir)
-        File.write(File.join(@dir, "request.md"), text, encoding: "UTF-8")
+        State.write_atomic_bytes(File.join(@dir, "request.md"), text.to_s.encode(Encoding::UTF_8))
       end
 
       # @return [String, nil]
@@ -82,9 +82,11 @@ module Harness
       # @param fields [Hash]
       # @return [Hash] the new content
       def update_run(fields)
-        data = read_run.merge(fields)
-        write_run(data)
-        data
+        @mutex.synchronize do
+          data = read_run.merge(fields)
+          write_run(data)
+          data
+        end
       end
 
       # @param id [String]
@@ -109,11 +111,10 @@ module Harness
       def write_task_file(id, name, content)
         path = File.join(task_dir(id), name)
         if content.is_a?(String)
-          FileUtils.mkdir_p(File.dirname(path))
           # Bytes as they are: text mode on Windows turned every "\n" of blocked.patch into "\r\n", and git apply
           # then warned about trailing whitespace on every line.
-          File.binwrite("#{path}.tmp", content.encode(Encoding::UTF_8))
-          File.rename("#{path}.tmp", path)
+          bytes = content.valid_encoding? ? content.encode(Encoding::UTF_8) : content.dup.force_encoding(Encoding::UTF_8).scrub
+          State.write_atomic_bytes(path, bytes)
         else
           State.write_json(path, content)
         end

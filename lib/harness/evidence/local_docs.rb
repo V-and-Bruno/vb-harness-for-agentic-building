@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "find"
@@ -47,9 +47,10 @@ module Harness
 
       # @param query [String]
       # @param k [Integer]
+      # @param min_matched [Float]
       # @return [Array<TextIndex::Hit>]
-      def search(query, k = 5)
-        @index.search(query, k)
+      def search(query, k = 5, min_matched: 0.0)
+        @index.search(query, k, min_matched: min_matched)
       end
 
       # Split a page into heading sections with line ranges; headings inside code fences are not headings.
@@ -58,13 +59,17 @@ module Harness
       # @return [Array<Hash>]
       def self.sectionize(rel, content)
         lines = content.gsub("\r\n", "\n").split("\n", -1)
-        title = (content[/^title:\s*(.+)$/, 1] || rel).sub(/\A['"]/, "").sub(/['"]\z/, "")
-        slug = rel.sub(%r{\Aen/}, "").sub(/\.mdx?\z/, "").sub(%r{/index\z}, "")
         start = 0
+        frontmatter = ""
         if lines[0] == "---"
           close = (1...lines.size).find { |i| lines[i] == "---" }
-          start = close + 1 if close
+          if close
+            frontmatter = lines[1...close].join("\n")
+            start = close + 1
+          end
         end
+        title = (frontmatter[/^title:\s*(.+)$/, 1] || rel).strip.sub(/\A['"]/, "").sub(/['"]\z/, "")
+        slug = rel.sub(%r{\Aen/}, "").sub(/\.mdx?\z/, "").sub(%r{/index\z}, "")
         sections = []
         heading = title
         flush = lambda do |from, to|
@@ -73,12 +78,18 @@ module Harness
 
           sections << { "path" => rel, "slug" => slug, "title" => title, "heading" => heading,
                         "anchor" => heading == title ? "" : slugify(heading), "lineStart" => from + 1, "lineEnd" => to,
-                        "text" => "#{heading}\n#{body}"[0, MAX_SECTION_CHARS] }
+                        "text" => "#{heading}\n#{body}" }
         end
-        in_fence = false
+        fence = nil
         (start...lines.size).each do |i|
-          in_fence = !in_fence if lines[i].match?(/\A\s*(?:\x60{3}|~~~)/)
-          m = !in_fence && lines[i].match(/\A(\#{2,4})\s+(.+)\z/)
+          if fence
+            fence = nil if lines[i].match?(/\A\s*#{Regexp.escape(fence[0])}{#{fence[1]},}\s*\z/)
+            next
+          elsif (fm = lines[i].match(/\A\s*(\x60{3,}|~{3,})/))
+            fence = [fm[1][0], fm[1].length]
+            next
+          end
+          m = lines[i].match(/\A(\#{2,4})\s+(.+)\z/)
           next unless m
 
           flush.call(start, i)
@@ -113,17 +124,42 @@ module Harness
         { "commit" => commit, "version" => { "latestSince" => since, "latestUpgradeGuide" => upgrade }, "docs" => docs }
       end
 
-      # The checkout's HEAD commit, read from .git without running git.
+      # The checkout's HEAD commit, read from .git (directory or worktree gitdir file) without running git.
       # @return [String]
       def self.read_commit(root)
-        head = File.read(File.join(root, ".git", "HEAD")).strip
+        git_path = File.join(root, ".git")
+        git_dir = if File.directory?(git_path)
+                    git_path
+                  elsif File.file?(git_path)
+                    raw = File.read(git_path).strip
+                    return "unknown" unless raw.start_with?("gitdir:")
+
+                    File.expand_path(raw.sub(/\Agitdir:\s*/, ""), root)
+                  else
+                    return "unknown"
+                  end
+        head = File.read(File.join(git_dir, "HEAD")).strip
         return head if head.match?(/\A\h{40}\z/)
 
         ref = head.sub(/\Aref:\s*/, "")
-        loose = File.join(root, ".git", *ref.split("/"))
+        loose = File.join(git_dir, *ref.split("/"))
         return File.read(loose).strip if File.file?(loose)
 
-        line = File.read(File.join(root, ".git", "packed-refs")).lines.find { |l| l.strip.end_with?(" #{ref}") }
+        common = if File.file?(File.join(git_dir, "commondir"))
+                   File.expand_path(File.read(File.join(git_dir, "commondir")).strip, git_dir)
+                 else
+                   git_dir
+                 end
+        common_loose = File.join(common, *ref.split("/"))
+        return File.read(common_loose).strip if common != git_dir && File.file?(common_loose)
+
+        packed = File.join(common, "packed-refs")
+        return "unknown" unless File.file?(packed)
+
+        line = File.read(packed).lines.find do |l|
+          s = l.strip
+          !s.empty? && !s.start_with?("#", "^") && s.end_with?(" #{ref}")
+        end
         line ? line.split(" ").first : "unknown"
       rescue SystemCallError
         "unknown"

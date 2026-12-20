@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -15,8 +15,9 @@ module Harness
     # new config starts in the default mode (Modes::DEFAULT), as `harness init` does.
     module Setup
       EXAMPLE = File.expand_path("../../../config.example.json", __dir__)
-      NAME = /\A[a-z][a-z0-9-]{0,31}\z/
-      KEY_ENV = /\A[A-Z_][A-Z0-9_]{0,63}\z/
+      NAME = /\A[a-z][a-z0-9_-]{0,31}\z/
+      KEY_ENV = Model::ENV_NAME
+      PROBE_FIELDS = %w[contextTokens structuredOutput toolCalls continuation].freeze
 
       # @param path [String] config.json
       # @param name [String] profile name, e.g. "lmstudio"
@@ -34,15 +35,32 @@ module Harness
         raise ParseError, "set up a first model before a second one" if fresh && second
 
         name = Modes::SECOND if second
-        cfg = JSON.parse(File.read(fresh ? EXAMPLE : path, encoding: "UTF-8"))
-        template = JSON.parse(File.read(EXAMPLE, encoding: "UTF-8"))["profiles"]["default"]
-        profile = (cfg["profiles"][name] || template).merge("baseUrl" => base_url.chomp("/"), "model" => model, "apiKeyEnv" => key_env)
+        cfg = read_json(fresh ? EXAMPLE : path)
+        template = read_json(EXAMPLE)["profiles"]["default"]
+        profiles = cfg["profiles"]
+        raise ParseError, "#{File.basename(path)}: profiles must be a JSON object" unless profiles.is_a?(Hash)
+
+        if second && Modes.primary(cfg) == Modes::SECOND
+          raise ParseError, "second model profile cannot overwrite the implementer profile (#{Modes::SECOND})"
+        end
+
+        normalized_url = base_url.sub(%r{/+\z}, "")
+        existing = profiles[name]
+        changed = existing.is_a?(Hash) &&
+                  (existing["baseUrl"].to_s.sub(%r{/+\z}, "") != normalized_url || existing["model"] != model)
+        profile = (existing.is_a?(Hash) ? existing : template).merge("baseUrl" => normalized_url, "model" => model, "apiKeyEnv" => key_env)
+        if changed
+          PROBE_FIELDS.each { |k| profile[k] = "probe" }
+          thinking = profile["thinking"].is_a?(Hash) ? profile["thinking"].dup : {}
+          thinking["control"] = "probe"
+          profile["thinking"] = thinking
+        end
         if fresh
           cfg["profiles"] = { name => profile }
           cfg["roles"] = cfg["roles"].transform_values { name }
           Modes.apply(cfg, Modes::DEFAULT)
         else
-          cfg["profiles"][name] = profile
+          profiles[name] = profile
         end
         Modes.assign_second(cfg, name) if second
         write(path, cfg)
@@ -59,7 +77,7 @@ module Harness
       def self.update(path:, mode: nil, second: false, run_mode: nil)
         raise ConfigError, "set up a model provider first (Settings)" unless File.file?(path)
 
-        cfg = JSON.parse(File.read(path, encoding: "UTF-8"))
+        cfg = read_json(path)
         Modes.apply(cfg, mode) if mode
         Modes.assign_second(cfg, second) unless second == false
         cfg["mode"] = run_mode if run_mode
@@ -70,9 +88,10 @@ module Harness
       # is a JSON object that parses as a valid config, so a typo never leaves the harness unable to start.
       # @param path [String] config.json
       # @param text [String] the new config as JSON
+      # @param env [Hash{String=>String}] optional env overrides passed to Config.parse
       # @return [Hash] the written config
       # @raise [ParseError] when the text is not a JSON object or not a valid config (the message says where)
-      def self.replace(path:, text:)
+      def self.replace(path:, text:, env: {})
         raise ParseError, "the config is too large" if text.bytesize > MAX_CONFIG_BYTES
 
         cfg = begin
@@ -82,18 +101,28 @@ module Harness
         end
         raise ParseError, "the config must be a JSON object ({ ... })" unless cfg.is_a?(Hash)
 
-        write(path, cfg)
+        write(path, cfg, env: env)
       end
 
       MAX_CONFIG_BYTES = 512 * 1024
 
+      # @return [Hash]
+      def self.read_json(path)
+        parsed = JSON.parse(File.read(path, encoding: "UTF-8"))
+        raise ParseError, "#{File.basename(path)} must be a JSON object ({ ... })" unless parsed.is_a?(Hash)
+
+        parsed
+      rescue JSON::ParserError => e
+        raise ParseError, "#{File.basename(path)} is not valid JSON (#{e.message.lines.first.to_s.strip[0, 200]})"
+      end
+
       # @return [Hash] cfg, after it parsed as a valid config
-      def self.write(path, cfg)
-        Config.parse(cfg)
+      def self.write(path, cfg, env: {})
+        Config.parse(cfg, env: env)
         State.write_json(path, cfg)
         cfg
       end
-      private_class_method :write
+      private_class_method :read_json, :write
     end
   end
 end

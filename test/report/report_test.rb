@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # DESIGN.md 10.2 and 11.5: report.md and harness status, built from a run's files.
@@ -169,5 +169,28 @@ class ReportTest < Minitest::Test
     json = TestSupport::Sink.new
     Harness::CLI.run(["status", @store.run_id, "--config", config, "--json"], out: json, err: TestSupport::Sink.new)
     assert_equal "done", JSON.parse(json.string)["status"]
+  end
+
+  def test_render_warns_on_timeout_handles_empty_plan_and_status_stays_plain_text
+    @store = Harness::State::RunStore.new(runs_dir: File.join(@tmp, "runs"), run_id: "r20261021-120000-abcd")
+    @store.write_run({ "status" => "running", "questions" => ["Use <b>bold</b>?"] })
+    Harness::State.write_json(@store.baseline_path, { "e2e" => { "gate" => "e2e", "status" => "timeout", "reason" => "timed out" } })
+    events = Harness::State::Events.new(path: @store.events_path, run_id: @store.run_id)
+    events.emit(stage: "task.apply", kind: "rejected", reason: "model.invalid_json")
+    events.emit(stage: "plan", kind: "rejected", reason: "model.invalid_json")
+    md = Harness::Report::Render.markdown(@store)
+    assert_includes md, "**Gate not run:** `e2e` timed out"
+    assert_includes md, "No plan has been made yet."
+    assert_includes md, "Wait for the build to finish."
+    assert_includes md, "task.apply, plan"
+
+    status = Harness::Report::Status.render(@store)
+    assert_includes status, "Question: Use <b>bold</b>?"
+    refute_includes status, "&lt;b&gt;"
+    assert_includes status, "task.apply, plan"
+    assert_equal "running", Harness::Report::Status.json(@store)["status"]
+
+    File.write(@store.lock_path, JSON.generate({ "pid" => 999_999_999 }))
+    assert Harness::Report::Status.finished?(@store), "dead lock PID stops --watch"
   end
 end

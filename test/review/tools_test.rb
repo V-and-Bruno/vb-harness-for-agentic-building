@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # DESIGN.md 8.1: read_file and find_symbol are read-only, guarded by I2 and fenced (I9); the tool loop runs natively
@@ -70,11 +70,30 @@ class ToolsTest < Minitest::Test
     end
     r = Harness::Review::ToolLoop.run(client: client({}), role: :verifier, system: "s untrusted", user: "u", label: "t",
                                       toolbox: @box, max_calls: 2)
-    assert_equal "DONE", r.text
+    assert_equal "", r.text
     assert_equal 2, @box.calls.size, "capped at max_calls"
-    assert_equal [true, true, false], @server.chat_bodies.map { |b| b.key?("tools") }
+    assert_equal [true, true], @server.chat_bodies.map { |b| b.key?("tools") }, "no wasted LLM call after max_calls"
     tool_msgs = r.history.select { |m| m["role"] == "tool" }
     assert(tool_msgs.all? { |m| m["content"].match?(FENCED) })
+  end
+
+  def test_lookup_request_and_bad_args_and_read_max_bytes
+    assert_raises(Harness::ParseError) { Harness::Review::ToolLoop.lookup_request({}) }
+    assert_nil Harness::Review::ToolLoop.lookup_request({ "done" => true })
+
+    File.write(File.join(@root, "huge.txt"), "x" * (2 * 1024 * 1024 + 1))
+    assert_match(/error: huge\.txt is 2048 KB/, @box.call("read_file", { "path" => "huge.txt", "start_line" => 1, "end_line" => 5 }))
+
+    @server = Fake.new do |body, _n|
+      if body["messages"].none? { |m| m["role"] == "tool" }
+        Fake.ok("", tool_calls: [{ "id" => "b1", "type" => "function", "function" => { "name" => "read_file", "arguments" => "{bad" } }])
+      else
+        Fake.ok("DONE")
+      end
+    end
+    r = Harness::Review::ToolLoop.run(client: client({}), role: :verifier, system: "s untrusted", user: "u", label: "t",
+                                      toolbox: @box, max_calls: 2)
+    assert_includes r.history.find { |m| m["role"] == "tool" }["content"], "error: invalid JSON in tool arguments"
   end
 
   def test_emulated_loop_uses_the_json_lookup_protocol

@@ -1,7 +1,8 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
+require "digest"
 require "json"
 require_relative "../config"
 require_relative "../demo"
@@ -67,6 +68,10 @@ module Harness
         @previews = Previews.new
         @probe_mutex = Mutex.new
         @probe_state = nil
+        @probe_seq = 0
+        @config_mutex = Mutex.new
+        @static_mutex = Mutex.new
+        @static_cache = {}
         @builds = Builds.new(runs_dir: File.join(@home, "runs"), pipeline: -> { @pipeline_for.call(config!, @home) },
                              fixes: ->(run) { run_fixes(run) })
         # Try the demo: its own folder, config and scripted model, so the user's config and runs are never touched.
@@ -86,11 +91,15 @@ module Harness
         Response.error(503, e.message)
       end
 
-      # Stop what the app started that outlives a request: the Preview dev servers.
+      # Stop what the app started that outlives a request: the Preview dev servers and the demo model server.
       # @return [void]
       def shutdown
         @previews.stop_all
+        @demo_server&.stop
       end
+
+      # @return [String] current appearance mode ("system", "dark" or "light")
+      def appearance_mode = Appearance.load(@home).mode
 
       private
 
@@ -117,7 +126,7 @@ module Harness
 
       # @return [Response]
       def route(req)
-        return static(*STATIC[req.path]) if req.method == "GET" && STATIC.key?(req.path)
+        return static(req, *STATIC[req.path]) if req.method == "GET" && STATIC.key?(req.path)
 
         ROUTES.each do |method, pattern, handler|
           next unless req.method == method && (m = pattern.match(req.path))
@@ -171,8 +180,21 @@ module Harness
         when :settings_post then settings_post(body(req))
         when :config_get then Response.json({ "text" => File.file?(@config_path) ? File.read(@config_path, encoding: "UTF-8") : "" })
         when :config_post
-          Providers::Setup.replace(path: @config_path, text: body(req)["text"].to_s)
-          load_config
+          @config_mutex.synchronize do
+            text = body(req)["text"].to_s
+            raise ParseError, "the config is too large" if text.bytesize > Providers::Setup::MAX_CONFIG_BYTES
+
+            parsed = begin
+              JSON.parse(text)
+            rescue JSON::ParserError => e
+              raise ParseError, "not valid JSON: #{e.message.lines.first.to_s.strip[0, 200]}"
+            end
+            raise ParseError, "the config must be a JSON object ({ ... })" unless parsed.is_a?(Hash)
+
+            Config.parse(parsed, env: @env)
+            Providers::Setup.replace(path: @config_path, text: text)
+            load_config_unlocked
+          end
           Response.json(settings)
         when :doctor then Response.json(doctor(req.query["project"]))
         when :projects then Response.json(projects!.list.map { |p| project_json(p) })
@@ -202,12 +224,17 @@ module Harness
           project = projects!.find(data["name"].to_s)
           apply_fix(projects!.fixes_for(project.path), project.path, data)
         when "link"
-          project = projects!.link(data["path"], add_checks: data["addChecks"] == true)
-          load_config
+          project = @config_mutex.synchronize do
+            p = projects!.link(data["path"], add_checks: data["addChecks"] == true)
+            load_config_unlocked
+            p
+          end
           Response.json(project_json(project))
         when "unlink"
-          projects!.unlink(data["name"].to_s)
-          load_config
+          @config_mutex.synchronize do
+            projects!.unlink(data["name"].to_s)
+            load_config_unlocked
+          end
           Response.json({ "ok" => true })
         when "clone", "create"
           tpl = data["template"].to_s.empty? ? "astro" : data["template"].to_s
@@ -229,7 +256,7 @@ module Harness
         if data["run"]
           run = builds_for(data["run"].to_s).run_info(data["run"].to_s)
           path = run["worktree"].to_s
-          raise ConfigError, "this build's copy was removed (harness cleanup): preview the project instead" unless File.directory?(path)
+          raise ConfigError, "this build's copy was removed: preview the project instead" unless File.directory?(path)
 
           key = "run:#{data['run']}"
           label = "build #{data['run']}"
@@ -253,14 +280,37 @@ module Harness
       # as runs do: a dev server writes caches (Astro's .astro/), and the user's checkout must stay as it is (I11).
       # @return [String] the copy's folder
       def preview_copy(project, stack)
-        git = Repo::Git.new(env: Gates::Env.build(@env, allow: config!.gate_env_allow))
+        git = Repo::Git.new(env: Gates::Env.build(@env, allow: config!.gate_env_allow), cache_dir: File.join(@home, ".cache"))
         top = Repo::Worktree.top_level(project.path, git)
-        dir = File.join(@home, "workspaces", "preview-#{project.name}")
-        git.run(["worktree", "remove", "--force", dir], chdir: top) if File.exist?(dir)
-        FileUtils.mkdir_p(File.dirname(dir))
+        ws = File.join(@home, "workspaces")
+        clean_stale_previews(ws, keep: project.name)
+        dir = File.join(ws, "preview-#{project.name}")
+        if File.exist?(dir)
+          begin
+            git.run(["worktree", "remove", "--force", dir], chdir: top)
+          rescue GitError
+            FileUtils.rm_rf(dir)
+          end
+        end
+        FileUtils.mkdir_p(ws)
         git.run(["worktree", "add", "--detach", dir, "HEAD"], chdir: top)
         stack.dependency_dirs.each { |d| Repo::Mirror.link(File.join(top, d), File.join(dir, d)) }
         dir
+      end
+
+      def clean_stale_previews(ws, keep:)
+        return unless File.directory?(ws)
+
+        active = @previews.list.filter_map { |p| p["key"].delete_prefix("project:") if p["key"].to_s.start_with?("project:") }
+        active << keep
+        Dir.glob(File.join(ws, "preview-*")).each do |entry|
+          name = File.basename(entry).delete_prefix("preview-")
+          next if active.include?(name) || !File.directory?(entry)
+
+          FileUtils.rm_rf(entry)
+        rescue SystemCallError
+          nil
+        end
       end
 
       # @param path [String] a project folder
@@ -302,8 +352,11 @@ module Harness
         end
 
         if fix.id == Projects::CHECKS
-          added = projects!.add_checks(path)
-          load_config
+          added = @config_mutex.synchronize do
+            res = projects!.add_checks(path)
+            load_config_unlocked
+            res
+          end
           return Response.json({ "ok" => true, "label" => fix.label, "output" => added.join("\n") })
         end
 
@@ -364,27 +417,51 @@ module Harness
       # @param id [String] chat id
       # @return [Boolean]
       def building?(id)
-        run = chat_list.find { |c| c["id"] == id }&.fetch("runStatus", nil)
+        run_id = @chats.summary_of(id)&.fetch("run", nil)
+        return false unless run_id
+
+        run = builds_for(run_id).status(run_id)
         !run.nil? && !Builds::FINISHED.include?(run) && !Builds::WAITING.include?(run)
       end
 
-      def static(file, type)
-        Response.new(status: 200, headers: { "Content-Type" => type, "Cache-Control" => "no-cache" },
-                     body: File.binread(File.join(PUBLIC, file)), stream: nil)
+      def static(req, file, type)
+        full = File.join(PUBLIC, file)
+        mtime = File.stat(full).mtime
+        entry = @static_mutex.synchronize do
+          cached = @static_cache[file]
+          if cached && cached[:mtime] == mtime
+            cached
+          else
+            body = File.binread(full)
+            cc = type == "font/woff2" ? "public, max-age=31536000, immutable" : "no-cache"
+            etag = %("#{Digest::SHA256.hexdigest(body)[0, 16]}")
+            @static_cache[file] = { mtime: mtime, body: body, etag: etag, cache_control: cc }
+          end
+        end
+        inm = req.headers["if-none-match"].to_s
+        if !inm.empty? && inm.split(",").any? { |t| t.strip.delete_prefix("W/") == entry[:etag] }
+          return Response.new(status: 304, headers: { "ETag" => entry[:etag], "Cache-Control" => entry[:cache_control] },
+                              body: "", stream: nil)
+        end
+        Response.new(status: 200,
+                     headers: { "Content-Type" => type, "Cache-Control" => entry[:cache_control], "ETag" => entry[:etag] },
+                     body: entry[:body], stream: nil)
+      rescue Errno::ENOENT
+        Response.error(404, "not found")
       end
 
       # @return [Hash]
       def state
-        mode = File.file?(@config_path) ? Modes.current(JSON.parse(File.read(@config_path, encoding: "UTF-8"))) : nil
+        mode = @config_mutex.synchronize do
+          File.file?(@config_path) ? Modes.current(JSON.parse(File.read(@config_path, encoding: "UTF-8"))) : nil
+        rescue JSON::ParserError
+          nil
+        end
         { "configured" => !@config.nil?, "configPath" => @config_path, "chats" => chat_list,
           "models" => @conversation ? @conversation.models : [], "reasons" => State::Reasons::TEXT,
           "appearance" => Appearance.load(@home).to_json_hash,
           "mode" => mode,
-          "probe" => @probe_mutex.synchronize { @probe_state } }
-      rescue JSON::ParserError
-        { "configured" => !@config.nil?, "configPath" => @config_path, "chats" => chat_list,
-          "models" => @conversation ? @conversation.models : [], "reasons" => State::Reasons::TEXT,
-          "appearance" => Appearance.load(@home).to_json_hash, "mode" => nil,
+          "efforts" => Modes::ALL.map { |id, (label, text, _)| { "id" => id, "label" => label, "text" => text } },
           "probe" => @probe_mutex.synchronize { @probe_state } }
       end
 
@@ -434,12 +511,21 @@ module Harness
           status = projects!.status(project.path, name: project.name)
           raise ParseError, "#{project.name}: #{status.error}" if status.error
 
-          run = @builds.start(request: text, repo: project.path)
-          @chats.append(id, { "role" => "user", "content" => text, "mode" => "build" })
-          @chats.append(id, { "role" => "build", "runId" => run, "project" => project.name })
+          user_idx = @chats.append(id, { "role" => "user", "content" => text, "mode" => "build" })
+          begin
+            run = @builds.start(request: text, repo: project.path)
+            @chats.append(id, { "role" => "build", "runId" => run, "project" => project.name })
+          rescue StandardError
+            @chats.update(id) do |c|
+              msg = c["messages"][user_idx]
+              c["messages"].delete_at(user_idx) if msg && msg["role"] == "user" && msg["content"] == text
+            end
+            raise
+          end
           Response.json({ "run" => run })
         else
-          reads = data["reads"].nil? ? nil : projects!.find(data["reads"].to_s).name
+          reads_raw = data["reads"].to_s.strip
+          reads = reads_raw.empty? ? nil : projects!.find(reads_raw).name
           raise ParseError, "this model cannot look things up: it does not call tools" if reads && !@conversation.uses_tools?(chat)
           sees = @conversation.sees_images?(chat)
           raise ParseError, "this model cannot see pictures" unless images.empty? || sees
@@ -492,15 +578,19 @@ module Harness
       # and it is left out anyway.
       # @return [Hash]
       def settings
-        return { "configured" => false } unless File.file?(@config_path)
+        cfg = @config_mutex.synchronize do
+          return { "configured" => false } unless File.file?(@config_path)
 
-        cfg = JSON.parse(File.read(@config_path, encoding: "UTF-8"))
+          JSON.parse(File.read(@config_path, encoding: "UTF-8"))
+        end
         { "configured" => true, "mode" => Modes.current(cfg), "review" => cfg.fetch("review", "full"),
           "modes" => Modes::ALL.map { |id, (label, text, _)| { "id" => id, "label" => label, "text" => text } },
           "first" => cfg.fetch("roles", {}).fetch("implementer", "default"), "second" => Modes.second(cfg),
           "secondRoles" => Modes::SECOND_ROLES, "runMode" => cfg.fetch("mode", "pipeline"),
           "figma" => { "env" => figma_env = cfg.fetch("figmaTokenEnv", "FIGMA_TOKEN"), "set" => !@env[figma_env].to_s.empty? },
           "profiles" => cfg.fetch("profiles", {}).map { |name, p| { "profile" => name, "model" => p["model"], "baseUrl" => p["baseUrl"] } } }
+      rescue JSON::ParserError
+        { "configured" => false, "error" => "config.json is not valid JSON" }
       end
 
       # A demo run's events, report and stop live under demo/; every other run under runs/.
@@ -538,8 +628,10 @@ module Harness
       def settings_post(data)
         mode = data["mode"]&.to_s
         second = data.key?("second") ? data["second"]&.to_s&.then { |v| v.empty? ? nil : v } : false
-        Providers::Setup.update(path: @config_path, mode: mode, second: second, run_mode: data["runMode"]&.to_s)
-        load_config
+        @config_mutex.synchronize do
+          Providers::Setup.update(path: @config_path, mode: mode, second: second, run_mode: data["runMode"]&.to_s)
+          load_config_unlocked
+        end
         Response.json(settings)
       end
 
@@ -566,34 +658,44 @@ module Harness
       def use_provider(data)
         kind = data["kind"].to_s
         base = { "lmstudio" => @urls.fetch("lmstudio", Providers::Detect::LMSTUDIO_URL),
-                 "ollama" => "#{@urls.fetch('ollama', Providers::Detect::OLLAMA_URL)}/v1" }[kind] || data["baseUrl"].to_s
+                 "ollama" => "#{@urls.fetch('ollama', Providers::Detect::OLLAMA_URL).chomp('/')}/v1" }[kind] || data["baseUrl"].to_s
         name = kind.match?(/\A(?:lmstudio|ollama|custom)\z/) ? kind : "custom"
         model = data["model"].to_s
         raise ParseError, "choose a model" unless model.match?(Providers::Actions::MODEL)
 
         key_env = data["keyEnv"].to_s.empty? ? nil : data["keyEnv"].to_s
         second = data["as"] == "second"
-        Providers::Setup.use(path: @config_path, name: name, base_url: custom_url(name, base), model: model, key_env: key_env,
-                             second: second)
-        load_config
-        name = Modes::SECOND if second
-        profile = @config.profiles[name]
+        profile = nil
+        probe = nil
+        @config_mutex.synchronize do
+          Providers::Setup.use(path: @config_path, name: name, base_url: custom_url(name, base), model: model, key_env: key_env,
+                               second: second)
+          load_config_unlocked
+          name = Modes::SECOND if second
+          profile = @config.profiles[name]
+          probe = @probe
+        end
         if data["async"] == true
           started = { "status" => "probing", "profile" => name, "model" => model, "second" => second }
-          @probe_mutex.synchronize { @probe_state = started }
-          probe = @probe
+          seq = @probe_mutex.synchronize do
+            @probe_state = started
+            @probe_seq += 1
+          end
           Thread.new do
             caps = probe.call(profile, refresh: true)
             done = { "status" => "done", "profile" => name, "model" => caps.model_id, "summary" => plain_words(caps), "second" => second }
-            @probe_mutex.synchronize { @probe_state = done }
+            @probe_mutex.synchronize { @probe_state = done if @probe_seq == seq }
           rescue StandardError => e
-            @probe_mutex.synchronize { @probe_state = { "status" => "error", "profile" => name, "model" => model, "error" => e.message[0, 200], "second" => second } }
+            @probe_mutex.synchronize do
+              @probe_state = { "status" => "error", "profile" => name, "model" => model, "error" => e.message[0, 200], "second" => second } if @probe_seq == seq
+            end
           end
           return started
         end
-        caps = @probe.call(profile, refresh: true)
+        seq = @probe_mutex.synchronize { @probe_seq += 1 }
+        caps = probe.call(profile, refresh: true)
         done = { "status" => "done", "profile" => name, "model" => caps.model_id, "summary" => plain_words(caps), "second" => second }
-        @probe_mutex.synchronize { @probe_state = done }
+        @probe_mutex.synchronize { @probe_state = done if @probe_seq == seq }
         done
       end
 
@@ -607,7 +709,7 @@ module Harness
       # e.g. "16K context, JSON mode: yes, tools: no, thinking can be turned off"
       # @return [String]
       def plain_words(caps)
-        ctx = caps.context_tokens >= 1024 ? "#{(caps.context_tokens / 1024.0).round}K" : caps.context_tokens.to_s
+        ctx = caps.context_tokens >= 1024 ? "#{caps.context_tokens / 1024}K" : caps.context_tokens.to_s
         json = caps.structured_output == "prompt" ? "no" : "yes"
         tools = caps.tool_calls == "native" ? "yes" : "no"
         thinking = caps.thinking_control == "none" ? "thinking cannot be turned off" : "thinking can be turned off"
@@ -616,6 +718,11 @@ module Harness
 
       # @return [void]
       def load_config
+        @config_mutex.synchronize { load_config_unlocked }
+      end
+
+      # @return [void]
+      def load_config_unlocked
         @config = File.file?(@config_path) ? Config.load(@config_path, env: @env) : nil
         @probe = Model::Probe.new(http: @http, cache_dir: File.join(@home, ".cache"), env: @env)
         @projects = @config && Projects.new(home: @home, config_path: @config_path, config: @config, env: @env)
@@ -629,7 +736,7 @@ module Harness
       # @raise [ConfigError, GitError]
       def chat_tools(name, room)
         project = projects!.find(name)
-        git = Repo::Git.new(env: Gates::Env.build(@env, allow: config!.gate_env_allow))
+        git = Repo::Git.new(env: Gates::Env.build(@env, allow: config!.gate_env_allow), cache_dir: File.join(@home, ".cache"))
         raise ConfigError, "#{name}: not the top folder of a git repository" unless File.identical?(Repo::Worktree.top_level(project.path, git), project.path)
 
         ChatTools.new(root: File.realpath(project.path), stack: projects!.stack_for(project.path), settings: config!.agent, git: git, room: room)

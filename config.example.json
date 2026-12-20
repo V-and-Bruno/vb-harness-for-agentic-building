@@ -1,5 +1,5 @@
 {
-  "_comment": "Copy to config.json (git-ignored) or run `harness init`. Every value here is a placeholder or a default.",
+  "_comment": "Copy to config.json (git-ignored) or run `harness init`. Matches the Balanced preset (review: light); Config.parse defaults review to full when omitted.",
   "profiles": {
     "default": {
       "baseUrl": "http://127.0.0.1:8080/v1",
@@ -11,6 +11,7 @@
       "thinking": { "control": "probe", "effort": "low", "budgetTokens": null },
       "structuredOutput": "probe",
       "toolCalls": "probe",
+      "continuation": "probe",
       "concurrency": 1,
       "timeoutSec": 900,
       "promptNotes": null,
@@ -24,7 +25,9 @@
     "fixer": "default",
     "reviewer": "default",
     "verifier": "default",
-    "summarizer": "default"
+    "summarizer": "default",
+    "rescuer": "default",
+    "tester": "default"
   },
   "stack": "auto",
   "stacks": {
@@ -129,7 +132,7 @@
   "maxGateOutputBytes": 204800,
   "maxVerifierCalls": 60,
   "maxRefutedInARow": 3,
-  "review": "full",
+  "review": "light",
   "mode": "pipeline",
   "agent": {
     "maxSteps": 60,
@@ -138,6 +141,8 @@
     "investigate": true,
     "maxInvestigateSteps": 30,
     "askTimeoutSec": 900,
+    "maxRecoveries": 3,
+    "acceptanceTests": false,
     "commands": {
       "run_test_file": {
         "description": "run one test file with vitest",

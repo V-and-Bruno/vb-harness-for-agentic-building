@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # harness init with scripted answers (the REVIEWER wizard's tests, adapted).
@@ -127,17 +127,17 @@ class InitTest < Minitest::Test
 
   def test_a_second_model_takes_the_planner_and_reviewers
     @server = Fake.new(models: [{ "id" => "small-model" }, { "id" => "large-model" }])
-    code, out = init([@server.base_url, "", "1", "16384", "", "2", "", "", "2", "", "y"])
+    code, out = init([@server.base_url, "", "1", "16384", "", "2", "", "", "2", "32768", "", "y"])
     assert_equal 0, code, out
     cfg = JSON.parse(File.read(@path))
     assert_equal({ "planner" => "planning", "implementer" => "default", "fixer" => "default", "reviewer" => "planning",
-                   "verifier" => "planning", "summarizer" => "default" }, cfg["roles"])
-    assert_equal [@server.base_url, "large-model", "probe"], cfg["profiles"]["planning"].values_at("baseUrl", "model", "contextTokens")
+                   "verifier" => "planning", "summarizer" => "default", "rescuer" => "default", "tester" => "planning" }, cfg["roles"])
+    assert_equal [@server.base_url, "large-model", 32_768], cfg["profiles"]["planning"].values_at("baseUrl", "model", "contextTokens")
     assert_equal "small-model", cfg["profiles"]["default"]["model"]
-    assert_includes out, "second model large-model at #{@server.base_url} (planner, reviewer, verifier)"
+    assert_includes out, "second model large-model at #{@server.base_url} (planner, reviewer, verifier, tester)"
     assert Harness::Config.parse(cfg)
 
-    code, out = init(["y", "", "", "", "", "", "", "", "", "", "", "y"])
+    code, out = init(["y", "", "", "", "", "", "", "", "", "", "", "", "y"])
     assert_equal 0, code, out
     assert_includes out, "Models [2]", "an existing split is the default"
     init(["y", "", "", "", "", "", "1", "", "y"])
@@ -148,9 +148,39 @@ class InitTest < Minitest::Test
 
   def test_the_same_model_twice_is_one_model
     @server = Fake.new(models: [{ "id" => "m" }])
-    code, out = init([@server.base_url, "", "1", "probe", "", "2", "", "", "1", "", "y"])
+    code, out = init([@server.base_url, "", "1", "probe", "", "2", "", "", "1", "probe", "", "y"])
     assert_equal 0, code, out
     assert_includes out, "That is the first model again"
     assert_equal ["default"], JSON.parse(File.read(@path))["roles"].values.uniq
+  end
+
+  def test_preserves_non_default_primary_profile_and_prefers_loaded_provider
+    @server = Fake.new(models: [{ "id" => "m1" }])
+    existing = JSON.parse(File.read(Harness::CLI::Init::EXAMPLE))
+    existing["profiles"] = { "local" => existing["profiles"]["default"].merge("baseUrl" => @server.base_url, "model" => "m1") }
+    existing["roles"] = existing["roles"].transform_values { "local" }
+    File.write(@path, JSON.generate(existing))
+    code, out = init(["y", "", "", "", "", "", "", "", "y"])
+    assert_equal 0, code, out
+    assert_includes out, "Models [1]", "does not mistake non-default primary profile for a second model"
+    cfg = JSON.parse(File.read(@path))
+    assert_equal ["local"], cfg["roles"].values.uniq
+    assert_equal ["local"], cfg["profiles"].keys
+
+    File.delete(@path)
+    @detect = -> {
+      [
+        Harness::Providers::Provider.new(kind: "lmstudio", label: "LM Studio", base_url: "http://127.0.0.1:9/v1", up: true, models: [], cli: ["lms"], error: "no model is loaded"),
+        Harness::Providers::Provider.new(kind: "ollama", label: "Ollama", base_url: @server.base_url, up: true, models: ["m1"], cli: ["ollama"], error: nil),
+        Harness::Providers::Provider.new(kind: "local", label: "Local server", base_url: "http://127.0.0.1:8080/v1", up: false, models: [], cli: ["srv"], error: "down")
+      ]
+    }
+    code, out = init(["", "", "1", "probe", "", "", "", "y"])
+    assert_equal 0, code, out
+    assert_includes out, "Server URL [#{@server.base_url}]", "prefers provider with loaded models"
+    assert_includes out, "Local server CLI found, server is not running"
+
+    File.write(@path, "{corrupt")
+    assert_raises(Harness::ParseError) { init([]) }
   end
 end

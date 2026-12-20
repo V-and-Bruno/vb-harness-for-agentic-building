@@ -1,18 +1,7 @@
-<%# SPDX-License-Identifier: Apache-2.0 -%>
+<%# SPDX-License-Identifier: LicenseRef-MITNC-1.0 -%>
 <%# Copyright 2026 V and Bruno LLC -%>
 The task, as planned:
 <%= task %>
-
-The checks reported these problems:
-<%= diagnostics %>
-
-<% if failed -%>
-Your last fix could not be used, and nothing from it was applied:
-<%= failed %>
-
-<% end -%>
-The change so far (a diff against the last commit):
-<%= diff %>
 
 <% if request -%>
 The whole feature request this task is one part of. Take exact values, names and text from it; build only this task's part:
@@ -22,6 +11,22 @@ The whole feature request this task is one part of. Take exact values, names and
 Context:
 <% sections.each do |section| -%>
 <%= section %>
+
+<% end -%>
+The change so far (a diff against the last commit):
+<%= diff %>
+
+<% if defined?(history) && history && !history.empty? -%>
+Prior fix rounds:
+<%= history %>
+
+<% end -%>
+The checks reported these problems:
+<%= diagnostics %>
+
+<% if failed -%>
+Your last fix could not be used, and nothing from it was applied:
+<%= failed %>
 
 <% end -%>
 Write the edits that fix the problems.

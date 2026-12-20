@@ -1,10 +1,11 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
 require "optparse"
 require_relative "../errors"
+require_relative "../repo/worktree"
 require_relative "../report/render"
 require_relative "../report/status"
 require_relative "../state/run_store"
@@ -32,7 +33,8 @@ module Harness
           o.on("--json", "Machine-readable output") { opts[:json] = true }
           o.on("--watch", "Refresh every second until the run stops") { opts[:watch] = true } if name == "status"
         end.parse(args)
-        raise OptionParser::MissingArgument, "RUN_ID" if name == "report" && rest.size != 1
+        raise OptionParser::MissingArgument, "RUN_ID" if name == "report" && rest.empty?
+        raise OptionParser::InvalidArgument, "unexpected argument #{rest[1].inspect}" if rest.size > 1
 
         store = store_for(opts[:config], rest.first)
         name == "report" ? report(store, out, opts[:json]) : status(store, out, opts, sleeper)
@@ -46,8 +48,12 @@ module Harness
       # @raise [ConfigError]
       def self.store_for(config_path, run_id)
         runs = File.join(File.dirname(File.expand_path(config_path)), "runs")
-        run_id ||= Dir.children(runs).select { |d| File.file?(File.join(runs, d, "run.json")) }.max if File.directory?(runs)
-        raise ConfigError, "no runs in #{runs}" unless run_id
+        if run_id.nil?
+          run_id = Dir.children(runs).select { |d| d.match?(Repo::Worktree::RUN_ID) && File.file?(File.join(runs, d, "run.json")) }.max if File.directory?(runs)
+          raise ConfigError, "no runs in #{runs}" unless run_id
+        else
+          raise ConfigError, "no run #{run_id.to_s[0, 40]}" unless run_id.match?(Repo::Worktree::RUN_ID)
+        end
 
         store = State::RunStore.new(runs_dir: runs, run_id: run_id)
         raise ConfigError, "no run #{run_id}" unless store.exist?
@@ -69,7 +75,7 @@ module Harness
           return 0
         end
         loop do
-          out.print "\e[H\e[2J" if opts[:watch]
+          out.print "\e[H\e[2J" if opts[:watch] && out.respond_to?(:tty?) && out.tty?
           out.puts Report::Status.render(store)
           break if !opts[:watch] || Report::Status.finished?(store)
 

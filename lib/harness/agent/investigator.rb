@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require_relative "../prompts"
@@ -26,7 +26,8 @@ module Harness
         settings = config.agent
         toolbox = Toolbox.new(root: setup.worktree.root, protected: setup.stack.protected_paths, stack: setup.stack,
                               settings: settings, runner: setup.runner, worktree: setup.worktree, writable: false)
-        system = Prompts.render("agent_investigate_system", checks: setup.stack.gates.keys.join(", "))
+        checks = setup.stack.gates.values.reject { |g| g.scope == "touched" }.map(&:name).join(", ")
+        system = Prompts.render("agent_investigate_system", checks: checks)
         events = setup.events
         events.emit(stage: "map", kind: "stage_started", subject: "investigation")
         on_step = lambda do |kind, d|
@@ -39,8 +40,9 @@ module Harness
         session = Session.new(client: client, role: :planner, system: system, toolbox: toolbox, label: "investigate", on_step: on_step)
         result = session.run(Prompts.render("agent_investigate_user", request: request), max_steps: settings.max_investigate_steps)
         findings = result.finished || result.text.to_s.strip
+        truncated = result.finished && result.finished.length >= 4000 ? ", summary truncated at 4000 chars" : ""
         events.emit(stage: "map", kind: "stage_finished", subject: "investigation",
-                    detail: "#{session.steps} tool calls#{result.finished ? '' : ', stopped without finishing'}")
+                    detail: "#{session.steps} tool calls#{result.finished ? '' : ', stopped without finishing'}#{truncated}")
         return nil if findings.empty?
 
         File.write(saved, findings, encoding: "UTF-8")

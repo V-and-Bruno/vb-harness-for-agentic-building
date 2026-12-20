@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # M4 acceptance: planning with replans and its cap, blocking questions and answers, --plan-only, and
@@ -221,6 +221,40 @@ class PipelineTest < Minitest::Test
     assert_equal [["inspection folded into the task that writes", "T1 -> T2"]], events.map { |e| e.values_at(:subject, :detail) }
     only = fold.call([look])
     assert_equal ["T1"], only.tasks.map(&:id), "a plan where nothing writes is left for the checks"
+
+    # Transitive chain + fan-out + assert preservation
+    t0 = base.merge("id" => "T0", "intent" => "Read config.", "files" => { "read" => ["config.json"] },
+                    "acceptance" => [{ "kind" => "assert", "text" => "config checked" }])
+    t1_idle = base.merge("id" => "T1", "intent" => "Read price.", "dependsOn" => ["T0"], "files" => { "read" => ["price.ts"] })
+    w1 = base.merge("id" => "T2", "intent" => "Edit A.", "dependsOn" => ["T1"], "files" => { "modify" => ["a.ts"] })
+    w2 = base.merge("id" => "T3", "intent" => "Edit B.", "dependsOn" => ["T1"], "files" => { "modify" => ["b.ts"] })
+    fan = fold.call([t0, t1_idle, w1, w2])
+    assert_equal %w[T2 T3], fan.tasks.map(&:id)
+    fan.tasks.each do |w|
+      assert_empty w.depends_on
+      assert_includes w.files.read, "config.json"
+      assert_includes w.files.read, "price.ts"
+      assert_includes w.intent, "First: Read config."
+      assert(w.acceptance.any? { |a| a.kind == "assert" && a.text == "config checked" })
+    end
+  end
+
+  def test_planner_schema_includes_delete_and_overview_ranks_and_reads_manifests
+    props = Harness::Plan::Planner::SCHEMA.dig("properties", "tasks", "items", "properties", "files", "properties")
+    assert props.key?("delete")
+    Dir.mktmpdir("harness-ov-") do |dir|
+      FileUtils.mkdir_p(File.join(dir, "src", "api"))
+      File.write(File.join(dir, "src", "api", "index.ts"), "export const x = 1;\n")
+      File.write(File.join(dir, "src", "notes.ts"), "export const api = 1;\n")
+      File.write(File.join(dir, "package.json"), JSON.generate({ "peerDependencies" => { "react" => "^19.0.0" } }))
+      File.write(File.join(dir, "Gemfile"), "gem \"minitest\", \"~> 5.0\"\n")
+      secs = Harness::Plan::Overview.sections(root: dir, request: "Update the api endpoint", budget: 10_000, protected: [])
+      joined = secs.join("\n")
+      assert_includes joined, "react ^19.0.0 (peer)"
+      assert_includes joined, "minitest ~> 5.0"
+      assert_includes joined, "File src/api/index.ts:"
+      assert_includes secs.first, "Files in the repository:"
+    end
   end
 
   def test_replans_are_capped_and_the_plan_goes_to_the_user
@@ -400,5 +434,14 @@ class PipelineTest < Minitest::Test
     fixture({})
     assert_raises(Harness::ConfigError) { @fx.pipeline.resume("r-missing") }
     assert_raises(Harness::ConfigError) { @fx.pipeline.resume("../escape") }
+  end
+
+  def test_red_baseline_with_from_plan_persists_plan_and_removes_worktree
+    red = F::FILES.merge("src/lib/tax.ts" => "export const rate = 0.2; // BROKEN\n")
+    @fx = F.pipeline(@tmp, {}, files: red, top: { "requireGreenBaseline" => true })
+    r = @fx.pipeline.start(repo: @fx.repo, plan_hash: { "tasks" => [t1] })
+    assert_equal ["failed", 2], [r.status, r.exit_code]
+    assert r.plan_path && File.file?(r.plan_path), "given plan was persisted"
+    refute File.exist?(store(r).read_run["worktree"]), "worktree removed on early red baseline stop"
   end
 end

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 # Read-only Chat attachments (.csv, .xlsx, .pdf): deterministic parsing, Untrusted fencing,
@@ -70,5 +70,27 @@ class UIAttachmentsTest < Minitest::Test
 
     empty_pdf = { "kind" => "pdf", "name" => "locked.pdf", "pages" => 1, "text" => "  ", "images" => [] }
     assert_raises(Harness::ParseError) { A.parse([empty_pdf], sees_images: true, validate_images: C.method(:images)) }
+  end
+
+  def test_malformed_rows_column_truncation_dropped_sheets_and_unclosed_quotes
+    assert_raises(Harness::ParseError) do
+      A.parse([{ "kind" => "csv", "name" => "bad.csv", "rows" => ["not-an-array"] }],
+              sees_images: false, validate_images: C.method(:images))
+    end
+
+    wide_rows = [(0..45).map { |i| "c#{i}" }, (0..45).map { |i| "v#{i}" }]
+    wide = A.parse([{ "kind" => "csv", "name" => "wide.csv", "rows" => wide_rows }],
+                   sees_images: false, validate_images: C.method(:images))
+    assert_includes wide["files"].first["content"], "showing 40 of 46 columns"
+
+    sheets = (1..12).map { |i| { "name" => "S#{i}", "rows" => [["A"], ["#{i}"]] } }
+    xlsx = A.parse([{ "kind" => "xlsx", "name" => "many.xlsx", "sheets" => sheets }],
+                   sees_images: false, validate_images: C.method(:images))
+    assert_includes xlsx["files"].first["meta"], "2 omitted"
+    assert_includes xlsx["files"].first["content"], "2 more sheets omitted"
+
+    unclosed = A.parse([{ "kind" => "csv", "name" => "broken.csv", "text" => "a,b\n\"unclosed,val\n" }],
+                       sees_images: false, validate_images: C.method(:images))
+    assert_includes unclosed["files"].first["content"], "unclosed quote"
   end
 end

@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -98,9 +98,17 @@ module Harness
         require_green_baseline: Parse.bool!(h.fetch("requireGreenBaseline", false), "requireGreenBaseline"),
         mode: Parse.enum!(h.fetch("mode", "pipeline"), "mode", MODES),
         agent: Agent::Settings.parse(h.fetch("agent", {})),
-        figma_token_env: Parse.str!(h.fetch("figmaTokenEnv", "FIGMA_TOKEN"), "figmaTokenEnv"),
+        figma_token_env: parse_env_name(h.fetch("figmaTokenEnv", "FIGMA_TOKEN"), "figmaTokenEnv"),
         commit_trailer: parse_commit(h.fetch("commit", {}))
       )
+    end
+
+    # @return [String] validated env var name (never the token itself)
+    def self.parse_env_name(value, path)
+      name = Parse.str!(value, path)
+      return name if name.match?(Model::ENV_NAME)
+
+      raise ParseError, "#{path}: expected the name of an environment variable (letters, digits, underscore), not the token itself"
     end
 
     # @param raw [Hash] config["commit"]: {"trailer": "..."}
@@ -119,12 +127,19 @@ module Harness
     # @raise [ParseError]
     def self.parse_projects(raw)
       Parse.fail!("projects", "array", raw) unless raw.is_a?(Array)
+      seen = {}
       raw.each_with_index.to_h do |p, i|
         h = Parse.hash!(p, "projects[#{i}]")
         Parse.known_keys!(h, %w[name path], "projects[#{i}]")
         name = Parse.str!(h["name"], "projects[#{i}].name")
         Parse.fail!("projects[#{i}].name", "a short name of letters, digits, . _ -", name) unless name.match?(PROJECT_NAME)
-        [name, Parse.str!(h["path"], "projects[#{i}].path")]
+        raise ParseError, "projects[#{i}].name: duplicate project name #{name.inspect}" if seen.key?(name)
+
+        seen[name] = true
+        path = Parse.str!(h["path"], "projects[#{i}].path")
+        raise ParseError, "projects[#{i}].path: expected an absolute path, got #{path.inspect}" unless File.absolute_path?(path)
+
+        [name, path]
       end.freeze
     end
 
@@ -145,21 +160,33 @@ module Harness
 
         Model::Roles.check_name!(p.fallback, "profiles.#{p.name}.fallback", profiles.keys)
       end
+      profiles.each_value do |p|
+        visited = { p.name => true }
+        cur = p.fallback
+        while cur
+          raise ParseError, "profiles.#{p.name}.fallback: fallback cycle involving #{cur.inspect}" if visited.key?(cur)
+
+          visited[cur] = true
+          cur = profiles.fetch(cur).fallback
+        end
+      end
       profiles.freeze
     end
 
     # HARNESS_<NAME>_BASE_URL and HARNESS_<NAME>_MODEL override a profile, NAME upper-cased with
-    # other characters as "_".
+    # other characters as "_". Empty env values are ignored.
     # @return [Object] the profile hash with overrides applied
     def self.apply_env(name, raw, env)
       return raw unless raw.is_a?(Hash)
 
       key = Ascii.upcase(name).gsub(/[^A-Z0-9]/, "_")
       out = raw.dup
-      out["baseUrl"] = env["HARNESS_#{key}_BASE_URL"] if env["HARNESS_#{key}_BASE_URL"]
-      out["model"] = env["HARNESS_#{key}_MODEL"] if env["HARNESS_#{key}_MODEL"]
+      url = env["HARNESS_#{key}_BASE_URL"]
+      model = env["HARNESS_#{key}_MODEL"]
+      out["baseUrl"] = url unless url.nil? || url.empty?
+      out["model"] = model unless model.nil? || model.empty?
       out
     end
-    private_class_method :parse_projects, :parse_limits, :parse_profiles, :apply_env
+    private_class_method :parse_env_name, :parse_projects, :parse_limits, :parse_profiles, :apply_env
   end
 end

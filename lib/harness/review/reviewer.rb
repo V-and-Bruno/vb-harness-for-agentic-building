@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright 2026 V and Bruno LLC
 
 require "json"
@@ -20,7 +20,7 @@ module Harness
     # commit: claims confirmed by a failing test become follow-up fix tasks (at most maxReviewFixTasks per task),
     # and everything else is recorded for the report. Only confirmed claims are findings (I8).
     class Reviewer
-      TYPE_PARSERS = %w[tsc astro_check].freeze
+      TYPE_PARSERS = %w[tsc astro_check mypy pyright go_vet cargo_check].freeze
       FOLLOW_UP_ID = /R\d+\z/
 
       # @param client [Model::Client]
@@ -43,7 +43,7 @@ module Harness
         @events = events
         @store = store
         @map = map
-        @framework, @retriever = evidence(cache_dir)
+        @framework, @local_docs = evidence(cache_dir)
         @follow_ups = {}
       end
 
@@ -117,9 +117,10 @@ module Harness
 
       # @return [Hash]
       def review(task_id, diff, subject, typecheck_passed, name, scope)
+        retriever = @local_docs ? Evidence::Retriever.new(framework: @framework, local_docs: @local_docs, site_url: @stack.docs["siteUrl"]) : nil
         ctx = Context.new(client: @client, config: @config, events: @events, task: task_id, label: "#{name}.review",
                           root: @worktree.root, protected: @stack.protected_paths, map: @map, framework: @framework, notes: @stack.review_notes,
-                          retriever: @retriever)
+                          retriever: retriever)
         result = Pipeline.new(ctx).call(diff: diff, subject: subject, typecheck_passed: typecheck_passed, scope: scope)
         confirm = Confirm.new(ctx: ctx, stack: @stack, runner: @runner, baseline: @baseline, root: @worktree.root, name: name)
         confirmations = result.accepted.map { |c| confirm.call(c) }
@@ -127,7 +128,7 @@ module Harness
         {
           "summary" => result.summary,
           "findings" => confirmed.map { |c| claim_json(c.claim).merge("test" => c.test_path) },
-          "questions" => confirmations.reject { |c| c.status == "confirmed" }.map { |c| claim_json(c.claim).merge("reason" => c.reason, "detail" => c.detail) },
+          "questions" => confirmations.reject { |c| c.status == "confirmed" }.map { |c| claim_json(c.claim).merge("claimReason" => c.claim.reason, "reason" => c.reason, "detail" => c.detail) },
           "abstained" => result.claims.select { |c| c.outcome == "abstain" }.map { |c| claim_json(c) },
           "rejected" => result.claims.select { |c| c.outcome == "reject" }.map { |c| claim_json(c) },
           "suspicious" => result.suspicious,
@@ -165,14 +166,13 @@ module Harness
         !typed.empty? && typed.all?(&:ok?)
       end
 
-      # @return [Array(Evidence::Framework, Evidence::Retriever)]
+      # @return [Array(Evidence::Framework, Evidence::LocalDocs)]
       def evidence(cache_dir)
         name = @stack.framework["name"] || @stack.name
         package = @stack.framework["lockfilePackage"] || @stack.name
         framework = Evidence::Version.detect(@worktree.root, name: name, package: package)
         local = @stack.docs["local"].is_a?(String) ? Evidence::LocalDocs.load(root: @stack.docs["local"], cache_dir: cache_dir) : nil
-        retriever = local ? Evidence::Retriever.new(framework: framework, local_docs: local, site_url: @stack.docs["siteUrl"]) : nil
-        [framework, retriever]
+        [framework, local]
       end
     end
   end
