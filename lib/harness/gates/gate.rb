@@ -22,11 +22,39 @@ module Harness
     end
 
     # A configured check (DESIGN.md 6). phase is config "when": "task" or "integration".
-    Gate = Data.define(:name, :argv, :scope, :parser, :blocking, :cost_rank, :phase, :timeout_sec)
+    # suite_argv: optional command for baseline and integration when {tests} is empty.
+    Gate = Data.define(:name, :argv, :scope, :parser, :blocking, :cost_rank, :phase, :timeout_sec, :suite_argv) do
+      # @param suite_argv [Array<String>, nil] optional whole-suite command when {tests} is empty
+      def initialize(suite_argv: nil, **rest)
+        super
+      end
+
+      # When {tests} is empty (baseline and integration), it is dropped from argv. If {tests} directly follows an
+      # option flag such as "--files" or "-f" (and no suiteArgv is configured), that option is left without a value.
+      # @return [String, nil] the option flag that would be left dangling, or nil
+      def dangling_tests_option
+        return nil if suite_argv
+
+        idx = argv.index("{tests}")
+        return nil unless idx&.positive?
+
+        prev = argv[idx - 1]
+        prev.start_with?("-") && prev != "--" && !prev.include?("=") ? prev : nil
+      end
+
+      # The command as it runs at baseline and integration (with no {tests}). For touched-file gates, {files} stays
+      # as a placeholder since it depends on which files a task changes.
+      # @return [Array<String>]
+      def baseline_argv
+        return suite_argv if suite_argv
+
+        argv.reject { |a| a == "{tests}" }
+      end
+    end
 
     # Parsing for Gate.
     class Gate
-      KEYS = %w[argv scope parser blocking costRank when timeoutSec].freeze
+      KEYS = %w[argv suiteArgv scope parser blocking costRank when timeoutSec].freeze
       # A gate checks; it never installs (I10) or touches a remote (I4). Installs need the user's approval.
       PACKAGE_MANAGERS = %w[npm pnpm yarn bun].freeze
       INSTALL_WORDS = %w[install i add ci update upgrade up dlx].freeze
@@ -53,13 +81,23 @@ module Harness
         if scope == "project" && argv.include?("{files}")
           raise ParseError, "#{path}.argv: {files} cannot be used with scope \"project\"; use scope \"touched\" or remove {files}"
         end
+        suite_argv = if h.key?("suiteArgv") && !h["suiteArgv"].nil?
+                       sa = Parse.strings!(h["suiteArgv"], "#{path}.suiteArgv")
+                       Parse.fail!("#{path}.suiteArgv", "non-empty argv array", sa) if sa.empty? || sa[0].strip.empty?
+                       if sa.any? { |a| a.match?(/\{(?:files|tests)\}/) }
+                         raise ParseError, "#{path}.suiteArgv: must not contain {files} or {tests} placeholders"
+                       end
+                       refuse_side_effects!(sa, path)
+                       sa.dup.freeze
+                     end
         parser = h["parser"]
         Parse.enum!(parser, "#{path}.parser", PARSERS) unless parser.nil?
         new(name: name, argv: argv.dup.freeze, scope: scope,
             parser: parser, blocking: Parse.bool!(h.fetch("blocking", true), "#{path}.blocking"),
             cost_rank: Parse.int!(h.fetch("costRank", 5), "#{path}.costRank", min: 0),
             phase: Parse.enum!(h.fetch("when", "task"), "#{path}.when", %w[task integration]),
-            timeout_sec: Parse.int!(h.fetch("timeoutSec", 600), "#{path}.timeoutSec", min: 1))
+            timeout_sec: Parse.int!(h.fetch("timeoutSec", 600), "#{path}.timeoutSec", min: 1),
+            suite_argv: suite_argv)
       end
 
       # @return [void]

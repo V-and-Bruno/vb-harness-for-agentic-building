@@ -19,10 +19,20 @@ module Harness
   # what to do. Nothing is written, installed or started, and no model is asked to generate: a server is only
   # asked for its model list. Keys are never read into the output, only whether the named variable is set (I12).
   class Doctor
-    # One check. area: what was checked; ok: false for a problem; detail: what was found; fix: what to do, or nil.
-    Check = Data.define(:area, :ok, :detail, :fix) do
+    # One check. area: what was checked; ok: false for a problem; detail: what was found; fix: what to do, or nil;
+    # command: expanded command for a gate check, or nil.
+    Check = Data.define(:area, :ok, :detail, :fix, :command) do
+      # @param command [String, nil]
+      def initialize(command: nil, **rest)
+        super
+      end
+
       # @return [Hash]
-      def to_json_hash = { "area" => area, "ok" => ok, "detail" => detail, "fix" => fix }
+      def to_json_hash
+        h = { "area" => area, "ok" => ok, "detail" => detail, "fix" => fix }
+        h["command"] = command if command
+        h
+      end
     end
 
     MIN_RUBY = "3.3"
@@ -198,12 +208,14 @@ module Harness
     # @return [Check]
     def gate_check(gate, top, env)
       cmd = gate.argv.first
+      expanded = gate.baseline_argv.join(" ")
       has_sep = cmd.include?("/") || cmd.include?("\\")
       exists = Exec.resolve(cmd, path: env_get(env, "PATH"), pathext: env_get(env, "PATHEXT")) ||
                (has_sep && File.file?(File.expand_path(cmd, top))) ||
                File.file?(File.join(top, cmd))
       unless exists
-        return Check.new(area: "gate", ok: false, detail: "#{gate.name}: #{cmd} was not found", fix: "install #{cmd}, or change the gate's argv")
+        return Check.new(area: "gate", ok: false, detail: "#{gate.name}: #{cmd} was not found",
+                         fix: "install #{cmd}, or change the gate's argv", command: expanded)
       end
 
       sep = gate.argv.index("--")
@@ -214,11 +226,19 @@ module Harness
         unless bins.any? { |b| File.file?(b) }
           optional = gate.blocking == false
           return Check.new(area: "gate", ok: optional, detail: "#{gate.name}: #{tool} is not installed in the project",
-                           fix: "add #{tool} to the project's dependencies and install them#{optional ? ' (this gate does not block)' : ''}")
+                           fix: "add #{tool} to the project's dependencies and install them#{optional ? ' (this gate does not block)' : ''}",
+                           command: expanded)
         end
       end
 
-      Check.new(area: "gate", ok: true, detail: "#{gate.name}: #{tool || File.basename(cmd)} found", fix: nil)
+      if (opt = gate.dangling_tests_option)
+        return Check.new(area: "gate", ok: false,
+                         detail: "#{gate.name}: option #{opt} before {tests} has no value when {tests} is empty (baseline/integration)",
+                         fix: "add suiteArgv for baseline and integration, or remove #{opt} before {tests}",
+                         command: expanded)
+      end
+
+      Check.new(area: "gate", ok: true, detail: "#{gate.name}: #{tool || File.basename(cmd)} found", fix: nil, command: expanded)
     end
 
     # @return [String, nil] case-insensitive env lookup

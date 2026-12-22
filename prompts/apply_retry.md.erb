@@ -8,4 +8,8 @@ Your accepted edits were applied first, so the file has changed. Copy each "sear
 <%= staged %>
 <% end -%>
 
+<% if defined?(has_kept) && has_kept -%>
+Your other edits were valid and kept. Send corrected versions of only the rejected edits in the same JSON format, or reply with {"edits": [], "tests": [], "notes": "..."} to drop the rejected edits and apply the remaining valid ones. Copy each "search" text exactly from the current file.
+<% else -%>
 Send corrected versions of only the rejected edits, in the same JSON format. Copy each "search" text exactly from the current file.
+<% end -%>

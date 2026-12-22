@@ -103,7 +103,7 @@ module Harness
       # @param tests [Array<String>]
       # @return [Array(Result, String)] the result and up to OUTPUT_TAIL characters of stdout and stderr
       def run_with_output(gate, files: [], tests: [])
-        argv = expand(gate.argv, files, tests)
+        argv = expand(gate.argv, files, tests, suite_argv: gate.suite_argv)
         return [skipped(gate, "no files to check", gate.argv), ""] if argv.nil?
 
         r = Exec.run(argv, chdir: @root, env: @env, timeout: gate.timeout_sec, max_output: @max_output)
@@ -158,10 +158,11 @@ module Harness
       private
 
       # {files} and {tests} become separate argv entries. Returns nil when {files} has nothing to check;
-      # an empty {tests} is dropped so the whole suite runs.
+      # an empty {tests} uses suite_argv when configured, else drops {tests} so the whole suite runs.
       # @return [Array<String>, nil]
-      def expand(argv, files, tests)
+      def expand(argv, files, tests, suite_argv: nil)
         return nil if argv.include?("{files}") && files.empty?
+        return suite_argv.dup if tests.empty? && suite_argv
 
         argv.flat_map do |a|
           case a

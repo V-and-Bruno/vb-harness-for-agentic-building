@@ -38,16 +38,17 @@ module Harness
       }.freeze
 
       # @param raw [Hash] model JSON
+      # @param allow_empty [Boolean] true on apply_retry when valid edits were kept, so an empty reply drops the rejected edits
       # @return [EditSet]
       # @raise [ParseError] with the exact path, e.g. "edits[1].search: expected non-empty string, got nil"
-      def self.parse(raw)
+      def self.parse(raw, allow_empty: false)
         h = Parse.hash!(raw, "reply")
         Parse.known_keys!(h, %w[edits tests notes], "")
         edits = parse_list(h.fetch("edits", nil), "edits")
         tests = parse_list(h.fetch("tests", []), "tests")
         notes = h["notes"].nil? ? "" : h["notes"]
         Parse.fail!("notes", "string", notes) unless notes.is_a?(String)
-        raise ParseError, "edits: the reply contains no edits" if edits.empty? && tests.empty?
+        raise ParseError, "edits: the reply contains no edits" if !allow_empty && edits.empty? && tests.empty?
 
         new(edits: edits.freeze, tests: tests.freeze, notes: notes)
       end

@@ -19,7 +19,7 @@ module Harness
       def summary
         case kind
         when "gate" then "check #{gate} passes"
-        when "test" then "test #{path}#{write ? ' (write it)' : ''}: #{describe}"
+        when "test" then "test #{path}#{write ? ' (write it)' : ' (existing; must pass, do not create or edit)'}: #{describe}"
         else "review: #{text}"
         end
       end
@@ -43,6 +43,16 @@ module Harness
       # @return [Array<String>] test paths the task may write
       def test_paths
         acceptance.select { |a| a.kind == "test" && a.write }.map(&:path)
+      end
+
+      # @return [Array<String>] every acceptance test path that proves this task, whatever write says
+      def acceptance_test_paths
+        acceptance.select { |a| a.kind == "test" }.map(&:path)
+      end
+
+      # @return [Array<String>] existing acceptance test paths that must pass and must not be created or edited
+      def readonly_test_paths
+        acceptance.select { |a| a.kind == "test" && !a.write }.map(&:path)
       end
 
       # @return [Array<String>] every path the task may write

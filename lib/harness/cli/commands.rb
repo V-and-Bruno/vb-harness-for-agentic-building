@@ -189,11 +189,17 @@ module Harness
                    else ""
                    end
           out.puts format("  gate %<gate>-10s %<status>-8s %<detail>s", gate: g["gate"], status: g["status"], detail: detail).rstrip
+          out.puts "    first line: #{g['firstLine']}" if g["firstLine"] && !g["firstLine"].empty?
         end
         if found["requireGreenBaseline"] && !found["baselineFailing"].empty?
           out.puts "  a real run would stop here: requireGreenBaseline and #{found['baselineFailing'].join(', ')} already fail"
         end
         out.puts "  next, a real run would #{found['next']}" if found["next"]
+        found["gates"].each do |g|
+          argv = Array(g["argv"])
+          out.puts "  command #{g['gate']}: #{argv.join(' ')}" unless argv.empty?
+        end
+        Array(found["warnings"]).each { |w| out.puts "  warning: #{w}" }
       end
 
       # @return [Hash]

@@ -151,7 +151,10 @@ module Harness
         json = !parser.nil? || !schema.nil?
         native = !tools.nil? && !tools.empty? && caps.tool_calls == "native"
         body = build_body(call, messages, schema, json, native ? tools : nil, max_output_tokens || profile.max_output_tokens)
-        thinking = caps.thinking_control != "none" && @mutex.synchronize { @strikes[role] < THINKING_STRIKES }
+        thinking = caps.thinking_control != "none" &&
+                   profile.thinking.effort != "none" &&
+                   profile.thinking.budget_tokens != 0 &&
+                   @mutex.synchronize { @strikes[role] < THINKING_STRIKES }
         body = Wire.thinking_off(body, caps.thinking_control) unless thinking
         started = @clock.call
         usage = { in: 0, out: 0, thinking: 0 }

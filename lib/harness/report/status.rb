@@ -111,7 +111,9 @@ module Harness
           passed = gates.count { |g| g["status"] == "passed" }
           commit = state["commit"] ? "committed #{state['commit'][0, 7]}" : "no changes"
           ["#{head}#{DONE} #{commit.ljust(18)} gates #{passed}/#{gates.size}   fix #{state['fixRounds'].to_i}"]
-        when "blocked" then ["#{head}#{BLOCKED} blocked: #{State::Reasons.text(state['reason'])} (tasks/#{task['id']}/blocked.patch)"]
+        when "blocked"
+          ref = File.file?(File.join(data.dir, "tasks", task["id"], "blocked.patch")) ? "tasks/#{task['id']}/blocked.patch" : "tasks/#{task['id']}/blocked.json"
+          ["#{head}#{BLOCKED} blocked: #{State::Reasons.text(state['reason'])} (#{ref})"]
         when "skipped" then ["#{head}#{SKIPPED} skipped: #{single_line(state['reason'], 60)}"]
         when "pending", nil
           waiting = Array(task["dependsOn"]).reject { |d| data.states.dig(d, "state") == "done" }

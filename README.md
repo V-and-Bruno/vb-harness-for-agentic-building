@@ -649,7 +649,9 @@ read-only. The token goes only into the request to Figma, and layer names and te
 ```
 
 Use two profiles to plan and review with a larger model and implement with a faster one. `HARNESS_<PROFILE>_BASE_URL`
-and `HARNESS_<PROFILE>_MODEL` override a profile from the environment.
+and `HARNESS_<PROFILE>_MODEL` override a profile from the environment. For slow local models that spend too long
+thinking before answering, set `"thinking": { "effort": "none" }` or `"budgetTokens": 0` to start with thinking off,
+or `"control": "budget"` with a positive `"budgetTokens"` cap when the server supports it.
 
 **Stacks** say how to check a project. The Astro stack in the example (each command runs as
 `npx --offline --no -- <tool>`, so a tool that is not installed fails at once and npx never downloads one):
@@ -665,10 +667,18 @@ and `HARNESS_<PROFILE>_MODEL` override a profile from the environment.
 
 Gates are argv arrays, never shell strings. A gate whose tool is missing is reported as **skipped**, never as passed;
 it blocks a task only when the task names it in its acceptance.
+When `{tests}` is empty (at baseline and integration), `{tests}` is dropped so the whole suite runs. If your test
+runner needs a flag before file paths (such as `--files {tests}`), set `"suiteArgv"` to the whole-suite command used
+when `{tests}` is empty; `harness doctor` and `--dry-run` show each gate's expanded command and warn if `{tests}`
+follows an option that would be left without a value.
+A test named in a task's acceptance (`kind: "test"`, whether `write` is `true` or `false`) must pass: matching a red
+baseline (`baseline_same`) is not enough for it. A named `gate` item still uses the baseline comparison so pre-existing
+failures in unrelated files do not block unrelated tasks (use `--require-green-baseline` to stop on a red baseline).
 Gates may not install packages, run `git` or `gh`, or use `npx --yes`. Other stack keys: `detect` (files that
 identify the stack), `alwaysGates`, `protectedPaths` (globs the model may never touch; `.git`, `.husky` and
-`node_modules` are always protected), `dependencyDirs`, and `docs.local` (a local checkout of the framework's docs,
-used by the review; without it, framework claims abstain instead of being confirmed).
+`node_modules` are always protected), `dependencyDirs` (plain folder names at the repository root only, such as
+`node_modules`; subfolders like `web/node_modules` are not mirrored), and `docs.local` (a local checkout of the
+framework's docs, used by the review; without it, framework claims abstain instead of being confirmed).
 Two keys power the app's buttons: `setup` maps a `dependencyDirs` folder to the command that creates it, offered as
 a one-click **Fix** when it is missing (for example `"setup": {"generated": ["npx", "--offline", "--no", "--",
 "prisma", "generate"]}`; `node_modules` needs no entry, its fix is the package manager's install with
@@ -691,7 +701,7 @@ version), `{checks}` (how many gates passed) and `{gates}` (their names), for ex
 `"Commit by {model} from vb-harness {version}. {checks} checks passed"`.
 
 **Review** (`review`, default `full` in `Config.parse`; `init` and the app start Balanced with `light`): `full` reviews every task and the whole run; `light` skips the per-task
-review of a small change (80 changed lines or fewer) whose gates passed first time, and keeps the final review;
+review of a small change (80 changed lines or fewer) whose blocking gates passed cleanly first time (not `baseline_same`), and keeps the final review;
 `off` skips review. In every mode the verifier stops when the run has used `maxVerifierCalls`, or after
 `maxRefutedInARow` claims in a row were refuted by the code; the claims left are recorded as unverified
 questions, never dropped. Review is the most expensive stage with a small model, so `light` is a good start.
