@@ -8,6 +8,9 @@ Rules:
 <% tests.each do |path| -%>
 - Write the test for this task exactly at <%= path %>.
 <% end -%>
+<% Array(defined?(readonly_tests) ? readonly_tests : []).each do |path| -%>
+- The acceptance test at <%= path %> already exists and must pass. Read it if helpful, and do not create or edit it.
+<% end -%>
 <% locked.each do |path| -%>
 - The test at <%= path %> was written from the request before your work, and you cannot change it. Read it first and make the code pass it. If you think it is wrong, say why in finish.
 <% end -%>

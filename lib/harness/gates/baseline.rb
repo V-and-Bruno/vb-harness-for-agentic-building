@@ -116,11 +116,13 @@ module Harness
 
       # @param current [Result]
       # @param baseline [Result, nil] the same gate at baseline, nil when it was not run then
+      # @param require_pass [Boolean] when true, a failing gate cannot pass via baseline_same (e.g. a task's named acceptance test)
       # @return [Comparison]
-      def self.compare(current, baseline)
+      def self.compare(current, baseline, require_pass: false)
         return comparison(current, "skipped", []) if current.status == "skipped"
         return comparison(current, "pass", []) if current.passed?
         return comparison(current, "timeout", current.diagnostics) if current.status == "timeout"
+        return comparison(current, "regressed", current.diagnostics) if require_pass
         return comparison(current, "regressed", current.diagnostics) unless baseline_failed?(baseline)
         return comparison(current, "regressed", current.diagnostics) if baseline.status == "timeout"
         return same_exit(current, baseline) if unparsed?(current) && unparsed?(baseline)

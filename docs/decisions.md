@@ -1199,3 +1199,36 @@ so they never saw it.
 - **Upgraded README previews to 1280×720 @ 60 fps.** Replaced the 6 fps previews with full 60 fps animated WebPs
   (`intro-preview.webp` 7.85 MB, `first-run-preview.webp` 7.59 MB, `recording-preview.webp` 6.24 MB), tuned under
   GitHub's 10 MB animated-image autoplay limit.
+
+## Acceptance tests, baseline gate diagnostics, and apply-retry recovery
+
+Fixes for three issues found in a real run (pipeline mode, `review: light`, `--from-plan` with existing acceptance tests):
+
+- **Writable tests vs. acceptance tests.** `Plan::Task#test_paths` stays limited to `write: true` tests (write
+  permissions, edit rules, created-file tracking). `Plan::Task#acceptance_test_paths` returns every `kind: "test"`
+  acceptance path (whatever `write` says) and is what gates receive for `{tests}` in both pipeline and agent mode.
+  `Plan::Task#readonly_test_paths` lists `write: false` tests so `edit_rules` and `agent_rules` tell the implementer
+  that they already exist, must pass, and must not be created or edited.
+- **Named acceptance tests must pass; named gates keep baseline comparison.** When a task names `kind: "test"`
+  acceptance items, its `scope: "tests"` gate runs with `require_pass: true` in `Gates::Baseline.compare`, so
+  `baseline_same` is not accepted as proof — the test must actually pass or the task enters fix rounds and blocks.
+  A named `kind: "gate"` item (such as `typecheck` or `build`) keeps the existing baseline comparison (`baseline_same`
+  allowed) because project-wide gates can have pre-existing failures in unrelated files that a scoped task is not
+  permitted to edit; users who want a red baseline to stop the run use `--require-green-baseline`. Unrelated red
+  baseline tests in integration or `alwaysGates` remain allowed.
+- **Light review requires clean passes.** `review: light` skips per-task review only when every blocking gate returned
+  `verdict == "pass"` on the first attempt; `baseline_same` no longer counts as passing cleanly.
+- **Empty `{tests}`, `suiteArgv`, and gate diagnostics.** An empty `{tests}` drops `{tests}` to run the whole suite
+  (at baseline and integration). Gates may now set an optional `suiteArgv` for whole-suite runs when `argv` requires a
+  flag before `{tests}` (such as `--files {tests}`). `harness doctor` and `--dry-run` show each gate's expanded
+  command, warn when `{tests}` follows an option flag that would be left without a value, and `--dry-run` prints the
+  first line of output for any gate that is red at baseline.
+- **Apply retry can drop rejected edits and saves valid edits on block.** When an initial reply has both valid edits
+  and rejected edits (for example, an extra undeclared edit), `apply_retry` allows an empty reply
+  (`{"edits": [], "tests": [], "notes": "..."}`) to drop the rejected edits and apply the valid ones. If the task
+  still blocks during apply, the valid edits are temporarily applied inside `block` to write `blocked.patch` before
+  reverting, and `harness status` points to `blocked.json` whenever `blocked.patch` does not exist.
+- **Thinking off from the start and `dependencyDirs` scope.** Setting `thinking.effort: "none"` or
+  `thinking.budgetTokens: 0` in a profile now turns thinking off from the first request regardless of which thinking
+  control the server uses. `README.md` documents that `dependencyDirs` accepts plain folder names at the repository
+  root only.

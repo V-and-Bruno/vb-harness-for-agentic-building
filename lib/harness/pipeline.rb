@@ -239,11 +239,21 @@ module Harness
       issues = plan ? check_given(setup, nil, plan, budget: nil, request: request).issues : []
       store.write_request(request) if request
       red = Array(store.read_run["baselineFailing"])
+      warnings = setup.stack.gates.values.filter_map do |gate|
+        opt = gate.dangling_tests_option
+        next unless opt
+
+        "gate #{gate.name}: option #{opt} before {tests} has no value when {tests} is empty (baseline/integration); " \
+          "add suiteArgv or remove #{opt}"
+      end
       found = {
         "stack" => setup.stack.name, "baseSha" => setup.worktree.base_sha, "branch" => setup.worktree.branch,
         "gates" => setup.baseline.values.map do |r|
-          { "gate" => r.gate, "status" => r.status, "problems" => r.diagnostics.size, "reason" => r.reason }
+          first = %w[failed timeout].include?(r.status) ? r.diagnostics.first&.message.to_s.lines.map(&:strip).reject(&:empty?).first&.slice(0, 200) : nil
+          { "gate" => r.gate, "status" => r.status, "problems" => r.diagnostics.size, "reason" => r.reason,
+            "argv" => r.argv, "firstLine" => first }
         end,
+        "warnings" => warnings,
         "baselineFailing" => red, "requireGreenBaseline" => @config.require_green_baseline,
         "next" => if plan then "run the plan's #{plan.tasks.size} task(s)"
                   elsif request then "plan the request with the model"

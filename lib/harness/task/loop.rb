@@ -148,6 +148,7 @@ module Harness
         @proven = false
         @acceptance_reviewed = false
         @no_changes_round = false
+        @pending_valid_edits = nil
         @nonce = SecureRandom.hex(6)
         @seeded = snapshot_seeded(seeded)
       end
@@ -190,7 +191,7 @@ module Harness
         @mailbox = Agent::Mailbox.new(store: @ctx.store, events: @ctx.events, task_id: @task.id, timeout: settings.ask_timeout_sec)
         toolbox = Agent::Toolbox.new(root: @ctx.worktree.root, protected: @ctx.stack.protected_paths, stack: @ctx.stack,
                                      settings: settings, runner: @ctx.runner, worktree: @ctx.worktree, map: @ctx.map,
-                                     writable: true, tests: @task.test_paths, planned: @task.writable + @task.files.delete - @locked,
+                                     writable: true, tests: @task.acceptance_test_paths, planned: @task.writable + @task.files.delete - @locked,
                                      deletable: @task.deletable - @locked, reserved: @reserved, ask: @mailbox.asker)
         roles = @ctx.config.roles
         @ladder = Agent::Ladder.new(max: settings.max_recoveries, stronger: roles[:rescuer] != roles[:implementer])
@@ -453,7 +454,8 @@ module Harness
 
       # @return [String]
       def agent_rules(settings)
-        Prompts.render("agent_rules", files: (@task.writable - @locked).join(", "), tests: @task.test_paths - @locked, locked: @locked,
+        Prompts.render("agent_rules", files: (@task.writable - @locked).join(", "), tests: @task.test_paths - @locked,
+                                      readonly_tests: @task.readonly_test_paths, locked: @locked,
                                       deletes: @task.files.delete, max_files: settings.max_files_per_task)
       end
 
@@ -495,9 +497,9 @@ module Harness
 
       # One model call for an EditSet, with its events.
       # @return [EditSet]
-      def ask(role, stage, messages, label)
+      def ask(role, stage, messages, label, parser: EditSet.method(:parse))
         emit(stage, "stage_started")
-        c = @ctx.client.complete(role, messages, label: "#{@task.id}.#{label}", parser: EditSet.method(:parse), schema: EditSet::SCHEMA)
+        c = @ctx.client.complete(role, messages, label: "#{@task.id}.#{label}", parser: parser, schema: EditSet::SCHEMA)
         emit(stage, "accepted", subject: "#{c.value.all.size} edits", model: c.model, profile: c.profile,
                                 tokens: { "in" => c.usage[:in], "out" => c.usage[:out] }, ms: c.ms)
         emit(stage, "stage_finished")
@@ -514,6 +516,7 @@ module Harness
       end
 
       # Apply edits; on rejections give the model one retry for the rejected edits only.
+      # When valid edits remain, the retry may return empty arrays to drop the rejected edits and apply the rest.
       # @return [void]
       def apply(edit_set, role, messages)
         step("applying")
@@ -523,7 +526,11 @@ module Harness
         rejected_ids = result.rejections.to_set { |r| r.edit.object_id }
         kept_edits = edit_set.edits.reject { |e| rejected_ids.include?(e.object_id) }
         kept_tests = edit_set.tests.reject { |e| rejected_ids.include?(e.object_id) }
-        retry_set = ask(role, "task.apply", retry_messages(messages, edit_set, result), "apply_retry")
+        has_kept = !kept_edits.empty? || !kept_tests.empty?
+        @pending_valid_edits = has_kept ? EditSet.new(edits: kept_edits, tests: kept_tests, notes: "") : nil
+        retry_parser = has_kept ? ->(raw) { EditSet.parse(raw, allow_empty: true) } : EditSet.method(:parse)
+        retry_set = ask(role, "task.apply", retry_messages(messages, edit_set, result, has_kept: has_kept), "apply_retry",
+                        parser: retry_parser)
         # A model may resend an edit that was not refused; its newer copy wins, or the file is created/deleted twice
         # in one apply and that refuses it (an eval run lost a task to this on its first attempt).
         resent_all = retry_set.all
@@ -540,6 +547,7 @@ module Harness
           raise Blocked.new(second.rejections.first.reason, detail)
         end
 
+        @pending_valid_edits = nil
         record_applied(second)
       end
 
@@ -566,11 +574,11 @@ module Harness
 
       # Lean retry prompt: task context, rejected edits (without nil fields), rejections and affected staged files.
       # @return [Model::Messages]
-      def retry_messages(messages, _edit_set, result)
+      def retry_messages(messages, _edit_set, result, has_kept: false)
         rejected = JSON.generate(result.rejections.map { |r| r.edit.to_h.compact })
         user = "The task:\n#{task_text}\n\nYour rejected edits:\n#{fence(rejected)}\n\n" +
                Prompts.render("apply_retry", rejections: fence(rejection_text(result.rejections)),
-                                             staged: staged_text(result.staged))
+                                             staged: staged_text(result.staged), has_kept: has_kept)
         Model::Messages.new(system: messages.system, user: user)
       end
 
@@ -663,13 +671,15 @@ module Harness
         step("gating")
         emit("task.gates", "stage_started")
         files = @touched.select { |rel| File.file?(File.join(@ctx.worktree.root, rel)) }.sort
+        acceptance_tests = @task.acceptance_test_paths
         results = gate_list.map do |gate|
           base = @ctx.baseline[gate.name]
           current = if gate.is_a?(MissingGate) then missing_gate(gate.name)
                     elsif base&.status == "skipped" then base # its tool was missing at intake; running it again cannot help
-                    else @ctx.runner.run(gate, files: files, tests: @task.test_paths)
+                    else @ctx.runner.run(gate, files: files, tests: acceptance_tests)
                     end
-          cmp = Gates::Baseline.compare(current, base)
+          require_pass = gate.is_a?(Gates::Gate) && gate.scope == "tests" && !acceptance_tests.empty?
+          cmp = Gates::Baseline.compare(current, base, require_pass: require_pass)
           emit_gate(gate, cmp)
           [gate, cmp]
         end
@@ -900,7 +910,8 @@ Hint: #{h['hint']}" }
         end
 
         diff = @ctx.worktree.patch(context: REVIEW_CONTEXT)
-        if @ctx.config.review == "light" && @fix_rounds.zero? && changed_lines(diff) <= LIGHT_REVIEW_MAX_LINES
+        clean_pass = @last_gates.select { |c| @ctx.stack.gates[c.gate]&.blocking != false }.all? { |c| c.verdict == "pass" }
+        if @ctx.config.review == "light" && @fix_rounds.zero? && changed_lines(diff) <= LIGHT_REVIEW_MAX_LINES && clean_pass
           emit("review.discover", "skipped", subject: "review",
                                              detail: "light review: the gates passed first time on a small change (#{changed_lines(diff)} lines)")
           return
@@ -928,13 +939,25 @@ Hint: #{h['hint']}" }
       end
 
       # Save the patch and the last diagnostics, revert the task, and report it blocked.
+      # When blocked during apply after some valid edits were parsed, temporarily apply them to produce blocked.patch
+      # before reverting, so the valid edits are not lost.
       # @return [Outcome]
       def block(reason, detail)
         patch = @ctx.worktree.patch
+        temp_created = []
+        if patch.empty? && @pending_valid_edits
+          res = Edits.apply(root: @ctx.worktree.root, edit_set: @pending_valid_edits, modify: @task.files.modify,
+                            create: @task.files.create + @task.test_paths, protected: @ctx.stack.protected_paths,
+                            rewrite_max_bytes: @limits.whole_file_rewrite_max_bytes, own: @created.to_a, delete: @task.files.delete)
+          if res.ok?
+            temp_created = res.created
+            patch = @ctx.worktree.patch
+          end
+        end
         @ctx.store.write_task_file(@task.id, "blocked.patch", patch) unless patch.empty?
         @ctx.store.write_task_file(@task.id, "blocked.json", { "reason" => reason, "detail" => detail,
                                                                "gates" => @last_gates.map { |c| c.current.to_json_hash } })
-        @ctx.worktree.revert!(created: @created.to_a)
+        @ctx.worktree.revert!(created: (@created.to_a + temp_created).uniq)
         emit("task.commit", "blocked", subject: "task", reason: event_reason(reason), detail: detail.to_s[0, 300])
         save("blocked", reason: reason)
         Outcome.new(id: @task.id, status: "blocked", commit: nil, fix_rounds: @fix_rounds, reason: reason, detail: detail,
@@ -945,7 +968,8 @@ Hint: #{h['hint']}" }
 
       # @return [String]
       def rules
-        Prompts.render("edit_rules", files: @task.writable.join(", "), tests: @task.test_paths, deletes: @task.files.delete,
+        Prompts.render("edit_rules", files: @task.writable.join(", "), tests: @task.test_paths,
+                                     readonly_tests: @task.readonly_test_paths, deletes: @task.files.delete,
                                      rewrite_bytes: @limits.whole_file_rewrite_max_bytes)
       end
 

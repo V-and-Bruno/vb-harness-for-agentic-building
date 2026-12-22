@@ -41,6 +41,7 @@ module Harness
       def self.print_checks(checks, ready, repo, out)
         checks.each do |c|
           out.puts format("  %<mark>-4s  %<area>-10s %<detail>s", mark: c.ok ? "ok" : "FIX", area: c.area, detail: c.detail)
+          out.puts "              cmd: #{c.command}" if c.command
           out.puts "              -> #{c.fix}" if c.fix && !c.ok
         end
         problems = checks.count { |c| !c.ok }
