@@ -10,6 +10,7 @@ import { loadLimits } from "./limits.js";
 import { closePanel, isEdited, isOpen, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
 import { addProject } from "./projects.js";
+import { loadReminders } from "./reminders.js";
 import { TABS, drawSettings, syncLan } from "./settings.js";
 import { drawTaskmaster, loadTaskmaster } from "./taskmaster.js";
 
@@ -40,6 +41,7 @@ async function openChat(id) {
   drawChat();
   drawTop();
   await drawChats();
+  if (chat.reminder) await loadReminders();
 }
 
 async function openHome() {
@@ -135,7 +137,7 @@ async function drawChats() {
   const sorted = [...chats.filter(active), ...chats.filter((c) => !active(c))];
   $("chat-list").replaceChildren(...sorted.slice(0, SHOWN).flatMap((c) => {
     const heading = group === (group = active(c) ? "In progress" : ageOf(c.updated)) ? [] : [el("div", { class: "heading", text: group })];
-    return [...heading, el("button", { type: "button", class: "row-btn chat-row", title: c.title, "aria-current": c.id === app.chat?.id ? "true" : null, onclick: () => openChat(c.id) }, el("span", { class: "path", text: c.title }), stateOf(c))];
+    return [...heading, el("button", { type: "button", class: "row-btn chat-row", title: c.title, "aria-current": c.id === app.chat?.id ? "true" : null, onclick: () => openChat(c.id) }, c.reminder && icon("bell"), el("span", { class: "path", text: c.title }), stateOf(c))];
   }), ...(sorted.length > SHOWN ? [el("button", { type: "button", class: "row-btn", onclick: finder }, icon("search"), el("span", { class: "path", text: `Search all ${sorted.length.toLocaleString()} chats` }))] : []));
 }
 
@@ -251,7 +253,7 @@ function toggleSide() {
 }
 
 app.views = {
-  home: openHome, find: finder, chat: openChat, settings: openSettings, panel: openPanel, chats: drawChats, title: drawTop, sync: () => {
+  home: openHome, taskmaster: openTaskmaster, find: finder, chat: openChat, settings: openSettings, panel: openPanel, chats: drawChats, title: drawTop, sync: () => {
     sync();
     void drawContext();
   }, compact: shorten, clear: empty, build: buildFrom,
@@ -290,6 +292,7 @@ setInterval(() => {
   void loadLimits();
 }, 15_000);
 setInterval(() => { if (!document.hidden) void loadTaskmaster(); }, 4000);
+setInterval(() => void loadReminders(), 4000); // also while the window is out of sight: that is when a notification helps
 
 try {
   await loadState();
@@ -297,6 +300,7 @@ try {
   await openHome();
   void loadLimits();
   void loadTaskmaster();
+  void loadReminders();
   void syncLan();
 } catch (e) {
   banner(e.message, button("Reload", () => location.reload()));

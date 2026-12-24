@@ -80,6 +80,8 @@ export interface Assistant {
   clear: readonly string[];
   /** settings the harness puts there instead, by path */
   settings: Readonly<Record<string, Json>>;
+  /** it can only answer: it runs no commands, changes no files and sends nothing. Only then may a reminder use it. */
+  onlyAnswers: boolean;
   events: readonly EventRule[];
   limits: LimitsRule | null;
   /** what to say when the tool has no way to report limits */
@@ -129,7 +131,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     return { minutes, used: parse.str(r["used"], `${at}[${i}].used`), resets: text(r, "resets", at), whole: parse.int(r["whole"] ?? 100, `${at}[${i}].whole`, 1) };
   });
   const ask = parse.object(h["ask"], `${id}.ask`);
-  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end", "clear", "settings"], `${id}.ask`);
+  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end", "clear", "settings", "onlyAnswers"], `${id}.ask`);
   const settings = parse.object(ask["settings"] ?? {}, `${id}.ask.settings`);
   const sessions = h["sessions"] == null ? null : parse.object(h["sessions"], `${id}.sessions`);
   const exported = h["export"] == null ? null : parse.object(h["export"], `${id}.export`);
@@ -149,7 +151,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     }),
     status: status === null ? null : { argv: list(status, "argv", `${id}.status`), is: match(status["is"], `${id}.status.is`) },
     ask: { argv: list(ask, "argv", id), model: list(ask, "model", id), read: list(ask, "read", id), noRead: list(ask, "noRead", id), mcp: list(ask, "mcp", id), end: list(ask, "end", id) },
-    clear: list(ask, "clear", id).map(inFolder), settings: Object.fromEntries(Object.entries(settings).map(([path, value]) => [inFolder(path), parse.object(value, `${id}.ask.settings.${path}`)])),
+    onlyAnswers: ask["onlyAnswers"] === true, clear: list(ask, "clear", id).map(inFolder), settings: Object.fromEntries(Object.entries(settings).map(([path, value]) => [inFolder(path), parse.object(value, `${id}.ask.settings.${path}`)])),
     events: parse.array(h["events"], `${id}.events`).map((e, i) => {
       const at = `${id}.events[${i}]`;
       const o = parse.object(e, at);

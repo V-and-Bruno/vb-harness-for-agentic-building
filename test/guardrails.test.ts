@@ -101,6 +101,12 @@ test("I4: only the app's page can change Taskmaster; other sessions can only ask
   assert.doesNotMatch(read("src/cli/taskmaster-command.ts"), /approve\(|answer\(|writeJson|writeAtomic|node:fs/);
 });
 
+test("I4: a reminder's model can only write in its chat and ask for page changes", () => {
+  for (const file of ["src/reminders.ts", "src/ui/reminding.ts", "src/ui/conversation.ts", "src/ui/workbench.ts"]) assert.doesNotMatch(read(file), /\bNotepad\b|import (?!type)[^\n]*exec\.ts/, file);
+  const bench = /  #reminderBench\(chat: [^]*?\n  \}/.exec(read("src/ui/conversation.ts"))?.[0] ?? "";
+  assert.match(bench, /reading: null, mcp: \[\], helpers: \[\], skills: \{ store: null, on: \[\] \}/);
+});
+
 test("I4: the only clone is a shallow https clone into projects/", () => {
   const url = "https://example.com/r.git";
   assert.ok(gitAllowed(["clone", "--depth", "1", "--", "https://example.com/owner/repo.git", "projects/repo"]));

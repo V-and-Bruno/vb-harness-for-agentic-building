@@ -57,6 +57,7 @@ export function streamed(deltas: Json[], finish = "stop"): ModelReply {
 export interface Ui {
   home: string;
   port: number;
+  app: App;
   get(path: string, headers?: Record<string, string>): Promise<UiReply>;
   post(path: string, body?: unknown): Promise<UiReply>;
   /** a POST without the token */
@@ -68,20 +69,20 @@ export interface Ui {
 const NOWHERE = { lmstudio: "http://127.0.0.1:9/v1", ollama: "http://127.0.0.1:9" };
 
 /** Run body against the app in <tmp>/home; no provider of this machine is ever asked. */
-export async function withUi(tmp: string, o: { config?: unknown; env?: Env; detect?: AppOptions["detect"]; assistantsFile?: string }, body: (ui: Ui) => Promise<void>): Promise<void> {
+export async function withUi(tmp: string, o: { config?: unknown; env?: Env; detect?: AppOptions["detect"]; assistantsFile?: string; now?: () => Date }, body: (ui: Ui) => Promise<void>): Promise<void> {
   const home = join(tmp, "home");
   fs.mkdirSync(home, { recursive: true });
   const configPath = join(home, "config.json");
   if (o.config !== undefined) fs.writeFileSync(configPath, JSON.stringify(o.config));
   const env = o.env ?? (process.env as Env);
   const pipelineFor = (config: Config, dir: string, runEnv: Env): Pipeline => new Pipeline({ config, home: dir, env: runEnv, clientFor: (store) => runClient(config, store) });
-  const app = new App({ configPath, token: TOKEN, env: { ...env }, pipelineFor, detect: { clis: {}, urls: NOWHERE, ...o.detect }, ...(o.assistantsFile === undefined ? {} : { assistantsFile: o.assistantsFile }) });
+  const app = new App({ configPath, token: TOKEN, env: { ...env }, pipelineFor, detect: { clis: {}, urls: NOWHERE, ...o.detect }, ...(o.assistantsFile === undefined ? {} : { assistantsFile: o.assistantsFile }), ...(o.now === undefined ? {} : { now: o.now }) });
   const server = await Server.start({ app, token: TOKEN }, 0);
   const { port } = server;
   const origin = { Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/json" };
   try {
     await body({
-      home, port,
+      home, port, app,
       get: (path, headers = {}) => request(port, "GET", path, { headers }),
       post: (path, data = {}) => request(port, "POST", path, { headers: { ...origin, "X-Harness-Token": TOKEN }, body: data }),
       bare: (path, data = {}) => request(port, "POST", path, { headers: origin, body: data }),

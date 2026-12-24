@@ -17,6 +17,7 @@ import { isObject } from "../parse.ts";
 import { McpClient, mcpForAssistant, mcpName } from "../mcp.ts";
 import { renderPrompt } from "../prompts.ts";
 import { toolOf } from "../providers/assistants.ts";
+import type { NotepadDesk } from "../taskmaster.ts";
 import { type Skills, skillLines } from "../skills.ts";
 import { count } from "../text.ts";
 import { fence } from "../untrusted.ts";
@@ -37,6 +38,8 @@ const MAX_IMAGE_CHARS = 900_000;
 const IMAGE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
 /** What a picture's first bytes must be. */
 const MAGIC: Record<string, Buffer> = { png: Buffer.from("89504e470d0a1a0a", "hex"), jpeg: Buffer.from("ffd8ff", "hex"), webp: Buffer.from("RIFF") };
+/** The part of the context a reminder's model may fill with the Taskmaster page. */
+const PAGE_SHARE = 0.5;
 /** The part of the context kept free for what the tools return, and characters per token when counting it. */
 const TOOL_SHARE = 0.35;
 const CHARS_PER_TOKEN = 3;
@@ -71,6 +74,10 @@ export interface ConversationOptions {
   /** makes a copy of a project's last commit, for an assistant to read */
   folder?: (project: string) => Promise<string>;
   skills?: Skills;
+  /** the Taskmaster page, for reminders: to read, and to ask for changes */
+  desk?: NotepadDesk;
+  /** throws unless a reminder's chat may go to its model */
+  guard?: (chat: Chat) => Promise<void>;
   /** monotonic milliseconds */
   clock?: () => number;
 }
@@ -97,6 +104,20 @@ export class Conversation {
     return (await Promise.all([...this.#o.config.profiles.values()].map((p) => this.#modelsOf(p)))).flat();
   }
 
+  /** @throws ModelUnavailableError unless the server has this very model: some servers would answer with another one */
+  async mustList({ profile: name, model }: ModelChoice): Promise<void> {
+    const profile = this.#o.config.profiles.get(name);
+    if (profile === undefined) throw new ConfigError(`${name} is not set up any more`);
+    const res = await this.#o.http.get(`${profile.baseUrl}/models`, { headers: authHeaders(profile, this.#o.env), timeoutSec: LIST_TIMEOUT_SEC });
+    const data = isOk(res) && isObject(res.json) && Array.isArray(res.json["data"]) ? res.json["data"] : null;
+    if (data === null) throw new ModelUnavailableError(`${model} could not be reached`);
+    // An assistant takes model names that it does not list; it says itself when it does not know one.
+    if (toolOf(profile.baseUrl) === null && !data.some((m) => isObject(m) && m["id"] === model)) throw new ModelUnavailableError(`${model} is not running`);
+  }
+
+  /** @returns whether a reply is being written in this chat */
+  isBusy(chat: string): boolean { return [...this.#jobs.values()].some((j) => j.chat === chat && j.started); }
+
   /** What the chosen model can do: measured by the probe, never assumed (I1). */
   async abilities(choice: ModelChoice | null): Promise<{ images: boolean; tools: boolean }> {
     const caps = await this.#capabilities(choice);
@@ -116,6 +137,7 @@ export class Conversation {
     const chat = this.#o.chats.get(chatId);
     const turns = turnsOf(chat);
     if (turns.length === 0) throw new ParseError("nothing new to compact yet");
+    if (chat.reminder !== undefined) await this.#o.guard?.(chat);
     const text = await this.#summarize(chat, turns);
     if (text === "") throw new ModelUnavailableError("the model returned an empty summary");
     return this.#o.chats.update(chatId, (now) => {
@@ -150,6 +172,19 @@ export class Conversation {
     return this.#jobs.has(id);
   }
 
+  /** Write the next message of a reminder's chat with no page watching. @returns why it did not work, or null */
+  async write(chat: string, signal: AbortSignal): Promise<string | null> {
+    const id = randomBytes(8).toString("hex");
+    this.#jobs.set(id, { chat, abort: new AbortController(), started: true, created: this.#clock() });
+    let why: string | null = null;
+    try {
+      await this.#reply(this.#o.chats.get(chat), signal, { closed: false, event: (name, data) => { if (name === "error" && isObject(data)) why = String(data["error"]); } });
+    } finally {
+      this.#jobs.delete(id);
+    }
+    return why;
+  }
+
   /** Generate the reply into the stream, then save it to the chat. */
   async run(id: string, events: EventSink): Promise<void> {
     const job = this.#jobs.get(id);
@@ -169,16 +204,19 @@ export class Conversation {
   }
 
   async #reply(chat: Chat, signal: AbortSignal, events: EventSink): Promise<void> {
-    const { profile, model } = this.#choice(chat.model);
+    if (chat.reminder !== undefined) await this.#o.guard?.(chat);
+    const { profile, model } = this.#choiceOf(chat);
     const caps = await this.#o.probe.call({ ...profile, model });
     const last = chat.messages.findLast((m) => m.role === "user");
     if (last?.designError !== undefined) events.event("notice", { text: last.designError });
-    const reading = await this.#reading(last?.reads, caps);
-    const assistant = toolOf(profile.baseUrl) === null ? null : await this.#assistantExtras(last?.reads, events);
-    const bench = await this.#workbench(profile, caps, reading, assistant, events);
+    const reminder = chat.reminder !== undefined;
+    const reading = reminder ? null : await this.#reading(last?.reads, caps);
+    const assistant = toolOf(profile.baseUrl) === null || reminder ? null : await this.#assistantExtras(last?.reads, events);
+    const bench = reminder ? this.#reminderBench(chat, events) : await this.#workbench(profile, caps, reading, assistant, events);
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
-    const messages = await this.#fit(chat, profile, caps, { reads: reading === null ? null : (last?.reads ?? null), more: this.#instructions(profile, last, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null) }, events);
+    const messages = await this.#fit(chat, profile, caps, reminder ? { system: this.#reminderSystem(chat, profile, caps, tools !== null, events) } :
+      { reads: reading === null ? null : (last?.reads ?? null), more: this.#instructions(profile, last, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null) }, events);
     const thinkingTime = new ThinkingTimer(this.#clock);
     let [text, thinking] = ["", ""];
     let filter: RequestFilter | null = null;
@@ -188,7 +226,7 @@ export class Conversation {
       events.event("text", { text: words });
     };
     const ask = async (off: ThinkingControl | null): Promise<StreamResult> => {
-      filter = inText ? new RequestFilter() : null;
+      filter = inText ? new RequestFilter({ page: reminder }) : null;
       const answer = await this.#o.stream.call({
         profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off, tools: tools?.definitions ?? null, toolChoice: tools !== null && !tools.more ? "none" : null,
         ...(assistant === null ? {} : { assistant }),
@@ -204,6 +242,7 @@ export class Conversation {
     };
     let off: ThinkingControl | null = null;
     let finish: string;
+    let kept = "";
     for (let round = 0; ; round += 1) {
       const before = text.length;
       let answer = await ask(off);
@@ -218,17 +257,26 @@ export class Conversation {
       if (finish === "stopped") break;
       const wanted = (filter as RequestFilter | null)?.found ?? [];
       const said = text.slice(before);
+      const from = bench.steps.length;
       if (tools !== null && answer.calls.length > 0 && tools.more) await lookUp(tools, answer.calls, said, messages);
       else if (wanted.length > 0 && round < MAX_ASKS) {
-        const asked = wanted.map((w) => (w.kind === "ask" ? `<ask model="${w.name}">${w.text}</ask>` : `<skill>${w.name}</skill>`)).join("\n");
-        messages.push({ role: "assistant", content: `${said}\n${asked}`.trim() }, { role: "user", content: await bench.answer(wanted) });
+        const asked = wanted.map((w) => (w.kind === "page" ? `[asked for a change: ${JSON.stringify(w.ask)}]` : w.kind === "ask" ? `<ask model="${w.name}">${w.text}</ask>` : `<skill>${w.name}</skill>`)).join("\n");
+        const answers = await bench.answer(wanted);
+        messages.push({ role: "assistant", content: `${said}\n${asked}`.trim() }, { role: "user", content: answers });
       } else break;
       if (signal.aborted) {
         finish = "stopped";
         break;
       }
-      if (text.length > before && !text.endsWith("\n\n")) show("\n\n");
+      // A reminder's message is finished when all it asked for was taken; else the model hears why not, and may mend it a
+      // few times. It then writes its message again, which takes the place of the one before.
+      if (reminder && said.trim() !== "") {
+        if (bench.steps.slice(from).every((s) => s.ok) || !bench.more) break;
+        kept = said;
+        text = "";
+      } else if (text.length > before && !text.endsWith("\n\n")) show("\n\n");
     }
+    if (text.trim() === "") text = kept;
     if (finish === "length" && text.trim() === "") {
       return events.event("error", { error: `The model used its whole output allowance (${profile.maxOutputTokens} tokens) on thinking and gave no answer` +
         `${off === null ? "" : ", even with thinking off"}. Raise maxOutputTokens for this profile, or ask a narrower question.` });
@@ -241,6 +289,27 @@ export class Conversation {
         ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }) });
     }
     events.event("done", { finish, ...(ms === null ? {} : { thinkingMs: ms }) });
+  }
+
+  // A reminder's chat has one tool: asking the user for a change to the page. No projects, tool servers, skills or other
+  // models, whatever is turned on for other chats.
+  #reminderBench(chat: Chat, events: EventSink): Workbench {
+    const { desk } = this.#o;
+    return new Workbench({ reading: null, mcp: [], helpers: [], skills: { store: null, on: [] }, events, page: desk === undefined ? undefined : (ask) => void desk.ask({ ...ask, from: `Reminder: ${chat.title}`.slice(0, 60) }) });
+  }
+
+  // The page as it is now. Of a page that is too long, the model gets the first part, and the user is told.
+  #reminderSystem(chat: Chat, profile: Profile, caps: Capabilities, tools: boolean, events: EventSink): string {
+    const room = Math.max(0, Math.floor(Math.min(caps.contextTokens * PAGE_SHARE, caps.contextTokens - profile.maxOutputTokens - 2 * SUMMARY_TOKENS - 800) * CHARS_PER_TOKEN));
+    const page = this.#o.desk?.text() ?? "";
+    const cut = page.length > room;
+    if (cut) {
+      const text = `Your page is too long for this model: it read only the first ${Math.floor((100 * room) / page.length)}%.`;
+      events.event("notice", { text });
+      if (!chat.messages.slice(chat.messages.findLastIndex((m) => m.reminder !== undefined)).some((m) => m.content === text)) this.#o.chats.append(chat.id, { role: "note", content: text });
+    }
+    const now = new Date().toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    return renderPrompt("chat_reminder", { title: chat.title, now, tools, cut, page: fence(page.trim() === "" ? "(the page is empty)" : page.slice(0, room)) });
   }
 
   // What the user turned on for every reply: tool servers, skills, and other models to ask.
@@ -327,8 +396,9 @@ export class Conversation {
 
   // The newest messages that fit, after a summary of the older ones. Settings say how full the model's memory may get
   // first; when it is, half of that is freed, so the next message does not do it again.
-  async #fit(chat: Chat, profile: Profile, caps: Capabilities, { reads, more }: { reads: string | null; more: readonly string[] }, events: EventSink): Promise<ChatMessage[]> {
-    const system = [renderPrompt("chat_system"), ...(reads === null ? [] : [renderPrompt("chat_tools", { project: reads, calls: MAX_LOOKUPS })]), ...more].join("\n\n");
+  async #fit(chat: Chat, profile: Profile, caps: Capabilities, about: { reads: string | null; more: readonly string[] } | { system: string }, events: EventSink): Promise<ChatMessage[]> {
+    const { reads, more } = "system" in about ? { reads: null, more: [] } : about;
+    const system = "system" in about ? about.system : [renderPrompt("chat_system"), ...(reads === null ? [] : [renderPrompt("chat_tools", { project: reads, calls: MAX_LOOKUPS })]), ...more].join("\n\n");
     const { autoCompact, compactAt } = this.#o.config.chat;
     const free = caps.contextTokens - profile.maxOutputTokens - estimate(system) - SUMMARY_TOKENS - (reads === null ? 0 : Math.floor(caps.contextTokens * TOOL_SHARE));
     const turns = turnsOf(chat);
@@ -358,7 +428,7 @@ export class Conversation {
   }
 
   async #summarize(chat: Chat, turns: readonly Turn[]): Promise<string> {
-    const { profile, model } = this.#choice(chat.model);
+    const { profile, model } = this.#choiceOf(chat);
     const recent = turns.map(([m]) => transcriptLine(m)).join("\n\n").slice(-SUMMARY_CHARS);
     const transcript = chat.summary === null ? recent : `Previous summary:\n${chat.summary.text.trim()}\n\n${recent}`;
     let text = "";
@@ -389,6 +459,12 @@ export class Conversation {
       if (error instanceof ModelUnavailableError) return null;
       throw error;
     }
+  }
+
+  // A reminder's chat holds the user's private page: it never goes to another model by itself.
+  #choiceOf(chat: Chat): { profile: Profile; model: string } {
+    if (chat.reminder !== undefined && !this.#o.config.profiles.has(chat.model?.profile ?? "")) throw new ConfigError("this reminder's model is not set up any more");
+    return this.#choice(chat.model);
   }
 
   // A profile the chat names may be gone from the config; the implementer's takes over.
@@ -460,7 +536,7 @@ function transcriptLine(m: Message): string {
 
 // Text, or text and pictures. A chat may have moved to a model that cannot see them.
 function contentOf(m: Message, sees: boolean): unknown {
-  const text = [m.content ?? "", ...(m.files ?? []).map((f) => f.content), ...(m.design === undefined ? [] : [m.design]),
+  const text = [...(m.reminder === undefined ? [] : [`[Reminder "${m.reminder.title}" of ${m.reminder.slot.replace("T", " ")}. Its instructions:]`]), m.content ?? "", ...(m.files ?? []).map((f) => f.content), ...(m.design === undefined ? [] : [m.design]),
     ...(m.designError === undefined ? [] : [`[The design the user linked to could not be read: ${m.designError}]`])].join("\n\n");
   if (!m.images?.length) return text;
   if (!sees) return `${text}\n\n${UNSEEN}`.trim();

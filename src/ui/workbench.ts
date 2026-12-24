@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import type { ToolDefinition } from "../agent/toolbox.ts";
-import { ModelUnavailableError, messageOf } from "../errors.ts";
+import { ModelUnavailableError, ParseError, messageOf } from "../errors.ts";
 import { type McpClient, type McpTool, mcpDefinition, mcpName } from "../mcp.ts";
 import { type Json, isObject } from "../parse.ts";
 import type { Skill, Skills } from "../skills.ts";
@@ -15,6 +15,9 @@ import type { TextRequest } from "./requests.ts";
 /** Other models one reply may ask, and tool-server calls it may make: each costs time, and maybe the user's plan. */
 export const MAX_ASKS = 4;
 const MAX_MCP_CALLS = 12;
+const MAX_PAGE_ASKS = 8;
+/** A model that got this many requests wrong is not asked for them again. */
+const MAX_PAGE_FAILS = 2;
 const ANSWER_CHARS = 24_000;
 
 export interface Helper {
@@ -29,6 +32,8 @@ export interface WorkbenchOptions {
   helpers: readonly Helper[];
   skills: { store: Skills | null; on: readonly Skill[] };
   events: EventSink;
+  /** leaves a request to change the Taskmaster page, for the user to answer; only reminders have it */
+  page?: ((ask: Json) => void) | undefined;
 }
 
 /**
@@ -41,14 +46,18 @@ export class Workbench {
   readonly definitions: ToolDefinition[];
   readonly #o: WorkbenchOptions;
   #asks = 0;
+  #pageAsks = 0;
   #mcpCalls = 0;
 
   constructor(options: WorkbenchOptions) {
     this.#o = options;
-    const { reading, mcp, helpers, skills } = options;
+    const { reading, mcp, helpers, skills, page } = options;
     const tool = (name: string, description: string, properties: Json): ToolDefinition => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required: Object.keys(properties) } } });
     this.definitions = [
       ...(reading?.definitions ?? []),
+      ...(page === undefined ? [] : [tool("ask_page_change", "Ask the user to allow one change to their Taskmaster page. Nothing changes until they approve it.", {
+        action: { type: "string", enum: ["add", "change", "remove"] }, old: { type: "string", description: "change, remove: the exact text on the page, there only once. add: empty" },
+        text: { type: "string", description: "add, change: the text to write. remove: empty" }, under: { type: "string", description: "add: the heading to add it under, or empty for the end" }, why: { type: "string" } })]),
       ...(helpers.length === 0 ? [] : [tool("ask_model", "Ask another model for help with one part of the work. It does not see this conversation: put everything it needs in the question.",
         { model: { type: "string", enum: helpers.map((h) => h.name) }, question: { type: "string" } })]),
       ...(skills.on.length === 0 ? [] : [tool("use_skill", "Read the instructions of a skill the user turned on.", { name: { type: "string", enum: skills.on.map((s) => s.name) } })]),
@@ -59,7 +68,7 @@ export class Workbench {
   /** Whether another call may be made in this reply. */
   get more(): boolean {
     const { reading, helpers, mcp, skills } = this.#o;
-    return (reading?.more ?? false) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
+    return (reading?.more ?? false) || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
   }
 
   /** Run the calls of one reply: other models at the same time, the rest in order. A bad call gets an error text. */
@@ -75,7 +84,7 @@ export class Workbench {
 
   /** The same for requests a model wrote in its text. @returns one message with every result */
   async answer(requests: readonly TextRequest[]): Promise<string> {
-    const parts = await Promise.all(requests.map(async (r) => (r.kind === "ask" ? `Answer of ${r.name}:\n${await this.#ask(r.name, r.text)}` : this.#skill(r.name))));
+    const parts = await Promise.all(requests.map(async (r) => (r.kind === "page" ? this.#askPage(r.ask) : r.kind === "ask" ? `Answer of ${r.name}:\n${await this.#ask(r.name, r.text)}` : this.#skill(r.name))));
     return `${parts.join("\n\n")}\n\nGo on with your reply to the user. Do not repeat what you already wrote.`;
   }
 
@@ -105,6 +114,7 @@ export class Workbench {
   async #call(name: string, raw: unknown): Promise<string> {
     const args = argsOf(raw);
     if (name === "ask_model") return fence("error: the arguments must be one JSON object");
+    if (name === "ask_page_change" && this.#o.page !== undefined) return args === null ? fence("error: the arguments must be one JSON object") : this.#askPage(args);
     if (name === "use_skill" && this.#o.skills.on.length > 0) return this.#skill(String(args?.["name"] ?? ""));
     for (const { client, tools } of this.#o.mcp) {
       const tool = tools.find((t) => mcpName(client.server.name, t.name) === name);
@@ -129,6 +139,19 @@ export class Workbench {
     } catch (error) {
       if (!(error instanceof ModelUnavailableError)) throw error;
       return this.#step({ ...step, ok: false }, `error: ${messageOf(error)}`);
+    }
+  }
+
+  #askPage(ask: Json): string {
+    const target = String(ask["text"] || ask["old"] || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (this.#pageAsks >= MAX_PAGE_ASKS) return this.#step({ tool: "page", target, ok: false }, "error: no more requests in this reply");
+    this.#pageAsks += 1;
+    try {
+      this.#o.page?.(ask);
+      return this.#step({ tool: "page", target, ok: true }, "The request waits for the user's approval. The page has not changed.");
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error;
+      return this.#step({ tool: "page", target, ok: false }, `error: ${error.message}`);
     }
   }
 

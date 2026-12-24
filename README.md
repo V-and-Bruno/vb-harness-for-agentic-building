@@ -372,8 +372,29 @@ session. It can then read your page and ask for changes.
 would go and come. A number in the sidebar says how many wait. There is no command that approves: only the app does, on the
 computer itself.
 
-This rule holds for what the harness offers. A program that may edit any file on your computer could also edit the page's
-file in the harness's `taskmaster/` folder, so give such rights only to sessions you trust.
+### Reminders
+
+Click **Reminder** to have a model read this page and write to you at set times: your goal at 09:00 from Monday to Friday, a
+report on Friday at 16:00. Give it a name, say what it should write, and pick the days, the time and the model.
+
+- **One chat for each reminder.** It writes in the same chat every time, and you can reply there.
+- **It tells you.** You get a notification and a number on **Taskmaster**. A click opens the chat. In a browser, allow
+  notifications when it asks. The notification shows only the reminder's name.
+- **The app was closed?** A reminder you missed comes once when you open it again, however many times it was due. The harness
+  must be running for a reminder to come on time.
+- **You choose the model, and it stays that one.** When it is not running, the chat says so and nothing is sent anywhere
+  else. An online model is marked as such before you save, in the list and in the chat, because your whole page is sent to it.
+- **It can only write and ask.** It has your page, that chat, and a way to ask for a change, which you approve like any other. It
+  cannot run commands, open files or send messages. Assistants that can run commands by themselves cannot be chosen: of the
+  built-in ones, Claude and OpenCode can.
+
+The **…** menu has **Run now**, **Edit**, **Pause** and **Delete**. Times are your computer's own. A reminder's chat opens only on
+this computer, not on a paired phone.
+
+### What the approval covers
+
+“Nothing changes until you approve it” holds for what the harness offers. A program that may edit any file on your computer
+could also edit the page's file in the harness's `taskmaster/` folder, so give such rights only to sessions you trust.
 
 ## Skills, tool servers and long chats
 

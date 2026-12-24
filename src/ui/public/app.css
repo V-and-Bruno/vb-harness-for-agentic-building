@@ -475,6 +475,27 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .ask > .pad { max-height: 300px; margin-top: 6px; padding: 5px 10px; overflow: auto; border-radius: 6px; background: color-mix(in srgb, var(--success) 10%, transparent); }
 .ask > .pad.out { background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .ask .link::after { content: " (" attr(data-url) ")"; }
+.reminders { display: grid; gap: 6px; }
+.reminders:empty { display: none; }
+.reminder { display: flex; align-items: center; gap: 4px; padding-right: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.reminder .open { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 42px; padding: 0 8px 0 14px; border: 0; background: none; text-align: left; }
+.reminder .icon { flex: none; color: var(--faint); }
+.reminder .when { display: flex; flex: none; align-items: center; gap: 8px; color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; }
+.reminder[data-new="true"] .when, .reminder[data-new="true"] .open > .icon { color: var(--accent); font-weight: 650; }
+.reminder[data-off="true"] strong { color: var(--faint); }
+.tag.online { flex: none; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--text); }
+.reminder-form .field { display: grid; gap: 6px; }
+.reminder-form label { color: var(--faint); font-size: 13px; }
+.reminder-form textarea { resize: vertical; line-height: 1.5; }
+.reminder-form input[type="time"] { width: auto; }
+.reminder-form .row { flex-wrap: wrap; justify-content: space-between; }
+.reminder-form .btn[aria-haspopup] { width: fit-content; max-width: 100%; }
+.weekdays { display: flex; gap: 4px; }
+.weekdays button { min-height: 32px; padding: 0 9px; border: 1px solid var(--edge); border-radius: 7px; background: none; color: var(--faint); font-size: 12.5px; }
+.weekdays [aria-pressed="true"] { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 650; }
+.warn { display: flex; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, transparent); font-size: 13px; line-height: 1.5; }
+.warn .icon { flex: none; margin-top: 2px; color: var(--warn); }
+.wants { margin-top: 10px; padding: 8px 8px 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
 .share { display: flex; flex-direction: column; gap: 16px; }
 .share p { margin: 0; line-height: 1.55; }
 .share > .btn { justify-content: center; min-height: 42px; margin: 0 6px; font-size: 14.5px; }

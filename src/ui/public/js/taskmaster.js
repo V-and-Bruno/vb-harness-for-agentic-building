@@ -4,6 +4,7 @@
 import { REMOTE, app, get, go, post } from "./api.js";
 import { $, announce, button, copy, dialog, el, icon, problem, redraw } from "./dom.js";
 import { lineOf, pad } from "./pad.js";
+import { editReminder, onReminders, reminderList, unread } from "./reminders.js";
 
 // Taskmaster: one page to write on, saved by itself. Other sessions can read it and ask for changes; each request waits
 // above the page for a yes.
@@ -26,14 +27,20 @@ export async function loadTaskmaster() {
   const isNew = now.version !== data.version;
   if (!(unsaved && isNew)) data = now; // with something unsaved, the save tells the two apart
   else data.waiting = now.waiting;
-  const { length } = data.waiting;
-  $("taskmaster-waiting").hidden = length === 0;
-  $("taskmaster-waiting").textContent = length;
-  $("open-taskmaster").title = length === 0 ? "" : `${length} ${length === 1 ? "request waits" : "requests wait"} for your OK`;
+  drawBadge();
   if (!page?.node.isConnected) return;
   if (isNew && !unsaved) page.pad.set(data.text);
   drawRequests();
 }
+
+/** The number in the sidebar: requests that wait, and reminders that were not read. */
+function drawBadge() {
+  const [asks, news] = [data.waiting.length, unread()];
+  $("taskmaster-waiting").hidden = asks + news === 0;
+  $("taskmaster-waiting").textContent = asks + news;
+  $("open-taskmaster").title = [asks > 0 && `${asks} ${asks === 1 ? "request waits" : "requests wait"} for your OK`, news > 0 && `${news} new ${news === 1 ? "reminder" : "reminders"}`].filter(Boolean).join(", ");
+}
+onReminders(drawBadge);
 
 export async function drawTaskmaster() {
   const asks = el("div", { class: "stack" });
@@ -55,8 +62,9 @@ export async function drawTaskmaster() {
   };
   const bar = el("div", { class: "row tools", role: "toolbar", "aria-label": "Formatting" }, tools, el("span", { class: "grow" }), state,
     app.state.configured && el("button", { type: "button", class: "btn quiet", title: "Build the line you are on, or what you selected", onmousedown: (ev) => ev.preventDefault(), onclick: () => void build(editor) }, icon("build"), el("span", { text: "Build this" })),
+    app.state.configured && button(el("span", { text: "Reminder" }), () => editReminder(), { icon: "bell", quiet: true, title: "Have a model read this page and write to you at set times" }),
     button(el("span", { text: "Share" }), connect, { icon: "plug", quiet: true, title: "Let another AI session use this page" }));
-  const node = el("div", { class: "taskmaster" }, asks, bar, editor.node);
+  const node = el("div", { class: "taskmaster" }, asks, reminderList(), bar, editor.node);
   page = { node, asks, state, pad: editor };
   editor.set(data.text);
   $("view").replaceChildren(node);

@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { REMOTE, app, get, go, loadState, post } from "./api.js";
-import { alive, announce, button, choices, el, icon, redraw } from "./dom.js";
+import { alive, announce, button, choices, comeForward, el, icon, redraw } from "./dom.js";
 import { earned, isOn, loadProgress, POINTS } from "./progress.js";
 import { applyFix, preview } from "./projects.js";
 import { share, stamp } from "./stamp.js";
@@ -72,7 +72,7 @@ function tell(card, status) {
   const text = status === "waiting" ? "The build has a question for you." : status === "done" ? "The build is finished." : status === "stopped" ? "The build was stopped." : "The build did not work out.";
   announce(text);
   if (document.hasFocus() || !document.documentElement.classList.contains("desktop")) return;
-  new Notification(text, { body: card.request?.slice(0, 120) ?? "" }).addEventListener("click", () => window.focus());
+  new Notification(text, { body: card.request?.slice(0, 120) ?? "" }).addEventListener("click", comeForward);
 }
 
 function follow(card) {

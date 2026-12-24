@@ -124,6 +124,12 @@ export function menu(anchor, items, { right = false } = {}) {
   (box.querySelector('[aria-checked="true"]') ?? box.querySelector("button"))?.focus({ focusVisible: false });
 }
 
+/** Bring the window to the front, after a click on a notification. */
+export function comeForward() {
+  window.focus();
+  if (document.documentElement.classList.contains("desktop")) window.open("about:blank#show"); // the desktop app takes this as "show the window"
+}
+
 /** A dialog. @returns {close}; actions are drawn at the bottom */
 export function dialog(title, body, actions = [], onclose = () => {}) {
   const box = el("dialog", { "aria-label": title }, el("div", { class: "row head" }, el("h2", { text: title }), el("span", { class: "grow" }),
