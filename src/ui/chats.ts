@@ -47,6 +47,8 @@ export interface Message {
   skill?: string;
   runId?: string;
   project?: string;
+  /** the instructions of a reminder that came at this time */
+  reminder?: { title: string; slot: string; missed: boolean };
 }
 
 /** A chat of another app. key is its name there; left counts older messages that were too much to keep. */
@@ -63,10 +65,12 @@ export interface Chat {
   updated: string;
   /** where an imported chat came from, and how many messages it had then */
   source?: { app: string; count: number };
+  /** the reminder that writes here: this chat never goes to another model than the reminder's */
+  reminder?: string;
 }
 
 /** What the sidebar shows; run is the chat's latest build. */
-export interface ChatSummary { id: string; title: string; updated: string; run?: string }
+export interface ChatSummary { id: string; title: string; updated: string; run?: string; reminder?: string }
 
 /** Chats, saved as chats/<id>.json (git-ignored, DESIGN.md 11.3). */
 export class Chats {
@@ -96,15 +100,15 @@ export class Chats {
     if (known?.sig === sig) return known.summary;
     const chat = this.#read(id);
     const run = chat?.messages.findLast((m) => m.role === "build")?.runId;
-    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run }) };
+    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run }), ...(chat.reminder === undefined ? {} : { reminder: chat.reminder }) };
     this.#index.set(id, { sig, summary });
     return summary;
   }
 
-  create(model: ModelChoice | null = null): Chat {
+  create(model: ModelChoice | null = null, more: { reminder?: string; title?: string } = {}): Chat {
     const now = new Date();
     const at = isoSeconds(now);
-    const chat: Chat = { id: `c${localStamp(now).compact}-${randomBytes(3).toString("hex")}`, title: NEW_TITLE, model, messages: [], summary: null, created: at, updated: at };
+    const chat: Chat = { id: `c${localStamp(now).compact}-${randomBytes(3).toString("hex")}`, title: NEW_TITLE, model, messages: [], summary: null, created: at, updated: at, ...more };
     writeJson(this.#path(chat.id), chat);
     return chat;
   }

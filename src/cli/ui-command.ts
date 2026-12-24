@@ -39,6 +39,7 @@ export async function uiCommand(args: readonly string[], io: Io, until: Promise<
     const hint = codeOf(error) === "EADDRINUSE" ? `the port is already in use; try --port ${port + 1}` : messageOf(error);
     throw new ConfigError(`cannot listen on ${lan === null ? "127.0.0.1" : "the requested addresses"}:${port} (${hint})`);
   }
+  app.reminding.start();
   io.out(`harness app: ${server.url} (Ctrl+C stops it)`);
   if (server.lan !== null) lanNotice(server.lan, io);
   if (!p.flag("no-open") && (p.flag("open") || process.stdout.isTTY || !isFile(configPath))) void openBrowser(server.url, io);

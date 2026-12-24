@@ -1,5 +1,5 @@
 {
-  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask' and 'limits' are fixed arguments; only {model}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead, 'atLeast' is the first version that keeps to them (an older one is not used), and what a tool is asked goes to its standard input.",
+  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask' and 'limits' are fixed arguments; only {model}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead, 'atLeast' is the first version that keeps to them (an older one is not used), 'onlyAnswers' says that it can run no commands, change no files and send nothing, which a reminder needs, and what a tool is asked goes to its standard input.",
   "_skills": [".agents/skills", ".claude/skills"],
   "claude": {
     "label": "Claude",
@@ -17,6 +17,7 @@
       "read": ["--tools", "Read,Grep,Glob"],
       "noRead": ["--tools", ""],
       "mcp": ["--mcp-config", "{file}", "--allowedTools", "{tools}"],
+      "onlyAnswers": true,
       "clear": [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".mcp.json"]
     },
     "events": [
@@ -125,6 +126,7 @@
     "ask": {
       "argv": ["run", "--format", "json", "--agent", "vb-reader"],
       "model": ["--model", "{model}"],
+      "onlyAnswers": true,
       "clear": [".opencode", "opencode.json", "opencode.jsonc"],
       "settings": { ".opencode/opencode.json": { "permission": { "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "external_directory": "deny" }, "agent": { "vb-reader": { "mode": "primary", "description": "Reads this folder and answers", "permission": { "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "external_directory": "deny" } } } } }
     },

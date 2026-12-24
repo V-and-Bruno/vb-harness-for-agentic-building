@@ -12,6 +12,8 @@ export interface Request {
   query: Readonly<Record<string, string>>;
   headers: Readonly<Record<string, string | undefined>>;
   body: string;
+  /** from a paired phone, not from this computer */
+  remote?: boolean;
 }
 
 /** Where a stream's events go; closed once the browser goes away. */

@@ -57,7 +57,8 @@ export class Suggestions {
     this.stop();
     const use = this.model(chat?.model ?? choice);
     const said = (chat?.messages ?? []).filter((m) => (m.role === "user" || m.role === "assistant") && m.content).slice(-MESSAGES);
-    if (!this.#o.config.chat.suggest || use === null || (typed.trim() === "" && said.length === 0)) return "";
+    // A reminder's chat goes to no model but its own, not even for a guess.
+    if (!this.#o.config.chat.suggest || use === null || chat?.reminder !== undefined || (typed.trim() === "" && said.length === 0)) return "";
     const abort = this.#now = new AbortController();
     const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
     // Only the last line is continued, from a word's start when it is long.

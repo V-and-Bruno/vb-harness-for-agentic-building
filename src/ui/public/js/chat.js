@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 // Copyright 2026 V and Bruno LLC
 
+import { runNow, when } from "./reminders.js";
 import { REMOTE, app, assistantNames, get, go, loadState, post, probed } from "./api.js";
 import { buildCard } from "./build.js";
 import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } from "./composer.js";
@@ -43,6 +44,7 @@ export function drawChat() {
   messages.forEach((m, i) => col.append(message(m, messages[i - 1], i === messages.length - 1)));
   const live = streams.get(app.chat.id);
   if (live) col.append(live.node);
+  if (app.chat.writing && !live) col.append(el("div", { class: "msg" }, working("Reading your page and writing")));
   if (messages.length === 0) col.append(el("p", { class: "faint", text: "Nothing here yet. Write below." }));
   view().replaceChildren(col);
   grows.disconnect();
@@ -54,13 +56,17 @@ export function drawChat() {
 
 function message(m, before, isLast) {
   if (m.role === "build") return buildCard(m.runId, m.project, before?.content).node;
-  if (m.role === "note") return el("p", { class: "remark", text: m.content });
+  if (m.reminder) return el("p", { class: "remark", title: m.content }, icon("bell"), ` ${when(m.reminder.slot)}${m.reminder.missed ? ", missed while the app was closed" : ""}`);
+  if (m.role === "note") return el("div", { class: "remark" }, el("p", { text: m.content }), app.chat.reminder && isLast && m.content.startsWith("This was not written") && button("Try again", () => runNow(app.chat.reminder)));
+  const asks = m.read?.filter((s) => s.tool === "page" && s.ok) ?? [];
+  const read = m.read?.filter((s) => s.tool !== "page") ?? [];
   if (m.role === "user") {
     return el("div", { class: "msg user" }, m.content && said(m.content), m.images?.length > 0 && el("div", { class: "row" }, m.images.map((src, i) => el("img", { src, alt: `Picture ${i + 1}` }))),
       m.files?.length > 0 && el("div", { class: "row" }, m.files.map((f) => el("span", { class: "chip" }, icon("file"), f.name))), m.reads && el("p", { class: "note", text: `Could look at ${m.reads}` }));
   }
-  return el("div", { class: "msg" }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, m.read?.length > 0 && lookups(m.read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
-    m.finish === "length" && el("p", { class: "note", text: "The answer was cut off: the model reached its limit." }), after(m.content, isLast));
+  return el("div", { class: "msg" }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, read.length > 0 && lookups(read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
+    m.finish === "length" && el("p", { class: "note", text: "The answer was cut off: the model reached its limit." }),
+    asks.length > 0 && el("div", { class: "row wants" }, icon("question"), el("span", { class: "grow", text: `Asks to change your page (${asks.length})` }), button("Look at it", () => go("taskmaster"))), after(m.content, isLast));
 }
 
 // What the user wrote, as they wrote it; a long text is folded.
@@ -72,7 +78,7 @@ function said(text) {
   return el("div", {}, words, more);
 }
 
-const after = (text, isLast) => text?.trim() ? el("div", { class: "row after" }, copyButton(text), isLast && button("Build this", () => go("build", text), { icon: "build", quiet: true, title: "Put this in the box, ready to build" })) : null;
+const after = (text, isLast) => text?.trim() ? el("div", { class: "row after" }, copyButton(text), isLast && !app.chat?.reminder && button("Build this", () => go("build", text), { icon: "build", quiet: true, title: "Put this in the box, ready to build" })) : null;
 
 function thoughts(text = "", ms = null) {
   const body = el("div", { text });

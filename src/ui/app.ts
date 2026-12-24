@@ -17,6 +17,7 @@ import { reattach } from "../intake.ts";
 import { McpClient } from "../mcp.ts";
 import { AnyStream, Gateway } from "../model/gateway.ts";
 import { Http, type HttpLike } from "../model/http.ts";
+import { placeOf } from "../model/place.ts";
 import { Probe, describeCapabilities } from "../model/probe.ts";
 import { ENV_NAME } from "../model/profiles.ts";
 import { Stream } from "../model/stream.ts";
@@ -37,7 +38,7 @@ import { mirror } from "../repo/mirror.ts";
 import { isProtected } from "../repo/paths.ts";
 import { topLevel } from "../repo/worktree.ts";
 import { Skills, skillStates } from "../skills.ts";
-import { Notepad } from "../taskmaster.ts";
+import { Notepad, NotepadDesk } from "../taskmaster.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
@@ -45,6 +46,7 @@ import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
 import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
+import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
 import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
@@ -75,6 +77,8 @@ export interface AppOptions {
   detect?: Pick<DetectOptions, "clis" | "urls">;
   /** describes the assistants, instead of assistants.json */
   assistantsFile?: string;
+  /** the time, for reminders */
+  now?: () => Date;
 }
 
 /** What needs a valid config: all of it is replaced when the config changes. */
@@ -83,7 +87,7 @@ type Handler = (request: Request, args: string[]) => Promise<Reply> | Reply;
 
 /**
  * The app's routes (DESIGN.md 11.3). The server has already checked Host, token and Origin (I15). Every action follows a
- * user's click or keypress; nothing a model writes can start one. No route runs an arbitrary command: provider actions,
+ * user's click or keypress, or the time of a reminder the user set; nothing a model writes can start one. No route runs an arbitrary command: provider actions,
  * setup fixes and previews are fixed lists or come from the config.
  */
 export class App {
@@ -96,6 +100,8 @@ export class App {
   readonly #skills: Skills;
   readonly #progress: ProgressBook;
   readonly #notepad: Notepad;
+  /** the user's reminders; they come once start() was called */
+  readonly reminding: Reminding;
   readonly #builds: Builds;
   /** the demo has its own folder and config, so the user's config and runs are never touched */
   readonly #demos: Builds;
@@ -108,14 +114,14 @@ export class App {
   readonly #routes: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
     ["GET", /^\/$/, () => this.#index()],
     ["GET", /^\/theme\.css$/, () => textReply(lookCss(loadLook(this.#home)), TYPES["css"])],
-    ["GET", /^\/api\/state$/, async () => jsonReply(await this.#state())],
+    ["GET", /^\/api\/state$/, async (r) => jsonReply(await this.#state(r.remote))],
     ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
     ["GET", /^\/api\/context$/, async (r) => jsonReply(await this.#usage(r.query))],
     ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#loaded?.conversation.abilities(this.#modelChoice(r.query)) ?? { images: false, tools: false })],
     ["GET", /^\/api\/appearance$/, () => jsonReply(loadLook(this.#home))],
     ["POST", /^\/api\/appearance$/, (r) => jsonReply(saveLook(this.#home, bodyOf(r)))],
 
-    ["GET", /^\/api\/chats$/, () => jsonReply(this.#chatList())],
+    ["GET", /^\/api\/chats$/, (r) => jsonReply(this.#chatList(r.remote))],
     ["POST", /^\/api\/chats$/, (r) => jsonReply(this.#chats.create(this.#modelChoice(bodyOf(r)["model"])))],
     ["GET", /^\/api\/chats\/([\w-]+)$/, (_, [id]) => jsonReply(this.#chats.get(id))],
     ["POST", /^\/api\/chats\/([\w-]+)\/(rename|delete|model|send|compact|clear)$/, (r, [id = "", action]) => this.#chatAction(id, action, bodyOf(r))],
@@ -167,6 +173,12 @@ export class App {
       this.#notepad.answer(id, answer === "approve", String(bodyOf(r)["seen"] ?? ""));
       return jsonReply({ ok: true });
     }],
+    ["GET", /^\/api\/reminders$/, () => jsonReply(this.reminding.view())],
+    ["POST", /^\/api\/reminders$/, (r) => {
+      const data = bodyOf(r);
+      return jsonReply(this.reminding.save(data["id"] == null ? null : String(data["id"]), { ...data, model: this.#modelChoice(data["model"]) }));
+    }],
+    ["POST", /^\/api\/reminders\/([0-9a-f]{12})\/(pause|resume|delete|seen|run|tell)$/, (_, [id = "", action]) => jsonReply(this.#remind(id, action))],
     ["GET", /^\/api\/progress$/, () => jsonReply(this.#progressNow())],
     ["GET", /^\/api\/settings$/, () => jsonReply(this.#settings())],
     ["POST", /^\/api\/settings$/, (r) => this.#saveSettings(bodyOf(r))],
@@ -199,6 +211,7 @@ export class App {
     const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
     this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });
     this.#demos = new Builds({ runsDir: join(this.#demoDir, "runs"), pipeline: () => options.pipelineFor(loadConfig(join(this.#demoDir, "config.json"), options.env), this.#demoDir, demoEnv(options.env)) });
+    this.reminding = new Reminding({ home: this.#home, chats: this.#chats, assistants: this.#assistants, now: options.now ?? (() => new Date()), loaded: () => (this.#loaded === null ? null : { profiles: this.#loaded.config.profiles, conversation: this.#loaded.conversation }) });
     this.#load();
   }
 
@@ -207,6 +220,9 @@ export class App {
 
   async call(request: Request): Promise<Reply> {
     try {
+      // Like the Taskmaster page it was written from, a reminder's chat stays on this computer.
+      const chat = /^\/api\/chats\/([\w-]+)/.exec(request.path)?.[1] ?? request.query["chat"] ?? "";
+      if (request.remote && this.#chats.summaryOf(chat)?.reminder !== undefined) return errorReply(403, "a reminder's chat can be opened only on the computer running the harness");
       for (const [method, path, handler] of this.#routes) {
         const match = method === request.method ? path.exec(request.path) : null;
         if (match !== null) return await handler(request, match.slice(1));
@@ -221,7 +237,7 @@ export class App {
   }
 
   /** Stop what the app started that outlives a request. */
-  async close(): Promise<void> { await this.#previews.stopAll(); }
+  async close(): Promise<void> { await Promise.all([this.#previews.stopAll(), this.reminding.stop()]); }
 
   // --- the page and its state ---
 
@@ -247,8 +263,8 @@ export class App {
     return known.includes(entry.etag) ? { status: 304, headers: common, body: "" } : { status: 200, headers: { ...common, "Content-Type": type }, body: entry.body };
   }
 
-  async #state(): Promise<Json> {
-    return { configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
+  async #state(remote = false): Promise<Json> {
+    return { configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(remote), models: await this.#modelList(),
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }
@@ -285,15 +301,36 @@ export class App {
     return counts;
   }
 
+  // Each model, with where it runs and whether a reminder may use it.
+  async #modelList(): Promise<Json[]> {
+    const { config, conversation } = this.#loaded ?? {};
+    return (await conversation?.models() ?? []).map((m) => {
+      const profile = config!.profiles.get(m.profile)!;
+      const tool = toolOf(profile.baseUrl);
+      return { ...m, place: placeOf(profile, m.model), reminds: m.model !== "auto" && (tool === null || this.#assistants.get(tool).onlyAnswers) };
+    });
+  }
+
+  #remind(id: string, action: string | undefined): Json {
+    if (action === "run") return { chat: this.reminding.run(id) };
+    if (action === "tell") return { show: this.reminding.tell(id) };
+    if (action === "delete") this.reminding.delete(id);
+    else if (action === "seen") this.reminding.seen(id);
+    else this.reminding.pause(id, action === "pause");
+    return { ok: true };
+  }
+
   // --- chats ---
 
   // Each with the status of its latest build, so the list shows which chat is building or waits for an answer.
-  #chatList(): (ChatSummary & { runStatus?: string | null })[] {
-    return this.#chats.list().map((c) => (c.run === undefined ? c : { ...c, runStatus: this.#buildsOf(c.run).status(c.run) }));
+  #chatList(remote = false): (ChatSummary & { runStatus?: string | null })[] {
+    return this.#chats.list().filter((c) => !remote || c.reminder === undefined).map((c) => (c.run === undefined ? c : { ...c, runStatus: this.#buildsOf(c.run).status(c.run) }));
   }
 
   async #chatAction(id: string, action: string | undefined, data: Json): Promise<Reply> {
     this.#loaded?.suggestions.stop();
+    if (this.reminding.isWriting(id)) return errorReply(409, "a reminder is being written here: wait until it is finished");
+    if (action === "send" && this.#chats.summaryOf(id)?.reminder !== undefined && (data["mode"] === "build" || "reads" in data)) throw new ParseError("this chat belongs to a reminder: it can only talk about your Taskmaster page. Start a new chat for other work");
     if (action === "delete" || action === "clear") {
       const run = this.#chats.summaryOf(id)?.run;
       if (run !== undefined && this.#buildsOf(run).isGoing(run)) return errorReply(409, `this chat's build is still going: stop it first, then ${action} the chat`);
@@ -310,6 +347,8 @@ export class App {
   #switchModel(id: string, data: Json): Chat {
     const choice = this.#modelChoice(data);
     if (choice === null) throw new ParseError("choose a configured model");
+    const chat = this.#chats.get(id);
+    if (chat.reminder !== undefined) this.reminding.choose(chat, choice, data["online"] === true);
     return this.#chats.update(id, (c) => {
       const isNew = c.model?.profile !== choice.profile || c.model.model !== choice.model;
       if (c.model !== null && isNew && c.messages.length > 0) c.messages.push({ role: "note", content: `Handed over from ${this.#nameOf(c.model)} to ${this.#nameOf(choice)}, with the whole conversation` });
@@ -730,7 +769,7 @@ export class App {
     const config = loadConfig(this.#file, env);
     const probe = new Probe({ http: this.#http, cacheDir: join(this.#home, ".cache"), env });
     const projects = new Projects({ home: this.#home, configPath: this.#file, config, env });
-    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
+    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), guard: (chat) => this.reminding.guard(chat), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
       const { path } = projects.find(name);
       const git = new Git({ env: gateEnv(env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
       const root = realpath(path);

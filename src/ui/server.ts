@@ -22,7 +22,7 @@ const SECURITY = {
 const LAN_POST = [/^\/api\/chats$/, /^\/api\/chats\/[\w-]+\/(?:rename|delete|model|send|compact|clear)$/, /^\/api\/streams\/[0-9a-f]{16}\/stop$/,
   /^\/api\/runs\/[\w-]+\/(?:answer|stop|note|resume)$/, /^\/api\/demo$/];
 /** What it may not even read: model servers, settings, the setup check, and a project's code. */
-const LAN_GET_DENIED = /^\/api\/(?:(?:providers|assistants|limits|connections|settings|config|doctor|lan|previews|import|taskmaster)(?:\/|$)|runs\/[^/]+\/(?:changes|files?)$)/;
+const LAN_GET_DENIED = /^\/api\/(?:(?:providers|assistants|limits|connections|settings|config|doctor|lan|previews|import|taskmaster|reminders)(?:\/|$)|runs\/[^/]+\/(?:changes|files?)$)/;
 /** What an unpaired device may load: the pairing page and what it needs. */
 const PAIRING_FILES = ["/pair.js", "/app.css", "/theme.css", "/favicon.svg", "/logo.svg", "/fonts/InterVariable.woff2",
   "/app.webmanifest", "/icon-small.png", "/icon-large.png", "/icon-touch.png"];
@@ -104,7 +104,7 @@ export class Server {
       if (!paired && path === "/") return textReply(page("pair.html").replace("{{MODE}}", this.#o.app.look ?? "system"), "text/html; charset=utf-8");
       if (path === "/pair.js") return textReply(page("pair.js"), "text/javascript; charset=utf-8");
       if (!paired && !PAIRING_FILES.includes(path)) return errorReply(401, "pair this device first");
-      return LAN_GET_DENIED.test(path) ? errorReply(403, ONLY_HERE) : this.#o.app.call(request);
+      return LAN_GET_DENIED.test(path) ? errorReply(403, ONLY_HERE) : this.#o.app.call({ ...request, remote: true });
     }
     if (method === "POST" && !paired) return errorReply(401, "pair this device first");
     const refused = this.#refusal(request, [lan.host]);
@@ -112,7 +112,7 @@ export class Server {
     if (!LAN_POST.some((re) => re.test(path))) return errorReply(403, ONLY_HERE);
     // Chat on a paired device talks; it does not read the computer's project files.
     if ("reads" in objectIn(request.body)) return errorReply(403, `reading a project's files is ${ONLY_HERE}`);
-    return this.#o.app.call(request);
+    return this.#o.app.call({ ...request, remote: true });
   }
 
   // The computer's own LAN controls; the caller has already checked Host, token and Origin.

@@ -73,6 +73,9 @@ export class NotepadDesk {
   ask(data: Json): string {
     const ask = parseAsk(data);
     if (apply(this.text(), ask) === null) throw new ParseError(ask.action === "add" ? `there is no heading ${JSON.stringify(ask.under)}` : "the old text must be on the page exactly once: copy it as it is, with more around it if it is there twice");
+    // The same thing asked twice waits once.
+    const same = this.waiting().find((w) => (["action", "text", "old", "under", "from"] as const).every((k) => w[k] === ask[k]));
+    if (same !== undefined) return same.id;
     if (this.waiting().length >= MAX.waiting) throw new ParseError(`${MAX.waiting} requests already wait for the user`);
     const id = randomBytes(6).toString("hex");
     writeJson(join(this.dir, "requests", `${id}.json`), { ...ask, at: new Date().toISOString() });
@@ -163,5 +166,5 @@ function parseAsk(data: Json): Ask {
   if (action !== "add" && old === "") throw new ParseError("say which text on the page");
   // One plain line is a ticket.
   const ticket = action === "add" && !text.includes("\n") && !/^\s*(?:[-*] |#{1,3} |\d+\. )/.test(text);
-  return { action, text: ticket ? `- [ ] ${text}` : text, old, under: action === "add" ? field("under", MAX.line) : "", from: field("from", MAX.from) || "Another session", why: field("why", MAX.why) };
+  return { action, text: ticket ? `- [ ] ${text}` : text, old, under: action === "add" ? field("under", MAX.line).replace(/^#+\s+/, "") : "", from: field("from", MAX.from) || "Another session", why: field("why", MAX.why) };
 }

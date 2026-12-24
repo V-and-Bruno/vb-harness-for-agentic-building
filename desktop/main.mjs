@@ -113,6 +113,10 @@ function createWindow() {
   });
   const { webContents } = win;
   webContents.setWindowOpenHandler(({ url }) => {
+    if (url === "about:blank#show") { // the user clicked a notification: a page cannot bring back a minimized window itself
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });

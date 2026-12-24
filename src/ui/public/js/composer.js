@@ -8,6 +8,7 @@ import { limitBars } from "./limits.js";
 import { dropGuess, guess, hasGuess, takeGuess } from "./suggest.js";
 import { MAX_FILES, MAX_PICTURES, readDocument, shrink } from "./files.js";
 import { addProject, applyFix, preview } from "./projects.js";
+import { agrees } from "./reminders.js";
 
 // The box the user writes in: chat or build, for which project, and what is attached.
 
@@ -81,15 +82,18 @@ export function sync() {
   const live = streamOf(app.chat);
   const building = mode === "build";
   const [p, m] = [project(), model()];
+  const reminding = Boolean(app.chat?.reminder); // it only talks about the Taskmaster page
+  if (reminding && building) return setMode("chat");
+  $("mode-chat").parentElement.hidden = reminding;
   $("mode-chat").setAttribute("aria-checked", String(!building));
   $("mode-build").setAttribute("aria-checked", String(building));
-  $("project").hidden = !configured || (building && p === null) || (!building && (!can.tools || app.projects.length === 0));
+  $("project").hidden = reminding || !configured || (building && p === null) || (!building && (!can.tools || app.projects.length === 0));
   pick("project", "folder", p?.name ?? (building ? "Project" : "No project"), { bad: building && p !== null && p.error !== null, title: building ? "Where the code is written" : "What the model may look at" });
   $("care").hidden = !building || !configured || REMOTE;
   pick("care", "care", efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
   $("model").hidden = models.length === 0;
   if (m) pick("model", assistantOf(m) ? "people" : "chip", nameOf(m), { bad: Boolean(m.error), title: m.error ? "This model is not running" : m.label });
-  input().placeholder = building ? "Describe what to build" : "Ask anything, or plan what to build";
+  input().placeholder = reminding ? "Reply" : building ? "Describe what to build" : "Ask anything, or plan what to build";
   input().style.height = "auto";
   input().style.height = `${Math.min(input().scrollHeight, 260)}px`;
   $("send").title = building ? "Start building" : "Send";
@@ -136,6 +140,7 @@ function hint(building, p) {
   if (!app.state.configured) return "Choose a model first.";
   const m = model();
   if (m?.error) return [`${nameOf(m)} is not ${assistantOf(m) ? "installed" : "running"}.`, REMOTE ? null : button(assistantOf(m) ? "Open Assistants" : "Open Models", () => go("settings", assistantOf(m) ? "assistants" : "models"), { quiet: true })];
+  if (app.chat?.reminder && m && m.place !== "here") return m.place === "online" ? "Online model: this chat and your page are sent to it." : "This model runs on another computer in your network.";
   if (!building) return null;
   if (pictures.length + documents.length > 0) return "Pictures and files work in Chat. Ask there for a description, then build from it.";
   if (p === null && REMOTE) return "Add a project on the computer first.";
@@ -192,7 +197,20 @@ function pickCare() {
 
 /** Go on with another model. In a chat it takes over the whole conversation. */
 export async function handOver(m) {
-  picked = { profile: m.profile, model: m.model };
+  const choice = { profile: m.profile, model: m.model };
+  if (app.chat?.reminder) {
+    // From now on the reminder writes with it too.
+    if (!m.reminds) return say(`${nameOf(m)} cannot be used for a reminder.`, true);
+    if (!await agrees(m)) return;
+    try {
+      app.chat = await post(`/api/chats/${app.chat.id}/model`, { ...choice, online: true });
+    } catch (e) {
+      return say(e.message, true);
+    }
+    go("model");
+    return drawChat();
+  }
+  picked = choice;
   if (app.chat) app.chat = await post(`/api/chats/${app.chat.id}/model`, picked).catch(() => app.chat);
   go("model");
   if (app.chat) drawChat();
