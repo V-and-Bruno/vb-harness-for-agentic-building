@@ -9,8 +9,9 @@ import { MOD, enterSends, project } from "./composer.js";
 import { $, button, choices, copy, dropdown, el, icon, problem, remember, working } from "./dom.js";
 import { progressTab } from "./progress.js";
 import { projectsTab } from "./projects.js";
+import { importTab } from "./import.js";
 
-export const TABS = [["models", "Models", "chip"], ["assistants", "Assistants", "people"], ["tools", "Skills and tools", "plug"], ["projects", "Projects", "folder"], ["builds", "Building", "build"], ["progress", "Progress", "trophy"], ["look", "Look", "palette"], ["phone", "Phone", "phone"], ["help", "Check and help", "help"], ["config", "Advanced", "sliders"]];
+export const TABS = [["models", "Models", "chip"], ["assistants", "Assistants", "people"], ["tools", "Skills and tools", "plug"], ["projects", "Projects", "folder"], ["import", "Import chats", "chat"], ["builds", "Building", "build"], ["progress", "Progress", "trophy"], ["look", "Look", "palette"], ["phone", "Phone", "phone"], ["help", "Check and help", "help"], ["config", "Advanced", "sliders"]];
 const ON_PHONE = ["help"];
 const link = (href, text) => el("a", { href, text, target: "_blank", rel: "noopener noreferrer" });
 let shown = null;
@@ -35,7 +36,7 @@ export async function drawSettings(tab, back = leave) {
   page.dataset.tab = shown;
   let parts;
   try {
-    parts = await { models: modelsTab, assistants: assistantsTab, tools: toolsTab, progress: progressTab, projects: projectsTab, builds: buildsTab, look: appearanceTab, phone: phoneTab, help: helpTab, config: configTab }[shown](again);
+    parts = await { models: modelsTab, assistants: assistantsTab, tools: toolsTab, progress: progressTab, projects: projectsTab, import: importTab, builds: buildsTab, look: appearanceTab, phone: phoneTab, help: helpTab, config: configTab }[shown](again);
   } catch (e) {
     parts = [problem(e.message)];
   }

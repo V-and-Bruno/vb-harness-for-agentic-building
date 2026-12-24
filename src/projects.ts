@@ -12,7 +12,7 @@ import { gateEnv } from "./gates/env.ts";
 import type { Stack } from "./gates/gate.ts";
 import { type Suggestion, suggestStack, suggestionLines } from "./gates/suggest.ts";
 import { type Json, isObject } from "./parse.ts";
-import { ASTRO_CHECK_FIX, type Fix, type FixView, commitFix, dependencyChanges, fallbackIdentity, fixCommand, fixView, runFix, setupFixes, setupProblem } from "./project-setup.ts";
+import { ASTRO_CHECK_FIX, type Fix, type FixView, commitFix, dependencyChanges, fixCommand, fixView, runFix, setupFixes, setupProblem } from "./project-setup.ts";
 import { CLONE_URL, Git } from "./repo/git.ts";
 
 /** linked: it lives outside projects/ and is remembered in config.json. */
@@ -244,7 +244,7 @@ export class Projects {
 
   async #firstCommit(path: string, message: string): Promise<void> {
     if (!isFile(join(path, ".gitignore"))) fs.writeFileSync(join(path, ".gitignore"), GITIGNORE);
-    const git = this.#git(true);
+    const git = this.#git();
     await git.run(["init", "-q", "-b", "main"], path);
     await git.run(["add", "-A"], path);
     await git.run(["commit", "--no-verify", "-m", message], path);
@@ -366,9 +366,9 @@ export class Projects {
     writeJson(this.#o.configPath, cfg);
   }
 
-  #git(withIdentity = false): Git {
+  #git(): Git {
     const env = { ...gateEnv(this.#o.env, this.#o.config?.gateEnvAllow ?? []), GIT_TERMINAL_PROMPT: "0" };
-    return new Git({ env: withIdentity ? { ...env, ...fallbackIdentity(this.#o.env) } : env, cacheDir: join(this.#home, ".cache"), timeoutSec: 600 });
+    return new Git({ env, cacheDir: join(this.#home, ".cache"), timeoutSec: 600 });
   }
 }
 
