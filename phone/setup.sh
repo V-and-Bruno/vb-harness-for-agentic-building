@@ -19,7 +19,8 @@ main() {
   [[ ${PREFIX:-} == *com.termux* ]] || fail "This script is for Termux on Android. On a computer, see the README."
 
   say "Getting Termux up to date, with Git and Node.js. This can take a few minutes."
-  pkg update -y </dev/null || fail "Termux could not reach its package server. Check the internet connection and run this again."
+  # Termux's main server first: "pkg" tries every mirror in the world before it starts.
+  apt-get update </dev/null || pkg update -y </dev/null || fail "Termux could not reach its package server. Check the internet connection and run this again."
   # A new package next to old ones often does not start in Termux, so everything is brought up to date first.
   DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold full-upgrade </dev/null &&
     apt-get -y install git nodejs-lts curl </dev/null || fail "Installing Git and Node.js failed; the message is above."
