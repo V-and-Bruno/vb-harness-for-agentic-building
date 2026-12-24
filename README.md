@@ -59,18 +59,17 @@ one click shows it in your browser. Setup takes about 30 minutes, once.
 2. **Download a coding model** in LM Studio's **Discover** tab (the models come from
    [Hugging Face](https://huggingface.co/models?library=gguf&sort=trending)). Pick one that fits your computer's
    memory; LM Studio marks the ones that fit.
-3. **Start LM Studio's server** in its **Developer** tab, and leave LM Studio open.
-4. **Download VB Harness:** on GitHub, **Code → Download ZIP**, and unzip it (on Windows, right-click the ZIP →
+3. **Download VB Harness:** on GitHub, **Code → Download ZIP**, and unzip it (on Windows, right-click the ZIP →
    **Extract All…**; on a Mac, double-click it).
-5. **Double-click Start VB Harness** in the unzipped folder: `Start VB Harness.bat` on Windows,
+4. **Double-click Start VB Harness** in the unzipped folder: `Start VB Harness.bat` on Windows,
    `Start VB Harness.command` on a Mac. A small window checks for the two free tools VB Harness needs, Node.js and
    Git. If one is missing it says what it is for and asks before installing it, from the official source: winget on
    Windows, Apple's Command Line Tools and [Homebrew](https://brew.sh/) on a Mac. If it can't install one, it opens
    the official download page. The first start also downloads the app window (about 120 MB, once). Then VB Harness opens
    in a window of its own. Closing that window stops it; if a build is running, it asks first.
-6. **In the app:** choose **Use** next to your model. Switch the text box to **Build**, then **Add a project → New project →
-   Astro**, and describe your website ("a page for my bakery with opening hours and a
-   menu…"). When it's done, **Preview** shows your site, and **Review changes** shows the code.
+5. **In the app:** press the one big button. It starts your model and connects it. Then say what you want ("a page for
+   my bakery with opening hours and a menu…"). The app makes the project by itself. When it's done, **Preview** shows
+   your site, and **Review changes** shows the code.
 
 If something is missing, the app says what and usually offers a button that fixes it. Local models make mistakes, so
 look over the result before you publish it.
@@ -111,11 +110,11 @@ npm ci --prefix desktop    # once: the app window (Electron)
 npm run desktop
 ```
 
-The app walks you through the rest: choose a model, add a project, say what you want. Models that LM Studio or Ollama
-already have running are listed with a **Use** button. Any other OpenAI-compatible server goes under **Another server**
-in **Settings → Models**.
+The app shows one thing to do at a time. A running model is connected for you, and the first thing you ask for becomes
+its own project. Everything else, such as another server or a plan you already pay for, is under **Other choices** and in
+**Settings**.
 
-**Just looking?** **Watch a demo** (or `npm start -- demo`) builds a tiny sample project with a scripted model, with a
+**Just looking?** **Other choices → Watch a demo** (or `npm start -- demo`) builds a tiny sample project with a scripted model, with a
 failed check, its fix and a review, in under a minute. It needs no model and touches none of your files.
 
 If a project is not ready yet (dependencies not installed, a generated folder missing), the app says so above the text
@@ -261,7 +260,8 @@ it wider; **×** closes it.
 
 ### 1. Connect a model
 
-**Settings → Models** lists what runs on this computer. **Use** picks a model; the harness then finds out what it can
+If exactly one model is running when you first open the app, it is connected for you. **Settings → Models** lists what
+runs on this computer. **Use** picks a model; the harness then finds out what it can
 do and shows it in one line, for example "48K context · JSON mode: yes · tools: yes · thinking can be turned off".
 
 - **LM Studio:** **Start** starts its server, **Load a downloaded model** loads one (after unloading the others, so
@@ -292,7 +292,8 @@ switched to **Build**, for you to edit and send: nothing starts until you do.
 
 ### 3. Build
 
-Switch the text box to **Build**, pick a project, and say what you want. The card in the chat then says, in plain
+Say what you want with the text box on **Build**. Without a project, the app makes a plain HTML one, named after what you
+asked for; to work on code you have, pick or add a project first. The card in the chat then says, in plain
 words, what is happening ("Writing code", "Running your checks", "Fixing what the checks found") and ticks off each
 part as it is done. If something needs your answer, the card asks it.
 
@@ -503,31 +504,51 @@ On Windows with WSL: WSL's own address (`172.x`) cannot be reached from a phone.
 
 ## Run it on an Android phone
 
-> **Experimental.** Every part this needs is available on Android, but this setup has not been tested on a real phone yet.
+> **Experimental.** Setup, chat and stopping were tested in Termux running on a computer, not yet on a real phone.
 
-The harness is plain Node.js, so it can run on the phone itself in [Termux](https://termux.dev) (install Termux from F-Droid
-or GitHub):
+The harness and the model can both run on the phone, with no computer and no internet needed once it is set up. You need a
+phone with at least 8 GB of memory and a model file (`.gguf`) of about 3 GB or less.
+
+**1. Install [Termux](https://termux.dev)** from [F-Droid](https://f-droid.org/packages/com.termux/). The one in the Play
+Store is different and is not supported here.
+
+**2. Open Termux and paste this:**
 
 ```bash
-pkg install nodejs-lts git
-git clone https://github.com/Viktotovich/vb-harness-for-agentic-building.git
-cd vb-harness-for-agentic-building
-npm start
+curl -fsSL https://raw.githubusercontent.com/V-and-Bruno/vb-harness-for-agentic-building/main/phone/setup.sh | bash
 ```
 
-The app opens in the phone's browser at `127.0.0.1`. That address counts as secure, so Chrome's **Install app** makes it a
-full app with its own icon. Termux must be running while you use it.
+It brings Termux up to date, installs Git and Node.js, and gets the harness. You can
+[read the script](phone/setup.sh) first. Run it again at any time to update.
 
-Then connect a model in **Settings → Models → Another server**:
+**3. Type `vbh`.** It starts your model with llama.cpp, which it installs the first time, opens the app in the browser and
+connects the two. Press Ctrl+C in Termux to stop both.
 
-- **A model on another device:** the address of that computer, such as `http://192.168.1.20:8080/v1`. Its server must listen
-  on the network, not only on `127.0.0.1`. Such a server usually has no password: only do this on a network you trust.
-- **A model on the same phone:** its address there, such as `http://127.0.0.1:8080/v1`. Termux has `llama-cpp` as a package.
-  Builds need a context of at least 16K, which is a lot of memory for a phone.
+For an icon on the home screen, open Chrome's menu and choose **Install app**.
 
-Keep your projects in Termux's own home folder: git and npm do not work well in the phone's shared storage. Android may stop
-Termux in the background, so turn off battery saving for it during long builds. Paste a project's folder path; there is no
-folder picker. iPhones cannot run the harness itself; use LAN mode there.
+**Where your model comes from**
+
+- **A file in the phone's downloads:** run `termux-setup-storage` once and allow access, then `vbh model`.
+- **A file somewhere else:** `vbh model /path/to/the/file.gguf`.
+- **Another app that already runs it:** the app must offer the model as a server at `127.0.0.1`. The harness looks at the
+  ports 8080, 11434 and 1234; for another one, enter its address in **Settings → Models → Another server**. Most chat apps
+  only chat and do not offer this; then let `vbh` start the model file instead.
+- **Another device on your Wi-Fi:** enter its address under **Another server**, such as `http://192.168.1.20:8080/v1`. Only
+  do this on a network you trust: such a server usually has no password.
+
+**Good to know**
+
+- **Give it time.** A phone is much slower than a computer, and it gets slower as it gets warm. Start with small requests,
+  and keep it on the charger.
+- **Memory.** The model starts with a 16K context, the least that builds need. If Android closes Termux, close other apps or
+  use a smaller model. `VBH_CONTEXT=8192 vbh` needs less memory and is enough for chat, but not for builds.
+- **Battery saving.** Set Termux to **Unrestricted** in Android's battery settings, or long builds may be stopped.
+- **One tap to start.** With the [Termux:Widget](https://f-droid.org/packages/com.termux.widget/) app, add its widget to the
+  home screen and tap **VB Harness**.
+- **Projects** belong in Termux's own home folder: git and npm do not work well in the phone's shared storage. There is no
+  folder picker; paste a project's path. Some website tools have no Android version.
+
+iPhones cannot run the harness itself; use [LAN mode](#use-it-from-your-phone-lan-mode) there.
 
 ## Quick start: the command line
 

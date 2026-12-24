@@ -83,7 +83,7 @@ function link(box) {
   }, { primary: true });
   path.addEventListener("input", () => { agreed = false; });
   enterClicks(path, submit);
-  return { fields: [el("div", { class: "row" }, path, browse), says], submit };
+  return { fields: [el("div", { class: "row" }, path, !app.state.android && browse), says], submit };
 }
 
 const create = (box) => {

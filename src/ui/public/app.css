@@ -215,6 +215,8 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 .home h2 { font-size: 34px; font-weight: 850; letter-spacing: -0.03em; line-height: 1.15; text-wrap: balance; }
 .home > p { max-width: 52ch; color: var(--faint); font-size: 14px; text-wrap: balance; }
 .home .logo { width: 170px; height: 72px; margin-bottom: 8px; }
+.first { display: grid; justify-items: center; gap: 12px; margin-top: 22px; }
+.first > .btn.primary { min-height: 52px; padding: 0 42px 0 48px; font-size: 18px; }
 .home .found { width: min(480px, 100%); margin-top: 16px; text-align: left; }
 .starters { display: grid; grid-template-columns: repeat(auto-fit, minmax(214px, 1fr)); gap: 8px 0; padding-top: 12px; }
 .starters button { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 36px; padding: 0 18px; border: 0; background: none; color: var(--dim); font-size: 13px; font-weight: 500; white-space: nowrap; }
@@ -487,6 +489,7 @@ dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding
   .starters button::before { inset: 0 9px; }
   .bar .switch { margin-inline: 6px 4px; }
   .switch button { padding: 0 10px; }
+  .home { padding-top: 34px; } /* below the button that opens the side */
   .home h2 { font-size: 28px; }
   .setting { flex-wrap: wrap; }
   .row-btn kbd { display: none; }
@@ -552,7 +555,6 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 .stat .stat-name, .stat small { color: var(--faint); font-size: 12px; line-height: 1.35; }
 .stat > strong { padding-right: 26px; font-size: 16px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.25; }
 .stat .slant { flex: none; margin: 3px 0; }
-.first-points strong { display: inline-block; margin-right: 3px; padding: 1px 9px; border-radius: 4px; background: var(--text); color: var(--bg); font-weight: 800; transform: var(--lean); }
 
 .days { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); align-items: end; gap: 6px; height: 140px; padding: 0 18px; }
 .day { display: grid; justify-items: center; gap: 5px; font-size: 11px; color: var(--faint); }

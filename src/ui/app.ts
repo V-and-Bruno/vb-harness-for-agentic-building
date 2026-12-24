@@ -23,7 +23,7 @@ import { MODES, SECOND_PROFILE, SECOND_ROLES, currentMode, primaryProfile, secon
 import { type Json, isObject } from "../parse.ts";
 import type { Pipeline } from "../pipeline.ts";
 import { type Fix, fixCommand, fixView, runFix, setupFixes } from "../project-setup.ts";
-import { CHECKS_FIX, type ProjectPlan, Projects, pickFolder } from "../projects.ts";
+import { CHECKS_FIX, type ProjectPlan, Projects, isPlainSite, pickFolder } from "../projects.ts";
 import { ProgressBook } from "../progress.ts";
 import { actionArgv, lmStudioModels, runAction } from "../providers/actions.ts";
 import { ASSISTANT_MODEL, Assistants, type Limits, toolOf } from "../providers/assistants.ts";
@@ -227,7 +227,7 @@ export class App {
   }
 
   async #state(): Promise<Json> {
-    return { configured: this.#loaded !== null, configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
+    return { configured: this.#loaded !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }
@@ -333,7 +333,7 @@ export class App {
     if (this.#loaded === null) return {};
     const [repo, tree] = [String(run["repo"] ?? ""), String(run["worktree"] ?? "")];
     const setup = run["status"] === "failed" && isDir(repo) ? { setupFixes: (await this.#runFixes(repo, run)).map(fixView) } : {};
-    return { ...setup, canPreview: tree !== "" && isDir(tree) && (this.#loaded.projects.stackFor(repo)?.preview ?? null) !== null };
+    return { ...setup, canPreview: tree !== "" && isDir(tree) && (isPlainSite(tree) || (this.#loaded.projects.stackFor(repo)?.preview ?? null) !== null) };
   }
 
   // When the project's only uncommitted changes are dependency files, committing them is the fix: a build cannot start
@@ -382,13 +382,13 @@ export class App {
       const run = this.#buildsOf(id).info(id);
       const cwd = String(run["worktree"] ?? "");
       if (!isDir(cwd)) throw new ConfigError("this build's copy was removed: preview the project instead");
-      const argv = projects.stackFor(String(run["repo"]))?.preview;
-      if (!argv) throw new ConfigError(NO_PREVIEW);
+      const argv = projects.stackFor(String(run["repo"]))?.preview ?? null;
+      if (argv === null && !isPlainSite(cwd)) throw new ConfigError(NO_PREVIEW);
       return jsonReply(await this.#previews.start(`run:${id}`, { argv, cwd, env, label: `build ${id}` }));
     }
     const { name, path } = projects.find(String(data["project"] ?? ""));
     const stack = projects.stackFor(path);
-    if (!stack?.preview) throw new ConfigError(NO_PREVIEW);
+    if (stack === null || (stack.preview === null && !isPlainSite(path))) throw new ConfigError(NO_PREVIEW);
     await this.#previews.stop(`project:${name}`);
     const cwd = await this.#previewCopy(name, path, stack, env);
     return jsonReply(await this.#previews.start(`project:${name}`, { argv: stack.preview, cwd, env, label: `${name} (its last commit)` }));
