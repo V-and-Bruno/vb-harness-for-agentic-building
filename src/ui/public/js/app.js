@@ -112,15 +112,18 @@ function stateOf(chat) {
   return el("span", { class: "age", text: shortAge(chat.updated) });
 }
 
+/** Chats in the sidebar; the rest are a search away. */
+const SHOWN = 60;
 async function drawChats() {
   app.state.chats = await get("/api/chats").catch(() => app.state.chats);
   const active = (c) => BUSY.includes(c.runStatus) || c.runStatus === "waiting";
   const { chats } = app.state;
   let group = null;
-  $("chat-list").replaceChildren(...[...chats.filter(active), ...chats.filter((c) => !active(c))].flatMap((c) => {
+  const sorted = [...chats.filter(active), ...chats.filter((c) => !active(c))];
+  $("chat-list").replaceChildren(...sorted.slice(0, SHOWN).flatMap((c) => {
     const heading = group === (group = active(c) ? "In progress" : ageOf(c.updated)) ? [] : [el("div", { class: "heading", text: group })];
     return [...heading, el("button", { type: "button", class: "row-btn chat-row", title: c.title, "aria-current": c.id === app.chat?.id ? "true" : null, onclick: () => openChat(c.id) }, el("span", { class: "path", text: c.title }), stateOf(c))];
-  }));
+  }), ...(sorted.length > SHOWN ? [el("button", { type: "button", class: "row-btn", onclick: finder }, icon("search"), el("span", { class: "path", text: `Search all ${sorted.length.toLocaleString()} chats` }))] : []));
 }
 
 function rename() {
@@ -235,7 +238,7 @@ function toggleSide() {
 }
 
 app.views = {
-  home: openHome, chat: openChat, settings: openSettings, panel: openPanel, chats: drawChats, title: drawTop, sync: () => {
+  home: openHome, find: finder, chat: openChat, settings: openSettings, panel: openPanel, chats: drawChats, title: drawTop, sync: () => {
     sync();
     void drawContext();
   }, compact: shorten, clear: empty, build: buildFrom,

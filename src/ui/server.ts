@@ -22,7 +22,7 @@ const SECURITY = {
 const LAN_POST = [/^\/api\/chats$/, /^\/api\/chats\/[\w-]+\/(?:rename|delete|model|send|compact|clear)$/, /^\/api\/streams\/[0-9a-f]{16}\/stop$/,
   /^\/api\/runs\/[\w-]+\/(?:answer|stop|note|resume)$/, /^\/api\/demo$/];
 /** What it may not even read: model servers, settings, the setup check, and a project's code. */
-const LAN_GET_DENIED = /^\/api\/(?:(?:providers|assistants|limits|connections|settings|config|doctor|lan|previews)(?:\/|$)|runs\/[^/]+\/(?:changes|files?)$)/;
+const LAN_GET_DENIED = /^\/api\/(?:(?:providers|assistants|limits|connections|settings|config|doctor|lan|previews|import)(?:\/|$)|runs\/[^/]+\/(?:changes|files?)$)/;
 /** What an unpaired device may load: the pairing page and what it needs. */
 const PAIRING_FILES = ["/pair.js", "/app.css", "/theme.css", "/favicon.svg", "/logo.svg", "/fonts/InterVariable.woff2",
   "/app.webmanifest", "/icon-small.png", "/icon-large.png", "/icon-touch.png"];

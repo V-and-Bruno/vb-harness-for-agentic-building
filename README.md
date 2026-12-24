@@ -406,6 +406,7 @@ demos do not count. Choose your daily goal, add a sound, or turn all of it off i
 | **Models** | The model in use, the ones on this computer, and any other server. |
 | **Assistants** | Claude, GPT, Gemini and OpenCode: connect them, see their limits, and choose who may ask them. |
 | **Skills and tools** | Skills, tool servers (MCP), and when a long chat is shortened. |
+| **Import chats** | Bring your chats from Claude, ChatGPT or Gemini: from this computer with one click, or from an export file. |
 | **Projects** | Your projects: add, preview, or take one off the list. |
 | **Building** | How careful a build is, step by step or agent, and which key sends a message. |
 | **Progress** | Your level, daily goal, streak and milestones, and the switch to turn them off. |

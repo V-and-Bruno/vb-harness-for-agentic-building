@@ -21,6 +21,8 @@ before a release, with a model server running, and note the browser and date.
 
 - [ ] A new chat takes its first message as its title. The menu on a chat renames and deletes it, after asking.
 - [ ] Enter sends and Shift+Enter adds a line; **Settings → Building** swaps this.
+- [ ] **Settings → Import chats**: with sessions on this computer, one click imports them; an export file can be dropped or
+      chosen; importing again adds nothing twice; a damaged file says so.
 - [ ] A draft survives switching chats and reloading the page.
 - [ ] Replies stream; **Stop** ends them. Thoughts fold away and can be opened, also after a reload.
 - [ ] Headings, lists, tables and code blocks render; code can be copied.

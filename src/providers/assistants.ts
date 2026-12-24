@@ -45,6 +45,22 @@ interface EventRule {
 }
 interface LimitsRule { argv: readonly string[]; send: readonly unknown[]; answer: Match; windows: readonly WindowRule[]; lines: readonly { minutes: number; match: RegExp }[] }
 
+/** Where a tool keeps its sessions on this computer, one JSON value a line, and which lines were said by someone. */
+export interface SessionRule {
+  dir: string;
+  /** a variable of the tool that moves the folder above dir's last part */
+  env: string | null;
+  /** how many folders down the files are, counting the last one */
+  depth: number;
+  messages: readonly { is: Match; at: string }[];
+  titles: readonly { is: Match; at: string }[];
+  skip: readonly Match[];
+  /** what looks like the user's but was added by the tool */
+  drop: RegExp | null;
+}
+/** The file the app's website gives out: a field only it has, and how the user gets it. */
+export interface ExportRule { label: string; has: string; site: string; how: string }
+
 export interface Assistant {
   id: string;
   label: string;
@@ -62,6 +78,8 @@ export interface Assistant {
   limits: LimitsRule | null;
   /** what to say when the tool has no way to report limits */
   noLimits: string | null;
+  sessions: SessionRule | null;
+  export: ExportRule | null;
 }
 
 /** What the page shows about one tool. */
@@ -95,7 +113,7 @@ export function readAssistants(file: string = ASSISTANTS_FILE): Map<string, Assi
 function parseAssistant(id: string, raw: unknown): Assistant {
   if (!TOOL_URL.test(`tool:${id}`)) parse.fail(`assistants.${id}`, "a name of lower-case letters, digits and -", id);
   const h = parse.object(raw, id);
-  parse.knownKeys(h, ["label", "command", "places", "site", "signIn", "env", "contextTokens", "models", "status", "ask", "events", "limits", "noLimits"], id);
+  parse.knownKeys(h, ["label", "command", "places", "site", "signIn", "env", "contextTokens", "models", "status", "ask", "events", "limits", "noLimits", "sessions", "export"], id);
   const list = (from: Json, key: string, at: string): readonly string[] => parse.strings(from[key] ?? [], `${at}.${key}`);
   const text = (from: Json, key: string, at: string): string | null => (from[key] == null ? null : parse.str(from[key], `${at}.${key}`));
   const match = (value: unknown, at: string): Match => parse.object(value ?? {}, at);
@@ -106,6 +124,12 @@ function parseAssistant(id: string, raw: unknown): Assistant {
   });
   const ask = parse.object(h["ask"], `${id}.ask`);
   parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end"], `${id}.ask`);
+  const sessions = h["sessions"] == null ? null : parse.object(h["sessions"], `${id}.sessions`);
+  const exported = h["export"] == null ? null : parse.object(h["export"], `${id}.export`);
+  const places = (from: Json, key: string): { is: Match; at: string }[] => parse.array(from[key] ?? [], `${id}.sessions.${key}`).map((m, i) => {
+    const o = parse.object(m, `${id}.sessions.${key}[${i}]`);
+    return { is: match(o["is"], `${id}.sessions.${key}[${i}].is`), at: parse.str(o["at"], `${id}.sessions.${key}[${i}].at`) };
+  });
   const status = h["status"] == null ? null : parse.object(h["status"], `${id}.status`);
   const limits = h["limits"] == null ? null : parse.object(h["limits"], `${id}.limits`);
   return {
@@ -134,6 +158,12 @@ function parseAssistant(id: string, raw: unknown): Assistant {
       }),
     },
     noLimits: text(h, "noLimits", id),
+    sessions: sessions === null ? null : {
+      dir: parse.str(sessions["dir"], `${id}.sessions.dir`), env: text(sessions, "env", `${id}.sessions`), depth: parse.int(sessions["depth"], `${id}.sessions.depth`, 1),
+      messages: places(sessions, "messages"), titles: places(sessions, "titles"), skip: parse.array(sessions["skip"] ?? [], `${id}.sessions.skip`).map((s, i) => match(s, `${id}.sessions.skip[${i}]`)),
+      drop: sessions["drop"] == null ? null : new RegExp(parse.str(sessions["drop"], `${id}.sessions.drop`)),
+    },
+    export: exported === null ? null : { label: parse.str(exported["label"], `${id}.export.label`), has: parse.str(exported["has"], `${id}.export.has`), site: parse.str(exported["site"], `${id}.export.site`), how: parse.str(exported["how"], `${id}.export.how`) },
   };
 }
 
@@ -341,10 +371,7 @@ function jsonIn(text: string): Json | null {
   }
 }
 
-/** @returns the value at a path such as "event.delta.text" */
-function at(value: unknown, path: string): unknown {
-  return path.split(".").reduce<unknown>((v, key) => (isObject(v) && Object.hasOwn(v, key) ? v[key] : undefined), value);
-}
+const at = parse.valueAt;
 
 function matches(value: unknown, wanted: Match): boolean { return Object.entries(wanted).every(([path, want]) => at(value, path) === want); }
 

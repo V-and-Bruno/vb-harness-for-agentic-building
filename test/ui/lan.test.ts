@@ -106,10 +106,10 @@ test("a paired device may build, but not run commands, change settings or touch 
   assert.equal((await lan("GET", "/api/state", paired)).status, 200);
   for (const path of ["/api/chats", `${chat}/compact`, `${chat}/clear`, `${run}/resume`]) assert.equal((await lan("POST", path, paired, "{}")).status, 200, path);
   for (const path of ["/api/settings", "/api/config", "/api/appearance", "/api/providers/use", "/api/providers/action", "/api/projects/link", "/api/projects/clone", "/api/projects/pick",
-    "/api/projects/init-git", "/api/projects/fix", `${run}/fix`, `${run}/file`, `${run}/check`, "/api/previews/start", "/api/lan/start", "/api/lan/stop", "/api/lan/code"]) {
+    "/api/projects/init-git", "/api/projects/fix", `${run}/fix`, `${run}/file`, `${run}/check`, "/api/previews/start", "/api/import/sessions", "/api/import/chats", "/api/lan/start", "/api/lan/stop", "/api/lan/code"]) {
     assert.equal((await lan("POST", path, paired, "{}")).status, 403, path);
   }
-  for (const path of ["/api/providers", "/api/settings", "/api/doctor", "/api/lan", "/api/previews", `${run}/changes`, `${run}/files`, `${run}/file`]) assert.equal((await lan("GET", path, paired)).status, 403, path);
+  for (const path of ["/api/providers", "/api/settings", "/api/doctor", "/api/lan", "/api/previews", "/api/import", `${run}/changes`, `${run}/files`, `${run}/file`]) assert.equal((await lan("GET", path, paired)).status, 403, path);
   const { "x-harness-token": _, ...noToken } = paired;
   assert.equal((await lan("POST", "/api/chats", noToken, "{}")).status, 403, "the token is still needed");
   assert.ok(!seen.includes("POST /api/settings"));

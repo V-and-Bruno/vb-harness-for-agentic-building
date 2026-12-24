@@ -88,3 +88,8 @@ export function join(path: string, key: string | number): string {
 export function mapOf<T>(value: unknown, path: string, parse: (name: string, raw: unknown) => T): Map<string, T> {
   return new Map(Object.entries(object(value, path)).map(([name, raw]) => [name, parse(name, raw)]));
 }
+
+/** @returns the value at a path such as "event.delta.text" */
+export function valueAt(value: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((v, key) => (isObject(v) && Object.hasOwn(v, key) ? v[key] : undefined), value);
+}

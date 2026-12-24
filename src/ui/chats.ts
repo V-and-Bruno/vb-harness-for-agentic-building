@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 // Copyright 2026 V and Bruno LLC
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { ConfigError, ParseError } from "../errors.ts";
 import { isDir, join, readJson, writeJson } from "../fsx.ts";
@@ -49,6 +49,9 @@ export interface Message {
   project?: string;
 }
 
+/** A chat of another app. key is its name there; left counts older messages that were too much to keep. */
+export interface ImportedChat { key: string; title: string; created: string; updated: string; messages: { role: "user" | "assistant"; content: string; at: string | null }[]; left: number }
+
 export interface Chat {
   id: string;
   title: string;
@@ -58,6 +61,8 @@ export interface Chat {
   summary: { upTo: number; text: string } | null;
   created: string;
   updated: string;
+  /** where an imported chat came from, and how many messages it had then */
+  source?: { app: string; count: number };
 }
 
 /** What the sidebar shows; run is the chat's latest build. */
@@ -102,6 +107,23 @@ export class Chats {
     const chat: Chat = { id: `c${localStamp(now).compact}-${randomBytes(3).toString("hex")}`, title: NEW_TITLE, model, messages: [], summary: null, created: at, updated: at };
     writeJson(this.#path(chat.id), chat);
     return chat;
+  }
+
+  /**
+   * Add a chat of another app. Its id comes from the app's own, so importing again adds nothing twice; a chat that grew
+   * there is brought up to date, unless the user went on with it here.
+   */
+  addImported(app: string, from: ImportedChat): "added" | "updated" | "known" {
+    const id = `c${from.created.slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-${createHash("sha256").update(`${app}\n${from.key}`).digest("hex").slice(0, 6)}`;
+    const before = ID.test(id) ? this.#read(id) : null;
+    const remark = `From ${app}.${from.left > 0 ? ` Its ${from.left} oldest messages were left out.` : ""}`;
+    const messages: Message[] = [{ role: "note", content: remark, at: from.created }, ...from.messages.map((m) => ({ role: m.role, content: m.content.slice(0, MAX_TEXT), at: m.at ?? from.created, ...(m.role === "user" ? { mode: "chat" as const } : {}) }))];
+    if (before !== null && (before.source === undefined || before.messages.length !== before.source.count || before.updated >= from.updated)) return "known";
+    const title = oneLine(from.title);
+    const chat: Chat = { id, title: before?.title ?? (title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX)}…` : title), model: before?.model ?? null, messages, summary: null, created: from.created, updated: from.updated, source: { app, count: messages.length } };
+    if (!ID.test(id)) throw new ParseError("a chat without a usable date");
+    writeJson(this.#path(id), chat);
+    return before === null ? "added" : "updated";
   }
 
   /** @throws ConfigError for an unknown or malformed id */

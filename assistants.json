@@ -34,7 +34,15 @@
         { "minutes": 300, "match": "^Current session: (\\d+)% used.*?(?:resets (.+?))?(?: \\(.*)?$" },
         { "minutes": 10080, "match": "^Current week \\(all models\\): (\\d+)% used.*?(?:resets (.+?))?(?: \\(.*)?$" }
       ]
-    }
+    },
+    "sessions": {
+      "dir": ".claude/projects", "env": "CLAUDE_CONFIG_DIR", "depth": 2,
+      "messages": [{ "is": { "type": "user" }, "at": "message" }, { "is": { "type": "assistant" }, "at": "message" }],
+      "titles": [{ "is": { "type": "ai-title" }, "at": "aiTitle" }, { "is": { "type": "custom-title" }, "at": "customTitle" }],
+      "skip": [{ "isMeta": true }, { "isSidechain": true }, { "isCompactSummary": true }],
+      "drop": "^\\[Request interrupted by user"
+    },
+    "export": { "label": "Claude", "has": "chat_messages", "site": "https://claude.ai/settings/data-privacy-controls", "how": "Settings, Privacy, Export data" }
   },
   "codex": {
     "label": "GPT",
@@ -70,7 +78,13 @@
         { "minutes": "result.rateLimits.primary.windowDurationMins", "used": "result.rateLimits.primary.usedPercent", "resets": "result.rateLimits.primary.resetsAt" },
         { "minutes": "result.rateLimits.secondary.windowDurationMins", "used": "result.rateLimits.secondary.usedPercent", "resets": "result.rateLimits.secondary.resetsAt" }
       ]
-    }
+    },
+    "sessions": {
+      "dir": ".codex/sessions", "env": "CODEX_HOME", "depth": 4,
+      "messages": [{ "is": { "type": "response_item", "payload.type": "message" }, "at": "payload" }],
+      "drop": "^# AGENTS\\.md instructions"
+    },
+    "export": { "label": "ChatGPT", "has": "mapping", "site": "https://chatgpt.com/#settings/DataControls", "how": "Settings, Data controls, Export data" }
   },
   "gemini": {
     "label": "Gemini",
@@ -92,7 +106,8 @@
       { "is": { "type": "error", "severity": "error" }, "error": "message" },
       { "is": { "type": "result", "status": "error" }, "error": "error.message" }
     ],
-    "noLimits": "This tool does not report how much of its limit is left."
+    "noLimits": "This tool does not report how much of its limit is left.",
+    "export": { "label": "Gemini", "has": "safeHtmlItem", "site": "https://takeout.google.com/settings/takeout/custom/my_activity", "how": "My Activity, only Gemini Apps, as JSON" }
   },
   "opencode": {
     "label": "OpenCode",

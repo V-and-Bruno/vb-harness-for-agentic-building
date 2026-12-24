@@ -208,7 +208,7 @@ function starters() {
     } }, icon(sign), el("span", { text }));
     return b;
   };
-  if (REMOTE || app.projects.length === 0) return [card("play", "Watch a demo build", runDemo, "It touches none of your files")];
+  if (REMOTE || app.projects.length === 0) return [!REMOTE && app.state.chats.length === 0 && card("chat", "Bring my old chats", () => go("settings", "import"), "From other apps on this computer or an export file"), card("play", "Watch a demo build", runDemo, "It touches none of your files")].filter(Boolean);
   const askAbout = (text) => () => {
     lookAtProject();
     loadDraft(text);

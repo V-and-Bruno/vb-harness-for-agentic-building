@@ -9,6 +9,7 @@ import type { Stack } from "./gates/gate.ts";
 import { NEEDS } from "./gates/runner.ts";
 import { LOCKFILES } from "./gates/suggest.ts";
 import { isDir, isFile, join } from "./fsx.ts";
+import { asSomeone } from "./repo/git.ts";
 
 /**
  * A one-click fix for a project that is not ready to build in. Each is a fixed argv built here or taken from the stack's
@@ -164,23 +165,14 @@ async function commitChanges(top: string, env: exec.Env, said: string[]): Promis
   return false;
 }
 
-// The one place a fix starts a process (I4). Git runs without the repository's hooks, with a fallback identity.
+// The one place a fix starts a process (I4). Git runs without the repository's hooks, and commits even when nobody told it a name.
 function runOne(argv: readonly string[], top: string, env: exec.Env): Promise<exec.ExecResult> {
   let run = argv;
-  let vars = env;
   if (argv[0] === "git") {
     const hooks = join(os.tmpdir(), "vb-harness", "no-hooks");
     fs.mkdirSync(hooks, { recursive: true });
     const [, command = "", ...rest] = argv;
     run = ["git", "-c", `core.hooksPath=${hooks}`, command, ...(command === "commit" ? ["--no-verify"] : []), ...rest];
-    vars = { ...fallbackIdentity(env), ...env };
   }
-  return exec.run(run, { cwd: top, env: vars, timeoutSec: TIMEOUT_SEC, maxOutput: 131_072 });
-}
-
-/** @returns who commits when the project has no git identity set up in the environment */
-export function fallbackIdentity(env: exec.Env): exec.Env {
-  const name = env["GIT_AUTHOR_NAME"] ?? "VB Harness";
-  const email = env["GIT_AUTHOR_EMAIL"] ?? "harness@localhost";
-  return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: env["GIT_COMMITTER_NAME"] ?? name, GIT_COMMITTER_EMAIL: env["GIT_COMMITTER_EMAIL"] ?? email };
+  return asSomeone(argv[0] === "git" && argv[1] === "commit", env, (vars) => exec.run(run, { cwd: top, env: vars, timeoutSec: TIMEOUT_SEC, maxOutput: 131_072 }));
 }
