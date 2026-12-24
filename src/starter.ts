@@ -35,7 +35,7 @@ const PAGE = `<!doctype html>
       <article class="card"><div class="art">☕</div><h3>Third thing</h3><p>One sentence about it.</p><p class="price">$00</p></article>
     </div>
   </section>
-  <section class="quote"><p>A promise, or something a happy guest said</p></section>
+  <section class="quote"><p>One thing you promise your guests</p></section>
   <section id="visit" class="split">
     <div>
       <h2>Opening hours</h2>
@@ -131,7 +131,7 @@ footer { padding: 36px 32px; color: var(--soft); text-align: center; }
 
 /** Words of the starter page that mean nothing on a finished one. */
 export const SAMPLE_WORDS = ["A few words above the headline", "A short, bold", "One or two sentences that say", "First thing", "Second thing", "Third thing", "One sentence about it",
-  "$00", "A promise, or something", "0 am to 0 pm", "Where to find you"];
+  "$00", "One thing you promise", "0 am to 0 pm", "Where to find you"];
 
 /** @returns whether a home page is the starter as it was, with nothing written in it yet */
 export const isUntouched = (page: string): boolean => SAMPLE_WORDS.every((words) => page.includes(words));
