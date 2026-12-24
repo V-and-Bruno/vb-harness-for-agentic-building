@@ -43,7 +43,7 @@ async function openHome() {
   await loadProgress();
   app.chat = null;
   loadDraft();
-  setMode("chat"); // nothing is changed until the user says Build
+  setMode(REMOTE ? "chat" : remembered("homeMode") || "build"); // a build works in a copy: nothing changes until the user keeps it
   drawHome();
   drawTop();
   await drawChats();

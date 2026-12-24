@@ -7,14 +7,15 @@ before a release, with a model server running, and note the browser and date.
 
 - [ ] Double-clicking the start file opens the app in its own window. With Node.js or Git missing, it says what the tool is for and asks
       before installing it.
-- [ ] With no `config.json`, the app opens on "Welcome to VB Harness" and lists the models running on this computer.
+- [ ] With no `config.json`, the app opens on "Welcome to VB Harness" with one button. One running model connects by itself; with
+      several, **Start** takes the first and **Other choices** lists the rest; with none, a model started later is found without a click.
 - [ ] LM Studio with the server stopped: **Start** starts it; **Load a downloaded model** loads one; **Free the memory**
       unloads all.
 - [ ] Ollama: **Download** with a typed name pulls it.
 - [ ] **Another server**: an OpenAI-compatible address lists its models; typing a key instead of a variable name is refused.
 - [ ] **Use** on a model: what it can do shows in one line.
 - [ ] **Watch a demo** runs without a model and ends with changes to look at.
-- [ ] With a model and no project, the page offers to add one when you switch to **Build**.
+- [ ] With a model and no project, sending a text in **Build** makes a new project named after it and starts the build.
 
 ## Chat
 

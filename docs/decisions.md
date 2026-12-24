@@ -1335,3 +1335,22 @@ thing to do, in everyday words, and keeps the rest one click away.
 - **On Android the harness runs as it is, in Termux.** It needed three things: the names of Termux's own folders and its
   `LD_PRELOAD` library in the gates' environment (on Android only), `termux-open-url` to open the browser, and no crash where
   Android refuses to list network addresses. Not tested on a real phone yet.
+
+## The harness and its model on one Android phone (1.0.2)
+
+- **One command to set up, one word to start.** `phone/setup.sh` installs everything, and `vbh` starts the model and the app
+  together and stops both. The phone's user should not have to know what a server, a port or a context size is.
+- **The model file is the user's.** The setup finds `.gguf` files on the phone and never downloads one: which model fits a
+  phone changes too fast, and no model names belong in the code (I1).
+- **Only the fast cores count.** A phone's slow cores hold the others back, so the model gets as many threads as there are
+  cores above the lowest speed.
+- **One running model connects itself.** On the first start there is nothing to choose, so the app does not ask. This is the
+  same on a computer. With two or more it asks, and an existing config is never changed.
+- **One thing to do on each first page.** The welcome page listed warnings, models and six buttons, and a new user had to
+  sort them. It now shows one button that does every step, and puts the rest behind **Other choices**. Missing tools are
+  named when they are in the way, not before.
+- **A first build makes its own project.** Building used to stop at "add a project". A text sent in **Build** without one now
+  makes a plain HTML project named after it. That downloads nothing, writes only to `projects/`, and the line under the
+  text box says so before the click. New chats start in **Build** for that reason; the last choice is remembered.
+- **A plain website has a preview too.** It has no dev server, so the app shows its files itself: on this computer only, never
+  hidden files or anything outside the folder, and only when asked for by its own address.

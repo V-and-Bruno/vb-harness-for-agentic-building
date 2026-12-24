@@ -4,12 +4,11 @@
 import { REMOTE, app, assistantNames, get, go, loadState, post, probed } from "./api.js";
 import { buildCard } from "./build.js";
 import { handOver, loadDraft, lookAtProject, nameOf, others, say } from "./composer.js";
-import { $, alive, announce, button, copyButton, el, icon, problem, working } from "./dom.js";
+import { $, alive, announce, button, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
 import { homeProgress } from "./progress.js";
-import { addProject } from "./projects.js";
-import { useButton, whatRuns } from "./settings.js";
+import { whatRuns } from "./settings.js";
 
 // The conversation, and the first page of the app. What a model writes goes through markdown(), which only makes text.
 
@@ -193,14 +192,7 @@ export function drawHome() {
   $("starters").replaceChildren(...starters());
 }
 
-const TOOLS = { git: ["Git is missing", "It keeps every change on its own branch, so a build can always be undone.", "https://git-scm.com/downloads"], npm: ["Node.js is missing", "Most website projects need it to run their checks.", "https://nodejs.org/en/download"] };
-/** What a build needs from this computer and does not find. */
-const missing = () => REMOTE || !app.state.missing?.length ? null : el("div", { class: "stack found" }, app.state.missing.map((tool) => {
-  const [title, why, url] = TOOLS[tool];
-  return el("div", { class: "row item" }, icon("alert"), el("span", { class: "grow" }, el("strong", { text: title }), el("span", { class: "note", text: ` ${why} Start VB Harness again after installing it.` })), el("a", { class: "btn", href: url, target: "_blank", rel: "noopener noreferrer", text: "Get it" }));
-}));
-
-const ready = () => el("div", { class: "home" }, el("h2", { text: "What should we build?" }), homeProgress(), missing(), app.projects.length === 0 && el("p", { text: "Ask anything in Chat. To build, start with a project: a folder you have, or a new one." }));
+const ready = () => el("div", { class: "home" }, el("h2", { text: "What should we build?" }), homeProgress());
 
 function starters() {
   const card = (sign, text, action, title = null) => {
@@ -216,30 +208,113 @@ function starters() {
     } }, icon(sign), el("span", { text }));
     return b;
   };
-  const demo = card("play", "Watch a demo build", runDemo, "It touches none of your files");
-  if (REMOTE) return [demo];
-  if (app.projects.length === 0) return [card("folder", "Open a folder", () => addProject()), card("plus", "Start a new project", () => addProject("create")), demo];
+  if (REMOTE || app.projects.length === 0) return [card("play", "Watch a demo build", runDemo, "It touches none of your files")];
   const askAbout = (text) => () => {
     lookAtProject();
     loadDraft(text);
     $("input").focus();
   };
-  return [card("eye", "Explain how my project works", askAbout("Look at my project and explain in plain words how it works.")), card("sparkles", "Suggest small improvements", askAbout("Look at my project and suggest three small improvements. Say why each one helps.")), demo];
+  return [card("eye", "Explain how my project works", askAbout("Look at my project and explain in plain words how it works.")), card("sparkles", "Suggest small improvements", askAbout("Look at my project and suggest three small improvements. Say why each one helps."))];
 }
 
+/** After a model was chosen: back to the start page, now ready, and drawn again once it is known what the model can do. */
+async function chosen() {
+  go("home");
+  await probed();
+  await loadState();
+  go("home");
+}
+
+let connected = false; // once per page, so a model that cannot be used is not tried again and again
+
+/**
+ * The first page. It shows one thing to do, and that button does every step; the rest waits behind "Other choices". It
+ * keeps looking, so a model that is started while the page is open is used without a click.
+ */
 function setup() {
-  const found = el("div", { class: "stack found" }, working("Looking for a model on this computer"));
-  void whatRuns().then(({ up, installed }) => {
-    found.replaceChildren(...(up.length > 0 ? up.flatMap((p) => p.models.slice(0, 4).map((model) => el("div", { class: "row item" }, icon("chip"), el("span", { class: "path grow" }, el("strong", { text: model }), el("span", { class: "faint", text: ` ${p.label}` })),
-      useButton({ kind: p.kind, baseUrl: p.baseUrl, model }, async () => {
-        go("home");
-        await probed();
-        await loadState();
-        go("home");
-      })))) : [el("p", { text: installed ? `${installed.label} is installed, but no model is running in it. Open Models to start one.` : "No model program was found. Install LM Studio or Ollama and start a model in it, or use a plan you already have." })]),
-    el("div", { class: "row" }, button(up.length > 0 ? "Other models" : "Open Models", () => go("settings", "models"), { primary: up.length === 0 }), button(`Use ${assistantNames()}`, () => go("settings", "assistants"), { icon: "people" }), button("Look again", () => drawHome(), { quiet: true }), el("span", { class: "grow" }), button("Watch a demo", runDemo, { icon: "play", quiet: true, title: "Needs no model and touches none of your files" })));
-  }).catch((e) => found.replaceChildren(problem(e.message)));
-  return el("div", { class: "home" }, el("img", { class: "logo", src: "/logo.svg", alt: "" }), el("h2", { text: "Welcome to VB Harness" }), el("p", { text: "A model on your own computer writes the code, and every piece is checked before you see it. First, choose the model." }), missing(), found);
+  const device = app.state.android ? "phone" : "computer";
+  const box = el("div", { class: "first" }, working(`Looking for a model on this ${device}`));
+  const use = async (m) => {
+    connected = true;
+    box.replaceChildren(working(`Connecting ${m.model}`));
+    try {
+      await post("/api/providers/use", { ...m, async: true });
+      await loadState();
+      go("model");
+      await chosen();
+    } catch (e) {
+      box.replaceChildren(problem(e.message), button("Try again", () => drawHome(), { primary: true }));
+    }
+  };
+  let was = null;
+  const look = async () => {
+    const { up, installed } = await whatRuns();
+    const all = up.flatMap((p) => p.models.map((model) => ({ kind: p.kind, baseUrl: p.baseUrl, model })));
+    if (!box.isConnected || box.querySelector("button:disabled")) return; // left, or busy with a click
+    if (all.length === 1 && !connected) return use(all[0]);
+    const now = JSON.stringify([all, installed?.kind]);
+    if (now === was) return;
+    was = now;
+    const mine = all.length > 0 || app.state.android ? null : (await get("/api/assistants")).find((a) => a.installed && a.signedIn === true);
+    const main = firstStep(all, installed, mine, use);
+    const more = button("Other choices", () => menu(more, [
+      ...all.slice(1, 7).map((m) => ({ label: `Use ${m.model}`, icon: "chip", action: () => use(m) })),
+      { label: `Use ${assistantNames()}`, icon: "people", action: () => go("settings", "assistants") },
+      { label: "All models", icon: "sliders", action: () => go("settings", "models") },
+      { label: "Watch a demo", detail: "Needs no model and touches none of your files", icon: "play", action: runDemo },
+    ]), { quiet: true });
+    box.replaceChildren(...main, more);
+  };
+  void (async () => {
+    do {
+      await look().catch((e) => { if (was === null) box.replaceChildren(problem(e.message)); });
+      await new Promise((r) => setTimeout(r, 4000));
+    } while (box.isConnected && !app.state.configured);
+  })();
+  return el("div", { class: "home" }, el("img", { class: "logo", src: "/logo.svg", alt: "" }), el("h2", { text: "Welcome to VB Harness" }), el("p", { text: "Say what you want. Your own model builds it, and every piece is checked." }), box);
+}
+
+/** The one next step, from what is on this computer: a button and one line about it. */
+function firstStep(all, installed, assistant, use) {
+  const line = (text) => el("p", { class: "note", text });
+  if (all.length > 0) return [button("Start", () => use(all[0]), { primary: true }), line(`With ${all[0].model}, on this ${app.state.android ? "phone" : "computer"}`)];
+  if (app.state.android) return [el("p", { text: "Start your model: in Termux, press Ctrl+C and type" }), el("div", { class: "row" }, el("code", { text: "vbh model" }), copyButton("vbh model")), line("Then type vbh to come back here.")];
+  if (installed?.kind === "lmstudio") return [button("Start my model", (b) => startLmStudio(b, use), { primary: true }), line(`${installed.label} is installed. This starts it.`)];
+  if (assistant) return [button(`Start with ${assistant.label}`, async () => {
+    await post("/api/assistants/connect", { id: assistant.id });
+    await loadState();
+    await chosen();
+  }, { primary: true }), line("Uses the plan you already have. What you write is sent to that company.")];
+  if (installed) return [button("Get a model", () => go("settings", "models"), { primary: true }), line(`${installed.label} is installed and needs a model.`)];
+  return [el("a", { class: "btn primary", href: "https://lmstudio.ai/", target: "_blank", rel: "noopener noreferrer", text: "Get LM Studio" }), line("Free. Install it and start a model in it. This page then goes on by itself.")];
+}
+
+/** Everything between "installed" and "running": the server, the model, and the connection. */
+async function startLmStudio(anchor, use) {
+  const act = async (action, model) => {
+    const r = await post("/api/providers/action", { kind: "lmstudio", action, model });
+    if (!r.ok) throw new Error(r.output || "That did not work.");
+    return r;
+  };
+  const { all } = await whatRuns();
+  if (!all.find((p) => p.kind === "lmstudio")?.up) await act("server_start");
+  const { models } = await act("ls");
+  if (models.length === 0) throw new Error("LM Studio has no model yet. Download one in it, then click again.");
+  const load = async (model) => {
+    anchor.replaceChildren(working("Starting your model. This can take a minute"));
+    await act("load", model);
+    const p = (await whatRuns()).up.find((o) => o.kind === "lmstudio");
+    if (!p) throw new Error("The model did not start. Look in LM Studio for the reason.");
+    await use({ kind: p.kind, baseUrl: p.baseUrl, model: p.models.find((m) => m === model) ?? p.models[0] });
+  };
+  if (models.length === 1) {
+    try {
+      return await load(models[0]);
+    } finally {
+      anchor.replaceChildren("Start my model");
+    }
+  }
+  menu(anchor, [{ heading: "Which one?" }, ...models.slice(0, 12).map((m) => ({ label: m, icon: "chip", action: () => load(m).catch((e) => anchor.replaceWith(problem(e.message))) }))]);
 }
 
 export async function runDemo() {

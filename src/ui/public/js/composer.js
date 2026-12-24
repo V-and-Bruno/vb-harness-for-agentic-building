@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
 // Copyright 2026 V and Bruno LLC
 
-import { REMOTE, app, assistantNames, get, go, post } from "./api.js";
+import { REMOTE, app, assistantNames, get, go, loadState, post } from "./api.js";
 import { drawChat, streamOf, streamReply } from "./chat.js";
 import { $, button, el, icon, menu, remember, remembered } from "./dom.js";
 import { limitBars } from "./limits.js";
@@ -82,7 +82,7 @@ export function sync() {
   const [p, m] = [project(), model()];
   $("mode-chat").setAttribute("aria-checked", String(!building));
   $("mode-build").setAttribute("aria-checked", String(building));
-  $("project").hidden = !configured || (!building && (!can.tools || app.projects.length === 0));
+  $("project").hidden = !configured || (building && p === null) || (!building && (!can.tools || app.projects.length === 0));
   pick("project", "folder", p?.name ?? (building ? "Project" : "No project"), { bad: building && p !== null && p.error !== null, title: building ? "Where the code is written" : "What the model may look at" });
   $("care").hidden = !building || !configured || REMOTE;
   pick("care", "care", efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
@@ -95,7 +95,7 @@ export function sync() {
   $("send").hidden = live !== null;
   $("stop").hidden = live === null;
   const empty = input().value.trim() === "" && (building || pictures.length + documents.length === 0);
-  $("send").disabled = !configured || empty || sending || (building && (p === null || p.error !== null));
+  $("send").disabled = !configured || empty || sending || (building && (p === null ? REMOTE || lacks("git") : p.error !== null));
   $("attached").hidden = pictures.length + documents.length === 0;
   $("attached").replaceChildren(...pictures.map((src, i) => chip(el("img", { src, alt: `Picture ${i + 1}` }), () => pictures.splice(i, 1))),
     ...documents.map((d, i) => chip(el("span", {}, icon("sheet"), d.name), () => documents.splice(i, 1))));
@@ -112,14 +112,36 @@ function chip(what, remove) {
 /** A message of the harness as a sentence of its own. */
 const sentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 
+const lacks = (tool) => app.state.missing?.includes(tool) === true;
+const needs = (text, label, href) => [el("span", { class: "needs", text: `${text} Restart VB Harness after installing it.` }), !REMOTE && el("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", text: label })];
+
+/** Make the project a first build goes into, named after what the user asked for. */
+async function newProject(text) {
+  const small = new Set(["a", "an", "the", "me", "my", "i", "please", "make", "create", "build", "add", "want", "for", "with", "to", "of", "and", "that", "can", "you"]);
+  const base = (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !small.has(w)).slice(0, 3).join("-").slice(0, 40) || "my-project";
+  for (let n = 1; ; n += 1) {
+    try {
+      const made = await post("/api/projects/create", { name: n === 1 ? base : `${base}-${n}`, template: "blank", confirm: true });
+      await loadState();
+      remember("project", chosen = made.name);
+      return;
+    } catch (e) {
+      if (n === 20 || !/already exists/.test(e.message)) throw e;
+    }
+  }
+}
+
 function hint(building, p) {
   if (!app.state.configured) return "Choose a model first.";
   const m = model();
   if (m?.error) return [`${nameOf(m)} is not ${assistantOf(m) ? "installed" : "running"}.`, REMOTE ? null : button(assistantOf(m) ? "Open Assistants" : "Open Models", () => go("settings", assistantOf(m) ? "assistants" : "models"), { quiet: true })];
   if (!building) return null;
   if (pictures.length + documents.length > 0) return "Pictures and files work in Chat. Ask there for a description, then build from it.";
-  if (p === null) return REMOTE ? "Add a project on the computer first." : ["Building needs a project. ", button("Add a project", () => addProject(), { quiet: true })];
+  if (p === null && REMOTE) return "Add a project on the computer first.";
+  if (lacks("git")) return needs("Building needs Git, which is free.", "Get Git", "https://git-scm.com/downloads");
+  if (p === null) return ["It goes into a new project.", button("Use a folder I have", () => addProject(), { quiet: true })];
   if (p.error !== null) return [el("span", { class: "needs", text: `${sentence(p.error)} ` }), ...(REMOTE ? [] : p.fixes.map((f) => button(f.label, () => applyFix("/api/projects/fix", { name: p.name, fix: f.id }, () => sync()), { title: f.command })))];
+  if (lacks("npm")) return needs("Checks need Node.js, which is free.", "Get Node.js", "https://nodejs.org/en/download");
   return "Your project changes only when you keep the result.";
 }
 
@@ -200,6 +222,18 @@ export async function send() {
     return go(command);
   }
   const reads = mode === "chat" && can.tools ? project()?.name ?? "" : "";
+  if (mode === "build" && project() === null) {
+    sending = true;
+    say("Making the project…");
+    try {
+      await newProject(text);
+    } catch (e) {
+      return say(e.message, true);
+    } finally {
+      sending = false;
+      sync();
+    }
+  }
   const body = mode === "build" ? { mode, text, project: project().name } : { mode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
   sending = true;
   say(null);
@@ -288,8 +322,10 @@ function add() {
 }
 
 export function wireComposer() {
-  $("mode-chat").addEventListener("click", () => setMode("chat"));
-  $("mode-build").addEventListener("click", () => setMode("build"));
+  for (const now of ["chat", "build"]) $(`mode-${now}`).addEventListener("click", () => {
+    if (app.chat === null) remember("homeMode", now); // how the next new chat begins
+    setMode(now);
+  });
   $("send").addEventListener("click", send);
   $("stop").addEventListener("click", stop);
   for (const [id, open] of [["add", add], ["project", pickProject], ["care", pickCare], ["model", pickModel]]) $(id).addEventListener("click", () => open());

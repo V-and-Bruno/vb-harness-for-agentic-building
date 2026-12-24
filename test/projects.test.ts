@@ -83,6 +83,7 @@ test("downloads name the exact command, and take https addresses only", () => wi
 
 test("a blank project is ready to build in, and a plain folder can become one", () => withProjects(async ({ projects, tmp }) => {
   const made = await projects.create("quick-site", "blank");
+  assert.equal((await projects.status(made.path, made.name)).preview, true, "it can be looked at right away");
   assert.ok(made.name === "quick-site" && fs.existsSync(join(made.path, "index.html")));
   assert.equal((await projects.status(made.path)).error, null);
   const plain = join(tmp, "fresh-folder");
