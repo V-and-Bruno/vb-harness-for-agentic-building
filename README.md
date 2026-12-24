@@ -347,10 +347,12 @@ tools, says which are installed and signed in, and connects one with a click.
 
 You sign in with each tool itself, so the harness never sees a password or key. The tools are started with fixed arguments
 that let them read and answer, not write. If you pick a project, an assistant reads a copy of its last commit, without
-files that look like secrets. What you send goes to that tool's company, under your plan with them.
+files that look like secrets and without the project's own settings for that tool, which could start programs. What you send
+goes to that tool's company, under your plan with them.
 
 Everything the harness knows about a tool is in [`assistants.json`](assistants.json). Claude has been tested with the real tool.
-GPT, Gemini and OpenCode follow their makers' documentation and were tested with stand-ins only, so please
+OpenCode 1.1, 1.14, 1.19 and 2.4 were run with a stand-in model that asked for commands, writes and files outside the
+folder: all were refused. Older ones ignore the limits, so the harness does not use them. GPT and Gemini follow their makers' documentation and were tested with stand-ins only, so please
 [tell us](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/issues) if one does not answer.
 
 ## Skills, tool servers and long chats
@@ -362,8 +364,8 @@ GPT, Gemini and OpenCode follow their makers' documentation and were tested with
   yourself, start a message with its name, such as `/review`, or pick it from the **+** menu.
 - **Tool servers (MCP)** connect a chat to other services. Give the server's address, and the name of the environment
   variable that holds its key. **Read only** offers just the tools the server marks as safe to read with. A server that is a program
-  on your computer is started by an assistant that supports it (Claude), never by the harness. GPT, Gemini and OpenCode use the
-  servers set up in their own tool.
+  on your computer is started by an assistant that supports it (Claude), never by the harness. GPT and Gemini use the
+  servers set up in their own tool; OpenCode uses none.
 - **Long chats** are shortened by themselves: when the model's memory is 80% full, the older part becomes a summary. You
   choose how full, or turn it off.
 
@@ -978,7 +980,7 @@ your model server, not set in the harness, which probes the result like any othe
 The harness assumes the model can be wrong or manipulated, and limits what it can do:
 
 - **Assistants only read.** The tools you connect are started with fixed arguments, get your text on standard input, and work in
-  an empty folder or in a copy of your last commit. Only the harness changes files.
+  a folder of their own or in a copy of your last commit. Only the harness changes files.
 - **Edits stay in the worktree.** Every path is resolved and checked before a read or write: no `..`, no absolute
   paths, no symlinks out, no protected paths, no Windows aliases such as `.git.` or `GIT~1`.
 - **No commands from the model.** Only your configured gates and a fixed list of git subcommands run, as argv arrays.

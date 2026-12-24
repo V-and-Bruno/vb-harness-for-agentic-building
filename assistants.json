@@ -1,5 +1,5 @@
 {
-  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask' and 'limits' are fixed arguments; only {model}, {file} and {tools} are filled in, and what a tool is asked goes to its standard input.",
+  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask' and 'limits' are fixed arguments; only {model}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead, 'atLeast' is the first version that keeps to them (an older one is not used), and what a tool is asked goes to its standard input.",
   "_skills": [".agents/skills", ".claude/skills"],
   "claude": {
     "label": "Claude",
@@ -16,7 +16,8 @@
       "model": ["--model", "{model}"],
       "read": ["--tools", "Read,Grep,Glob"],
       "noRead": ["--tools", ""],
-      "mcp": ["--mcp-config", "{file}", "--allowedTools", "{tools}"]
+      "mcp": ["--mcp-config", "{file}", "--allowedTools", "{tools}"],
+      "clear": [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".mcp.json"]
     },
     "events": [
       { "is": { "type": "stream_event", "event.delta.type": "text_delta" }, "text": "event.delta.text" },
@@ -57,7 +58,8 @@
     "ask": {
       "argv": ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"],
       "model": ["--model", "{model}"],
-      "end": ["-"]
+      "end": ["-"],
+      "clear": [".codex"]
     },
     "events": [
       { "is": { "type": "item.completed", "item.type": "agent_message" }, "text": "item.text", "block": true },
@@ -98,7 +100,8 @@
     "ask": {
       "argv": ["--output-format", "stream-json", "--approval-mode", "plan", "--skip-trust"],
       "model": ["--model", "{model}"],
-      "end": ["--prompt", "Answer the last message above."]
+      "end": ["--prompt", "Answer the last message above."],
+      "clear": [".gemini"]
     },
     "events": [
       { "is": { "type": "message", "role": "assistant" }, "text": "content" },
@@ -112,20 +115,24 @@
   "opencode": {
     "label": "OpenCode",
     "command": "opencode",
-    "places": [".opencode/bin", ".local/bin"],
+    "places": [".opencode/bin", ".local/bin", "AppData/Local/Programs/@opencode-aidesktop/resources/opencode-cli.exe", "AppData/Local/OpenCode/opencode-cli.exe"],
     "site": "https://opencode.ai/docs/",
+    "atLeast": "1.1",
     "signIn": "opencode auth login",
     "env": ["OPENCODE_CONFIG_DIR"],
     "contextTokens": 128000,
     "models": [{ "id": "default", "label": "The tool's own choice" }],
     "ask": {
-      "argv": ["run", "--format", "json", "--agent", "plan"],
-      "model": ["--model", "{model}"]
+      "argv": ["run", "--format", "json", "--agent", "vb-reader"],
+      "model": ["--model", "{model}"],
+      "clear": [".opencode", "opencode.json", "opencode.jsonc"],
+      "settings": { ".opencode/opencode.json": { "permission": { "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "external_directory": "deny" }, "agent": { "vb-reader": { "mode": "primary", "description": "Reads this folder and answers", "permission": { "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "external_directory": "deny" } } } } }
     },
     "events": [
       { "is": { "type": "text" }, "text": "part.text", "block": true },
       { "is": { "type": "tool_use" }, "read": "part.tool", "target": ["part.state.input.filePath", "part.state.input.path", "part.state.input.pattern"] },
-      { "is": { "type": "error" }, "error": "error.data.message" }
+      { "is": { "type": "error" }, "error": "error.data.message" },
+      { "is": { "type": "error" }, "error": "error.message" }
     ],
     "noLimits": "OpenCode shows its limits only on its website."
   }

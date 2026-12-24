@@ -80,10 +80,19 @@ test("I4: assistants are started with fixed arguments that only let them read", 
   const tools = Object.entries(raw).filter(([id]) => !id.startsWith("_"));
   assert.notEqual(tools.length, 0);
   for (const [id, tool] of tools) {
-    const all = [...Object.values(tool.ask ?? {}), tool.limits?.argv ?? [], tool.status?.argv ?? []].flat();
+    const all = [...Object.values(tool.ask ?? {}), tool.limits?.argv ?? [], tool.status?.argv ?? []].flat().map((arg: unknown) => (typeof arg === "string" ? arg : JSON.stringify(arg)));
     for (const arg of all) assert.doesNotMatch(arg, /yolo|bypass|danger|full-auto|auto_edit|acceptEdits|workspace-write|\b(?:Bash|Edit|Write)\b/i, `${id}: ${arg}`);
   }
   assert.doesNotMatch(read("src/providers/assistants.ts"), /exec\.start\(/, "none is left running");
+  // OpenCode's "plan" agent runs commands (found in use, 2026-12-25): only an agent that denies all but reading holds.
+  const { argv, settings } = raw["opencode"]!.ask as unknown as { argv: string[]; settings: Record<string, { permission: Record<string, string>; agent: Record<string, { permission: Record<string, string> }> }> };
+  const locked = settings[".opencode/opencode.json"]!;
+  const { permission } = locked.agent[argv[argv.indexOf("--agent") + 1]!]!;
+  assert.deepEqual(locked.permission, permission, "the same holds if it falls back to another agent");
+  assert.deepEqual(permission, { "*": "deny", read: "allow", glob: "allow", grep: "allow", external_directory: "deny" });
+  assert.equal((raw["opencode"] as unknown as { atLeast: string }).atLeast, "1.1", "1.0 was seen to ignore this and run the command");
+  assert.equal(Object.keys(permission)[0], "*", "the last rule that matches wins, so the broad one is first");
+  for (const [id, tool] of tools) assert.ok((tool.ask?.["clear"] ?? []).length > 0, `${id}: a project's own settings for it are taken out`);
 });
 
 test("I4: the only clone is a shallow https clone into projects/", () => {
