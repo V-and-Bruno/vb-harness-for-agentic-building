@@ -72,7 +72,7 @@ function drawLevel() {
   row.hidden = !isOn();
   if (row.hidden) return;
   row.title = `${now.into.toLocaleString()} of ${now.need.toLocaleString()} points to level ${now.level + 1}. ${now.today} of ${now.goal} parts today. ${many(now.streak, "day")} in a row.`;
-  row.replaceChildren(pennant(now.level), slant(share(now.into, now.need), { tone: "points", label: `Level ${now.level}` }), el("span", { class: "today", "data-met": now.today >= now.goal }, sign("goal"), `${now.today}/${now.goal}`), now.streak > 0 && el("span", { class: "days-on", "data-met": now.streakToday }, sign("streak"), now.streak));
+  row.replaceChildren(pennant(now.level), slant(share(now.into, now.need), { tone: "points", label: `Level ${now.level}` }), el("span", { class: "today", "data-met": now.today >= now.goal }, sign("goal"), `${now.today}/${now.goal}`), ...(now.streak > 0 ? [el("span", { class: "days-on", "data-met": now.streakToday }, sign("streak"), now.streak)] : []));
 }
 
 const open = () => now.milestones.filter((m) => m.now < m.goal);
@@ -101,10 +101,9 @@ function stats() {
   ];
 }
 
-/** For the first page: where the user stands, or what the first part is worth. */
+/** For the first page: where the user stands, once there is something to show. */
 export function homeProgress() {
-  if (!isOn()) return null;
-  if (now.parts === 0) return el("p", { class: "first-points" }, el("strong", { text: `+${POINTS.part + POINTS.firstTry}` }), " for the first part that passes your checks at the first try");
+  if (!isOn() || now.parts === 0) return null;
   return el("button", { type: "button", class: "stats", title: "See your progress", onclick: () => go("settings", "progress") }, stats());
 }
 

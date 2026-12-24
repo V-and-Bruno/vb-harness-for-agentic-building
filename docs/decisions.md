@@ -1346,3 +1346,9 @@ thing to do, in everyday words, and keeps the rest one click away.
   cores above the lowest speed.
 - **One running model connects itself.** On the first start there is nothing to choose, so the app does not ask. This is the
   same on a computer. With two or more it asks, and an existing config is never changed.
+- **One thing to do on each first page.** The welcome page listed warnings, models and six buttons, and a new user had to
+  sort them. It now shows one button that does every step, and puts the rest behind **Other choices**. Missing tools are
+  named when they are in the way, not before.
+- **A first build makes its own project.** Building used to stop at "add a project". A text sent in **Build** without one now
+  makes a plain HTML project named after it. That downloads nothing, writes only to `projects/`, and the line under the
+  text box says so before the click. New chats start in **Build** for that reason; the last choice is remembered.

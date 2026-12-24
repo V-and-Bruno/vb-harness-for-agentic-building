@@ -59,18 +59,17 @@ one click shows it in your browser. Setup takes about 30 minutes, once.
 2. **Download a coding model** in LM Studio's **Discover** tab (the models come from
    [Hugging Face](https://huggingface.co/models?library=gguf&sort=trending)). Pick one that fits your computer's
    memory; LM Studio marks the ones that fit.
-3. **Start LM Studio's server** in its **Developer** tab, and leave LM Studio open.
-4. **Download VB Harness:** on GitHub, **Code → Download ZIP**, and unzip it (on Windows, right-click the ZIP →
+3. **Download VB Harness:** on GitHub, **Code → Download ZIP**, and unzip it (on Windows, right-click the ZIP →
    **Extract All…**; on a Mac, double-click it).
-5. **Double-click Start VB Harness** in the unzipped folder: `Start VB Harness.bat` on Windows,
+4. **Double-click Start VB Harness** in the unzipped folder: `Start VB Harness.bat` on Windows,
    `Start VB Harness.command` on a Mac. A small window checks for the two free tools VB Harness needs, Node.js and
    Git. If one is missing it says what it is for and asks before installing it, from the official source: winget on
    Windows, Apple's Command Line Tools and [Homebrew](https://brew.sh/) on a Mac. If it can't install one, it opens
    the official download page. The first start also downloads the app window (about 120 MB, once). Then VB Harness opens
    in a window of its own. Closing that window stops it; if a build is running, it asks first.
-6. **In the app:** choose **Use** next to your model. Switch the text box to **Build**, then **Add a project → New project →
-   Astro**, and describe your website ("a page for my bakery with opening hours and a
-   menu…"). When it's done, **Preview** shows your site, and **Review changes** shows the code.
+5. **In the app:** press the one big button. It starts your model and connects it. Then say what you want ("a page for
+   my bakery with opening hours and a menu…"). The app makes the project by itself. When it's done, **Preview** shows
+   your site, and **Review changes** shows the code.
 
 If something is missing, the app says what and usually offers a button that fixes it. Local models make mistakes, so
 look over the result before you publish it.
@@ -111,11 +110,11 @@ npm ci --prefix desktop    # once: the app window (Electron)
 npm run desktop
 ```
 
-The app walks you through the rest: choose a model, add a project, say what you want. Models that LM Studio or Ollama
-already have running are listed with a **Use** button. Any other OpenAI-compatible server goes under **Another server**
-in **Settings → Models**.
+The app shows one thing to do at a time. A running model is connected for you, and the first thing you ask for becomes
+its own project. Everything else, such as another server or a plan you already pay for, is under **Other choices** and in
+**Settings**.
 
-**Just looking?** **Watch a demo** (or `npm start -- demo`) builds a tiny sample project with a scripted model, with a
+**Just looking?** **Other choices → Watch a demo** (or `npm start -- demo`) builds a tiny sample project with a scripted model, with a
 failed check, its fix and a review, in under a minute. It needs no model and touches none of your files.
 
 If a project is not ready yet (dependencies not installed, a generated folder missing), the app says so above the text
@@ -293,7 +292,8 @@ switched to **Build**, for you to edit and send: nothing starts until you do.
 
 ### 3. Build
 
-Switch the text box to **Build**, pick a project, and say what you want. The card in the chat then says, in plain
+Say what you want with the text box on **Build**. Without a project, the app makes a plain HTML one, named after what you
+asked for; to work on code you have, pick or add a project first. The card in the chat then says, in plain
 words, what is happening ("Writing code", "Running your checks", "Fixing what the checks found") and ticks off each
 part as it is done. If something needs your answer, the card asks it.
 
