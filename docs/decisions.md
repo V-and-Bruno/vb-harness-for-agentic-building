@@ -1354,3 +1354,20 @@ thing to do, in everyday words, and keeps the rest one click away.
   text box says so before the click. New chats start in **Build** for that reason; the last choice is remembered.
 - **A plain website has a preview too.** It has no dev server, so the app shows its files itself: on this computer only, never
   hidden files or anything outside the folder, and only when asked for by its own address.
+
+## Chats from other apps (1.0.3)
+
+- **The computer first, then files.** Two of the assistants keep their sessions on this computer, so one click brings them
+  over. The websites only give out a file, which is dropped on the same page. Both end up as normal chats that any model can
+  go on with.
+- **Told by their shape.** `assistants.json` says where a tool keeps its sessions, which lines were said by someone, and
+  which field only its export has. The code knows no app by name (I1).
+- **Only what was said.** Tools, thoughts and what a tool added to a message are left out, and pictures are named. Of a
+  chat with several versions, the one last shown is taken.
+- **Again is safe.** A chat's id is made from the app's own, so nothing appears twice. A chat that grew in the other app is
+  brought up to date, unless you went on with it here.
+- **It stays here.** The file is unpacked in the page and read on this computer. A phone on the network cannot import.
+- **Not covered:** sessions kept in a database. Reading one needs a Node module outside the allowlist (I14).
+
+**Commits without a Git name.** On a new computer Git refuses to commit until it is told a name, so a first build failed at
+its last step. The harness now tries once more as the computer's user. A name that is set is never replaced.

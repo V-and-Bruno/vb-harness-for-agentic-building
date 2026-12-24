@@ -54,6 +54,19 @@ export interface GitOptions {
   cacheDir?: string | null;
 }
 
+const FATAL = 128;
+/**
+ * Run a commit as whoever git is set up for. On a computer where nobody told git a name yet, git refuses; then it is
+ * tried once more as this computer's user, so a first build does not fail at its last step.
+ */
+export async function asSomeone(isCommit: boolean, env: Env, run: (env: Env) => Promise<exec.ExecResult>): Promise<exec.ExecResult> {
+  const first = await run(env);
+  if (!isCommit || first.exitCode !== FATAL || env["GIT_AUTHOR_EMAIL"] !== undefined) return first;
+  const name = env["USERNAME"] || env["USER"] || os.userInfo().username;
+  const email = `${name.replace(/[^\w.-]+/g, ".")}@localhost`;
+  return run({ ...env, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
+}
+
 /**
  * The only way the harness runs git: argv, checked against the allowlist. Nothing here can push, fetch, pull, merge or
  * write to a remote (I4); the one download is the confirmed shallow clone of a new project.
@@ -81,8 +94,8 @@ export class Git {
     if (!gitAllowed(args)) throw new GitError(`git command not allowed: ${JSON.stringify(args.slice(0, 3))}`);
     let r: exec.ExecResult;
     try {
-      r = await exec.run(["git", "-c", `core.hooksPath=${this.#emptyHooksDir()}`, ...args],
-        { cwd, env: this.#env, timeoutSec: this.#timeoutSec, maxOutput: 16 * 1024 * 1024 });
+      r = await asSomeone(args[0] === "commit", this.#env, (env) => exec.run(["git", "-c", `core.hooksPath=${this.#emptyHooksDir()}`, ...args],
+        { cwd, env, timeoutSec: this.#timeoutSec, maxOutput: 16 * 1024 * 1024 }));
     } catch (error) {
       if (error instanceof CommandNotFoundError) throw new GitError(`git is not available: ${error.message}`);
       throw error;

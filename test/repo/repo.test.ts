@@ -193,3 +193,19 @@ parallelTest("a run stops at the start when dependencies are missing, and names 
   await assert.rejects(start(), (e: Error) => /uncommitted changes/.test(e.message) && /node_modules is missing/.test(e.message));
   assert.ok(FILES[".gitignore"] === undefined);
 }));
+
+test("a commit works on a computer where git was never told a name, and never replaces one it was", () => withDir(async (tmp) => {
+  const base = { ...process.env, HOME: tmp, USERPROFILE: tmp, GIT_CONFIG_GLOBAL: join(tmp, "none"), GIT_CONFIG_NOSYSTEM: "1", USERNAME: "Ada B" };
+  const config = (entries: Record<string, string>): Record<string, string> => Object.fromEntries([["GIT_CONFIG_COUNT", String(Object.keys(entries).length)],
+    ...Object.entries(entries).flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]])]);
+  const author = async (dir: string, entries: Record<string, string>): Promise<string> => {
+    const git = new Git({ env: { ...base, ...config({ "user.useConfigOnly": "true", ...entries }) } });
+    const at = join(tmp, dir);
+    fs.mkdirSync(at);
+    fs.writeFileSync(join(at, "a.txt"), "a");
+    for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "--no-verify", "-m", "One"]]) await git.run(args, at);
+    return (await git.run(["log", "-1", "--format=%an <%ae>"], at)).trim();
+  };
+  assert.equal(await author("unnamed", {}), "Ada B <Ada.B@localhost>");
+  assert.equal(await author("named", { "user.name": "Grace", "user.email": "grace@example.invalid" }), "Grace <grace@example.invalid>");
+}));

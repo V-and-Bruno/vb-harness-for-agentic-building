@@ -20,6 +20,7 @@ import { Probe, describeCapabilities } from "../model/probe.ts";
 import { ENV_NAME } from "../model/profiles.ts";
 import { Stream } from "../model/stream.ts";
 import { MODES, SECOND_PROFILE, SECOND_ROLES, currentMode, primaryProfile, secondProfile } from "../modes.ts";
+import * as parse from "../parse.ts";
 import { type Json, isObject } from "../parse.ts";
 import type { Pipeline } from "../pipeline.ts";
 import { type Fix, fixCommand, fixView, runFix, setupFixes } from "../project-setup.ts";
@@ -40,9 +41,10 @@ import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
 import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
-import { type Chat, type ChatSummary, Chats, type ModelChoice } from "./chats.ts";
+import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
+import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
 import { Previews } from "./previews.ts";
 import { PUBLIC_DIR, page } from "./server.ts";
 
@@ -50,6 +52,8 @@ const SCRIPT = "text/javascript; charset=utf-8";
 const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json", txt: "text/plain; charset=utf-8" };
 const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|png|webmanifest|txt)$/;
 const MODEL_ID = /^[\w.:/@-]{1,200}$/;
+/** How long one step of an import reads, so the page can show how far it is. */
+const IMPORT_BUDGET_MS = 1500;
 const NO_MODEL = "set up a model provider first (Settings)";
 const NO_PREVIEW = "no preview command for this project: set \"preview\" in its stack in config.json";
 
@@ -141,6 +145,8 @@ export class App {
     ["POST", /^\/api\/providers\/custom$/, async (r) => jsonReply(await this.#custom(bodyOf(r)))],
     ["POST", /^\/api\/providers\/action$/, async (r) => jsonReply(await this.#providerAction(bodyOf(r)))],
     ["POST", /^\/api\/providers\/use$/, async (r) => jsonReply(await this.#useProvider(bodyOf(r)))],
+    ["GET", /^\/api\/import$/, () => jsonReply(this.#importable())],
+    ["POST", /^\/api\/import\/(sessions|chats)$/, async (r, [what]) => jsonReply(await (what === "sessions" ? this.#importSessions(bodyOf(r)) : this.#importChats(bodyOf(r))))],
     ["GET", /^\/api\/assistants$/, async () => jsonReply(await this.#assistantList())],
     ["POST", /^\/api\/assistants\/(connect|disconnect)$/, async (r, [action]) => jsonReply(await this.#connect(action, bodyOf(r)))],
     ["GET", /^\/api\/limits$/, async (r) => jsonReply(await this.#limits(r.query["refresh"] === "1"))],
@@ -230,6 +236,38 @@ export class App {
     return { configured: this.#loaded !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
+  }
+
+  // --- chats of other apps ---
+
+  #importable(): Json {
+    const all = [...this.#assistants.all.values()];
+    return { sessions: all.flatMap((a) => {
+      const count = a.sessions === null ? 0 : sessionFiles(a.sessions, this.#o.env).length;
+      return count === 0 ? [] : [{ id: a.id, label: a.label, count }];
+    }), exports: all.flatMap((a) => (a.export === null ? [] : [{ label: a.export.label, site: a.export.site, how: a.export.how, has: a.export.has }])) };
+  }
+
+  #counting(app: string): { counts: Record<"added" | "updated" | "known", number>; add: (chat: ImportedChat) => void } {
+    const counts = { added: 0, updated: 0, known: 0 };
+    return { counts, add: (chat) => { counts[this.#chats.addImported(app, chat)] += 1; } };
+  }
+
+  async #importSessions(data: Json): Promise<Json> {
+    const { label, sessions } = this.#assistants.get(String(data["id"] ?? ""));
+    if (sessions === null) throw new ParseError(`${label} keeps no sessions here`);
+    const { counts, add } = this.#counting(label);
+    const from = parse.int(data["from"] ?? 0, "from", 0);
+    const step = await importSessions(sessions, { env: this.#o.env, from, budgetMs: IMPORT_BUDGET_MS, add });
+    return { ...counts, ...step };
+  }
+
+  #importChats(data: Json): Json {
+    const items = parse.array(data["items"], "items");
+    const { counts, add } = this.#counting(items.map((i) => exporterOf(i, this.#assistants.all.values())).find((l) => l !== null) ?? "another app");
+    const chats = items.some((i) => isObject(i) && Array.isArray(i["safeHtmlItem"])) ? chatsFromActivity(items) : items.flatMap((i) => chatFrom(i) ?? []);
+    chats.forEach(add);
+    return counts;
   }
 
   // --- chats ---

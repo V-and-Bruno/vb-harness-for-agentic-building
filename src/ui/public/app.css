@@ -617,3 +617,5 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
   .limit-graph .note { display: none; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.drop { border-style: dashed; }
+.drop.over { border-color: var(--accent); background: var(--raised); }
