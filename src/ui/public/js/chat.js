@@ -227,16 +227,30 @@ function starters() {
   return [card("eye", "Explain how my project works", askAbout("Look at my project and explain in plain words how it works.")), card("sparkles", "Suggest small improvements", askAbout("Look at my project and suggest three small improvements. Say why each one helps.")), demo];
 }
 
+/** After a model was chosen: back to the start page, now ready, and drawn again once it is known what the model can do. */
+async function chosen() {
+  go("home");
+  await probed();
+  await loadState();
+  go("home");
+}
+
+let connected = false; // once per page, so a model that cannot be used is not tried again and again
 function setup() {
   const found = el("div", { class: "stack found" }, working("Looking for a model on this computer"));
-  void whatRuns().then(({ up, installed }) => {
+  void whatRuns().then(async ({ up, installed }) => {
+    const all = up.flatMap((p) => p.models.map((model) => ({ kind: p.kind, baseUrl: p.baseUrl, model })));
+    // With only one model there is nothing to choose. Another one can be picked in Settings at any time.
+    if (all.length === 1 && !connected && found.isConnected) {
+      connected = true;
+      found.replaceChildren(working(`Found ${all[0].model}. Connecting it`));
+      await post("/api/providers/use", { ...all[0], async: true });
+      await loadState();
+      say(`Connected to ${all[0].model}, the one model running on this device.`);
+      return chosen();
+    }
     found.replaceChildren(...(up.length > 0 ? up.flatMap((p) => p.models.slice(0, 4).map((model) => el("div", { class: "row item" }, icon("chip"), el("span", { class: "path grow" }, el("strong", { text: model }), el("span", { class: "faint", text: ` ${p.label}` })),
-      useButton({ kind: p.kind, baseUrl: p.baseUrl, model }, async () => {
-        go("home");
-        await probed();
-        await loadState();
-        go("home");
-      })))) : [el("p", { text: installed ? `${installed.label} is installed, but no model is running in it. Open Models to start one.` : "No model program was found. Install LM Studio or Ollama and start a model in it, or use a plan you already have." })]),
+      useButton({ kind: p.kind, baseUrl: p.baseUrl, model }, chosen)))) : [el("p", { text: installed ? `${installed.label} is installed, but no model is running in it. Open Models to start one.` : "No model program was found. Install LM Studio or Ollama and start a model in it, or use a plan you already have." })]),
     el("div", { class: "row" }, button(up.length > 0 ? "Other models" : "Open Models", () => go("settings", "models"), { primary: up.length === 0 }), button(`Use ${assistantNames()}`, () => go("settings", "assistants"), { icon: "people" }), button("Look again", () => drawHome(), { quiet: true }), el("span", { class: "grow" }), button("Watch a demo", runDemo, { icon: "play", quiet: true, title: "Needs no model and touches none of your files" })));
   }).catch((e) => found.replaceChildren(problem(e.message)));
   return el("div", { class: "home" }, el("img", { class: "logo", src: "/logo.svg", alt: "" }), el("h2", { text: "Welcome to VB Harness" }), el("p", { text: "A model on your own computer writes the code, and every piece is checked before you see it. First, choose the model." }), missing(), found);

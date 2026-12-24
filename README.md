@@ -503,31 +503,51 @@ On Windows with WSL: WSL's own address (`172.x`) cannot be reached from a phone.
 
 ## Run it on an Android phone
 
-> **Experimental.** Every part this needs is available on Android, but this setup has not been tested on a real phone yet.
+> **Experimental.** The setup is tested in Termux on a computer, not on every phone.
 
-The harness is plain Node.js, so it can run on the phone itself in [Termux](https://termux.dev) (install Termux from F-Droid
-or GitHub):
+The harness and the model can both run on the phone, with no computer and no internet needed once it is set up. You need a
+phone with at least 8 GB of memory and a model file (`.gguf`) of about 3 GB or less.
+
+**1. Install [Termux](https://termux.dev)** from [F-Droid](https://f-droid.org/packages/com.termux/). The one in the Play
+Store is different and is not supported here.
+
+**2. Open Termux and paste this:**
 
 ```bash
-pkg install nodejs-lts git
-git clone https://github.com/Viktotovich/vb-harness-for-agentic-building.git
-cd vb-harness-for-agentic-building
-npm start
+curl -fsSL https://raw.githubusercontent.com/V-and-Bruno/vb-harness-for-agentic-building/main/phone/setup.sh | bash
 ```
 
-The app opens in the phone's browser at `127.0.0.1`. That address counts as secure, so Chrome's **Install app** makes it a
-full app with its own icon. Termux must be running while you use it.
+It brings Termux up to date, installs Git and Node.js, and gets the harness. You can
+[read the script](phone/setup.sh) first. Run it again at any time to update.
 
-Then connect a model in **Settings → Models → Another server**:
+**3. Type `vbh`.** It starts your model with llama.cpp, which it installs the first time, opens the app in the browser and
+connects the two. Press Ctrl+C in Termux to stop both.
 
-- **A model on another device:** the address of that computer, such as `http://192.168.1.20:8080/v1`. Its server must listen
-  on the network, not only on `127.0.0.1`. Such a server usually has no password: only do this on a network you trust.
-- **A model on the same phone:** its address there, such as `http://127.0.0.1:8080/v1`. Termux has `llama-cpp` as a package.
-  Builds need a context of at least 16K, which is a lot of memory for a phone.
+For an icon on the home screen, open Chrome's menu and choose **Install app**.
 
-Keep your projects in Termux's own home folder: git and npm do not work well in the phone's shared storage. Android may stop
-Termux in the background, so turn off battery saving for it during long builds. Paste a project's folder path; there is no
-folder picker. iPhones cannot run the harness itself; use LAN mode there.
+**Where your model comes from**
+
+- **A file in the phone's downloads:** run `termux-setup-storage` once and allow access, then `vbh model`.
+- **A file somewhere else:** `vbh model /path/to/the/file.gguf`.
+- **Another app that already runs it:** the app must offer the model as a server at `127.0.0.1`. The harness looks at the
+  ports 8080, 11434 and 1234; for another one, enter its address in **Settings → Models → Another server**. Most chat apps
+  only chat and do not offer this; then let `vbh` start the model file instead.
+- **Another device on your Wi-Fi:** enter its address under **Another server**, such as `http://192.168.1.20:8080/v1`. Only
+  do this on a network you trust: such a server usually has no password.
+
+**Good to know**
+
+- **Give it time.** A phone is much slower than a computer, and it gets slower as it gets warm. Start with small requests,
+  and keep it on the charger.
+- **Memory.** The model starts with a 16K context, the least that builds need. If Android closes Termux, close other apps or
+  use a smaller model. `VBH_CONTEXT=8192 vbh` needs less memory and is enough for chat, but not for builds.
+- **Battery saving.** Set Termux to **Unrestricted** in Android's battery settings, or long builds may be stopped.
+- **One tap to start.** With the [Termux:Widget](https://f-droid.org/packages/com.termux.widget/) app, add its widget to the
+  home screen and tap **VB Harness**.
+- **Projects** belong in Termux's own home folder: git and npm do not work well in the phone's shared storage. There is no
+  folder picker; paste a project's path. Some website tools have no Android version.
+
+iPhones cannot run the harness itself; use [LAN mode](#use-it-from-your-phone-lan-mode) there.
 
 ## Quick start: the command line
 
