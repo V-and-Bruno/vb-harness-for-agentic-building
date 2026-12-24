@@ -21,8 +21,17 @@ export function isPrivateIpv4(ip: string): boolean {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
+// Android does not let apps list the network addresses: there the user names the address (--lan <address>).
+function ownAddresses(): string[] {
+  try {
+    return Object.values(os.networkInterfaces()).flatMap((n) => n ?? []).map((n) => n.address);
+  } catch {
+    return [];
+  }
+}
+
 /** @returns this computer's private IPv4 addresses */
-export function privateAddresses(all: readonly string[] = Object.values(os.networkInterfaces()).flatMap((n) => n ?? []).map((n) => n.address)): string[] {
+export function privateAddresses(all: readonly string[] = ownAddresses()): string[] {
   return [...new Set(all.filter(isPrivateIpv4))];
 }
 

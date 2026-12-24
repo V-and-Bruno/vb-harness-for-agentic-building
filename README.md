@@ -143,6 +143,7 @@ build would not start, each with what to do, without changing anything or asking
 - [Points, levels and milestones](#points-levels-and-milestones)
 - [Help, settings and shortcuts](#help-settings-and-shortcuts)
 - [Use it from your phone (LAN mode)](#use-it-from-your-phone-lan-mode)
+- [Run it on an Android phone](#run-it-on-an-android-phone)
 - [Quick start: the command line](#quick-start-the-command-line)
 - [Projects and workspaces](#projects-and-workspaces)
 - [Understanding a run](#understanding-a-run)
@@ -486,8 +487,47 @@ Precautions:
 - **A paired phone can start builds**, and builds run your project's own checks (its commands) on your computer.
   Pair only devices you own.
 
+### Put it on the home screen
+
+Once the phone is paired, add the app to its home screen for an icon:
+
+- **iPhone or iPad:** in Safari, **Share → Add to Home Screen**. It then opens without the browser's bars and asks for a new
+  pairing code once, because it keeps its own cookies.
+- **Android:** in Chrome, **⋮ → Add to Home screen**. Over a plain `http://` address this is a shortcut; Chrome installs a
+  full app only from `https://` or from the phone itself (see the next section).
+
+Pairing ends when the app on the computer stops, so the phone asks for a code again after a restart.
+
 On Windows with WSL: WSL's own address (`172.x`) cannot be reached from a phone. Turn on WSL's mirrored networking
 (then use your PC's address), or run the harness on Windows. The harness warns when this looks like the case.
+
+## Run it on an Android phone
+
+> **Experimental.** Every part this needs is available on Android, but this setup has not been tested on a real phone yet.
+
+The harness is plain Node.js, so it can run on the phone itself in [Termux](https://termux.dev) (install Termux from F-Droid
+or GitHub):
+
+```bash
+pkg install nodejs-lts git
+git clone https://github.com/Viktotovich/vb-harness-for-agentic-building.git
+cd vb-harness-for-agentic-building
+npm start
+```
+
+The app opens in the phone's browser at `127.0.0.1`. That address counts as secure, so Chrome's **Install app** makes it a
+full app with its own icon. Termux must be running while you use it.
+
+Then connect a model in **Settings → Models → Another server**:
+
+- **A model on another device:** the address of that computer, such as `http://192.168.1.20:8080/v1`. Its server must listen
+  on the network, not only on `127.0.0.1`. Such a server usually has no password: only do this on a network you trust.
+- **A model on the same phone:** its address there, such as `http://127.0.0.1:8080/v1`. Termux has `llama-cpp` as a package.
+  Builds need a context of at least 16K, which is a lot of memory for a phone.
+
+Keep your projects in Termux's own home folder: git and npm do not work well in the phone's shared storage. Android may stop
+Termux in the background, so turn off battery saving for it during long builds. Paste a project's folder path; there is no
+folder picker. iPhones cannot run the harness itself; use LAN mode there.
 
 ## Quick start: the command line
 
