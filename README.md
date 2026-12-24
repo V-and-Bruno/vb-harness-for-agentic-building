@@ -365,7 +365,7 @@ at the top make headings, bold and italic text, tickets to tick off, bullets and
 
 <img src="docs/media/taskmaster.png" alt="Taskmaster: requests of two other sessions with Approve and Decline, above the page they want to change" width="760">
 
-Other AI sessions can use the same page. Click **Let another session use this**, copy the text, and paste it into the other
+Other AI sessions can use the same page. Click **Share**, then **Copy invitation**, and paste it into the other
 session. It can then read your page and ask for changes.
 
 **Nothing changes until you approve it.** Each request waits above the page, with who asks, why, and the exact lines that
@@ -392,6 +392,10 @@ file in the harness's `taskmaster/` folder, so give such rights only to sessions
 Skills and tool servers work in Chat, not in Build.
 
 ![Settings, Skills and tools: when a long chat is shortened, tool servers and skills, each with a switch](docs/media/app-skills-and-tools.png)
+
+**Suggestions while you write** are off at first. Turn them on in **Settings → Skills and tools → Suggest what comes next**:
+grey words then show how your message could go on, and **Tab** takes them. Esc drops them, or just type on. Only a model
+that runs on this computer makes them. What you have typed but not sent is never given to an assistant or an online model.
 
 ## Points, levels and milestones
 
@@ -827,7 +831,7 @@ what **Settings → Skills and tools** and **Progress** change:
 "helpers": ["claude"],                          // profiles that other models may ask
 "skills": ["review"],                           // skills that are on
 "mcp": { "tickets": { "url": "https://example.com/mcp", "tools": "read", "keyEnv": "TICKETS_KEY" } },
-"chat": { "autoCompact": true, "compactAt": 80 },
+"chat": { "autoCompact": true, "compactAt": 80, "suggest": false },   // suggest: guess what you write next
 "rewards": { "on": true, "goal": 3, "sound": false }
 ```
 

@@ -18,7 +18,7 @@ const configOf = (top: Json) => parseConfig(rawConfig("http://127.0.0.1:9/v1", {
 
 test("the new settings have defaults and refuse what makes no sense", () => {
   const plain = configOf({});
-  assert.deepEqual([plain.chat, plain.helpers, plain.skills, plain.mcp.size, plain.rewards], [{ autoCompact: true, compactAt: 80 }, [], [], 0, { on: true, goal: 3, sound: false }]);
+  assert.deepEqual([plain.chat, plain.helpers, plain.skills, plain.mcp.size, plain.rewards], [{ autoCompact: true, compactAt: 80, suggest: false }, [], [], 0, { on: true, goal: 3, sound: false }]);
   const servers = configOf({ mcp: { tickets: { url: "https://example.com/mcp", keyEnv: "TICKETS_KEY" }, local: { argv: ["npx", "x"], tools: "all", on: false } } }).mcp;
   assert.deepEqual([servers.get("tickets")?.tools, servers.get("tickets")?.on, servers.get("local")?.on], ["read", true, false]);
   const bad: Json[] = [{ chat: { compactAt: 5 } }, { helpers: ["nobody"] }, { rewards: { goal: 0 } }, { mcp: { Bad_Name: { url: "https://example.com" } } }, { mcp: { a: {} } }, { mcp: { a: { url: "https://x.test", argv: ["x"] } } },

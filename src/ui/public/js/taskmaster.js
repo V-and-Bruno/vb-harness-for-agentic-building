@@ -55,7 +55,7 @@ export async function drawTaskmaster() {
   };
   const bar = el("div", { class: "row tools", role: "toolbar", "aria-label": "Formatting" }, tools, el("span", { class: "grow" }), state,
     app.state.configured && el("button", { type: "button", class: "btn quiet", title: "Build the line you are on, or what you selected", onmousedown: (ev) => ev.preventDefault(), onclick: () => void build(editor) }, icon("build"), el("span", { text: "Build this" })),
-    button(el("span", { text: "Let another session use this" }), connect, { icon: "plug", quiet: true, title: "Let another session use this" }));
+    button(el("span", { text: "Share" }), connect, { icon: "plug", quiet: true, title: "Let another AI session use this page" }));
   const node = el("div", { class: "taskmaster" }, asks, bar, editor.node);
   page = { node, asks, state, pad: editor };
   editor.set(data.text);
@@ -117,19 +117,19 @@ function drawRequests() {
   const { waiting } = data;
   const fits = waiting.filter((w) => w.effect !== null);
   redraw(page.asks, waiting, () => waiting.length === 0 ? [] : [
-    el("div", { class: "row" }, el("h3", { text: "Needs your OK" }), el("span", { class: "grow" }), fits.length > 1 && button(`Approve all ${fits.length}`, () => answerAll(fits))),
-    ...waiting.map(card)]);
+    el("section", { class: "asks" }, el("div", { class: "row" }, el("h3", { text: "Needs your OK" }), el("span", { class: "grow" }), fits.length > 1 && button(`Approve all ${fits.length}`, () => answerAll(fits), { primary: true })),
+      waiting.map((w) => card(w, waiting.length === 1)))]);
 }
 
 // Everything that would change is shown here, whole: a yes covers what the user read and nothing else.
-function card(ask) {
+function card(ask, isOnly) {
   const { effect } = ask;
   const shown = (cls, text) => text !== "" && el("div", { class: `pad ${cls}` }, text.split("\n").map(lineOf));
-  return el("div", { class: "item ask" },
-    el("p", {}, el("strong", { text: ask.from }), ` ${VERB[ask.action]}`, ask.under !== "" && ` under “${ask.under}”`),
+  return el("div", { class: "ask" },
+    el("div", { class: "row" }, el("p", { class: "grow" }, el("strong", { text: ask.from }), ` ${VERB[ask.action]}`, ask.under !== "" && ` under “${ask.under}”`),
+      button("Decline", () => answer(ask, "decline"), { quiet: true }), effect && button("Approve", () => answer(ask, "approve"), { primary: isOnly })),
     effect ? [shown("out", effect.before), shown("in", effect.after)] : el("p", { class: "note", text: "This does not fit the page any more: the text it was about has changed." }),
-    ask.why && el("p", { class: "why", text: `Why: ${ask.why}` }),
-    el("div", { class: "row" }, effect && button("Approve", () => answer(ask, "approve"), { primary: true }), button("Decline", () => answer(ask, "decline"), { quiet: true })));
+    ask.why && el("p", { class: "why", text: ask.why }));
 }
 
 async function answer(ask, word) {
@@ -162,6 +162,8 @@ function connect() {
 - Ask to remove some text: ${run} remove "- [ ] Old text" --from "Your name" --why "Reason"
 - See my answer: ${run} check REQUEST
 The page is Markdown; "- [ ]" is an open ticket and "- [x]" is a done one. You can only ask: I approve each change myself in VB Harness. Do not edit its files directly.`;
-  dialog("Let another session use this", el("div", { class: "stack" }, el("p", { text: "Copy this and paste it into the other session. It can read this page and ask for changes. Nothing changes until you approve it here." }), el("pre", { class: "notes", text })),
-    [button("Copy", (b) => copy(text, b), { icon: "copy", primary: true })]);
+  dialog("Share this page", el("div", { class: "share" },
+    el("p", { text: "Copy the invitation and paste it into another AI session. It can then read this page and ask for changes. You approve each one here." }),
+    button("Copy invitation", (b) => copy(text, b), { icon: "copy", primary: true }),
+    el("details", {}, el("summary", {}, icon("right"), "What it says"), el("pre", { class: "notes", text }))));
 }
