@@ -104,7 +104,7 @@ test("a blank project is ready to build in, and a plain folder can become one", 
 test("a new website starts with a finished design that a small model can fill in", () => {
   const { "index.html": page = "", "style.css": style = "" } = starterFiles("quick-site");
   assert.ok(Buffer.byteLength(page) < 4096, "small enough to be sent back whole (rewriteMaxBytes)");
-  assert.ok(page.includes("<title>quick-site</title>") && !page.includes("NAME"));
+  assert.ok(page.includes("<title>Quick Site</title>") && !page.includes("NAME"));
   const classes = new Set([...page.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(" ")));
   for (const c of classes) assert.ok(style.includes(`.${c}`), `the design knows .${c}`);
   const looks = /Looks: ([^.]+)\./.exec(page)![1]!.split(", ");

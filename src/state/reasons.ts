@@ -27,6 +27,7 @@ export const REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["plan.cycle", "tasks depend on each other in a cycle"],
   ["plan.no_acceptance", "task has no gate or test to prove it"],
   ["plan.no_changes", "task changes no files"],
+  ["plan.beside_home_page", "plan leaves the new home page empty and writes another one"],
   ["plan.misses_request", "plan leaves out a file the request names"],
   ["untrusted.instruction_like", "instruction-like text in repository content"],
   ["plan.too_large_for_context", "task too large for the context"],

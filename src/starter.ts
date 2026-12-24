@@ -133,6 +133,9 @@ footer { padding: 36px 32px; color: var(--soft); text-align: center; }
 export const SAMPLE_WORDS = ["A few words above the headline", "A short, bold", "One or two sentences that say", "First thing", "Second thing", "Third thing", "One sentence about it",
   "$00", "A promise, or something", "0 am to 0 pm", "Where to find you"];
 
+/** @returns whether a home page is the starter as it was, with nothing written in it yet */
+export const isUntouched = (page: string): boolean => SAMPLE_WORDS.every((words) => page.includes(words));
+
 // Part of the new website's own checks: a build that leaves sample words behind is not done.
 const CHECK = `// Fails while the page still has sample words of the starter. An untouched starter passes. Delete this file, and its name
 // in package.json, when you do not need it any more.
@@ -146,10 +149,13 @@ for (const l of left) console.log(l);
 process.exitCode = left.length > 0 ? 1 : 0;
 `;
 
+/** "morning-crumb" as people write it: "Morning Crumb" */
+const titled = (name: string): string => name.split(/[-_.]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ") || name;
+
 /** @returns the files of a new plain website, by path. A project's name has no character that HTML reads as its own. */
 export function starterFiles(name: string): Record<string, string> {
   return {
-    "index.html": PAGE.replaceAll("NAME", name),
+    "index.html": PAGE.replaceAll("NAME", titled(name)),
     "style.css": STYLE,
     "app.js": "// Ready for your changes.\n",
     "check-page.mjs": CHECK,
