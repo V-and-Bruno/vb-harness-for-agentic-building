@@ -14,6 +14,7 @@ import { type Suggestion, suggestStack, suggestionLines } from "./gates/suggest.
 import { type Json, isObject } from "./parse.ts";
 import { ASTRO_CHECK_FIX, type Fix, type FixView, commitFix, dependencyChanges, fixCommand, fixView, runFix, setupFixes, setupProblem } from "./project-setup.ts";
 import { CLONE_URL, Git } from "./repo/git.ts";
+import { starterFiles } from "./starter.ts";
 
 /** linked: it lives outside projects/ and is remembered in config.json. */
 export interface Project { name: string; path: string; linked: boolean }
@@ -273,7 +274,7 @@ export class Projects {
     if (kind === undefined) throw new ParseError(`unknown template ${JSON.stringify(template)}`);
     const install = { astro: `${fixCommand(ASTRO_CHECK_FIX)}, `, vite: `${fixCommand(VITE_INSTALL)}, `, nextjs: "", blank: "" }[kind];
     const command = kind === "blank"
-      ? "create index.html, style.css, app.js and package.json (no downloads), git init and a first commit"
+      ? "create index.html, style.css, app.js, check-page.mjs and package.json (no downloads), git init and a first commit"
       : `${CREATE[kind](n).join(" ")}   (in projects/), then ${install}git init and a first commit`;
     return { action: "create", command, target: `projects/${n}` };
   }
@@ -377,26 +378,7 @@ export const isPlainSite = (dir: string): boolean => isFile(join(dir, "index.htm
 
 function writeBlank(path: string, name: string): void {
   fs.mkdirSync(path, { recursive: true });
-  const files = {
-    "index.html": `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${name}</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <main><h1>${name}</h1><p>Edit this page with VB Harness.</p></main>
-  <script src="app.js"></script>
-</body>
-</html>
-`,
-    "style.css": "body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 680px; line-height: 1.6; }\n",
-    "app.js": "// Ready for your changes.\n",
-    "package.json": `${JSON.stringify({ name, private: true, scripts: { check: "node --check app.js" } }, null, 2)}\n`,
-  };
-  for (const [file, text] of Object.entries(files)) fs.writeFileSync(join(path, file), text);
+  for (const [file, text] of Object.entries(starterFiles(name))) fs.writeFileSync(join(path, file), text);
 }
 
 function pathProblem(path: string): string | null {
