@@ -11,6 +11,8 @@ import { BrowserWindow, Menu, app, dialog, nativeTheme, screen, session, shell, 
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const IS_MAC = process.platform === "darwin";
+// build.appId in package.json. From its source folder the app has a name of its own: Windows remembers an icon by name.
+const APP_ID = `net.vandbruno.vb-harness${app.isPackaged ? "" : ".source"}`;
 const BAR = 46; // the strip at the top of the page, --bar in app.css
 const STOP_MS = 5000;
 const BUSY = ["starting", "planning", "running"];
@@ -95,6 +97,11 @@ function createWindow() {
     ...(IS_MAC ? {} : { titleBarOverlay: { color: "#00000000", symbolColor: "#8a8a8a", height: BAR - 1 } }),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
+  // Run from its source folder, the program file is Electron's own: without this the taskbar and the Dock show its icon.
+  if (!app.isPackaged) {
+    if (process.platform === "win32") win.setAppDetails({ appId: APP_ID, appIconPath: path.join(HERE, "icon.ico"), appIconIndex: 0, relaunchCommand: `"${process.execPath}" "${HERE}"`, relaunchDisplayName: "VB Harness" });
+    else if (IS_MAC) app.dock?.setIcon(path.join(HERE, "icon.png"));
+  }
   if (maximized) win.maximize();
   win.on("resized", () => { isMoved = true; });
   win.on("moved", () => { isMoved = true; });
@@ -164,7 +171,7 @@ function start() {
 }
 
 if (app.requestSingleInstanceLock()) {
-  app.setAppUserModelId("net.vandbruno.vb-harness");
+  app.setAppUserModelId(APP_ID);
   app.on("second-instance", () => {
     if (win?.isMinimized()) win.restore();
     win?.focus();

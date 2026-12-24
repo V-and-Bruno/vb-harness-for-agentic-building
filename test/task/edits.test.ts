@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import { test } from "node:test";
 import { dirname, join } from "../../src/fsx.ts";
 import type { Json } from "../../src/parse.ts";
-import { type ApplyOptions, type ApplyResult, applyEdits, parseEditSet } from "../../src/task/edits.ts";
+import { EDIT_SET_SCHEMA, type ApplyOptions, type ApplyResult, applyEdits, parseEditSet } from "../../src/task/edits.ts";
 import { withDir, writeFiles } from "../support/helpers.ts";
 
 const CARD = "export function card() {\n  return 1;\n}\n";
@@ -109,4 +109,20 @@ test("a bad reply names the field", () => {
   assert.equal(message({ edits: [] }), "edits: the reply contains no edits");
   assert.match(message({ notes: "hi" }), /^edits: expected array/);
   assert.equal(parseEditSet({ edits: [], tests: [create("tests/x.test.ts", "t")] }).tests.length, 1);
+});
+
+test("a new file whose text came under \"replace\", or with a replacement's keys to spare, is still that file", () => {
+  const one = (edit: object): unknown => parseEditSet({ edits: [{ op: "create", path: "a.html", ...edit }] }).edits[0];
+  const file = { op: "create", path: "a.html", content: "<p>" };
+  for (const edit of [{ replace: "<p>" }, { search: "", replace: "<p>" }, { content: "<p>", replace: "<p>" }, { content: "<p>", search: "", replace: "" }, { content: "<p>", search: null }]) assert.deepEqual(one(edit), file);
+  assert.throws(() => one({ content: "<p>", replace: "<b>" }), /edits\[0\]\.replace: unknown key/);
+  assert.throws(() => one({ content: "<p>", search: "x" }), /edits\[0\]\.search: unknown key/);
+  assert.throws(() => one({ search: "x", replace: "<p>" }), /unknown keys/);
+  assert.throws(() => one({ replace: "" }), /edits\[0\]\.content: expected string/);
+});
+
+test("the schema offers each operation only its own keys", () => {
+  const { items } = (EDIT_SET_SCHEMA["properties"] as { edits: { items: { anyOf: { required: string[]; additionalProperties: boolean; properties: object }[] } } }).edits;
+  assert.deepEqual(items.anyOf.map((s) => s.required), [["op", "path", "content"], ["op", "path", "search", "replace"], ["op", "path"]]);
+  for (const s of items.anyOf) assert.deepEqual([Object.keys(s.properties), s.additionalProperties], [s.required, false]);
 });

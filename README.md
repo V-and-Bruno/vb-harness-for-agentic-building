@@ -131,7 +131,7 @@ build would not start, each with what to do, without changing anything or asking
 
 ## How it works
 
-![How a run works: a request is planned into small tasks; each task is gathered, implemented as exact edits, applied, checked by your gates with fix rounds, reviewed and committed; then integration gates, a final review and a report. Model steps are filled in violet, steps decided by code are outlined in green.](docs/media/how-it-works.svg)
+![How a run works: a request is planned into small tasks; each task is gathered, implemented as exact edits, applied, checked by your gates with fix rounds, reviewed and committed; then integration gates, a final review and a report. Model steps have a coloured edge, steps decided by code a green tick.](docs/media/how-it-works.svg)
 
 1. **Intake.** The harness checks your repository is clean, creates a git worktree on a new branch
    `harness/<runId>`, detects the stack, and runs your checks once to record a **baseline**. Anything already

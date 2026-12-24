@@ -21,9 +21,13 @@ export type Edit =
 export interface EditSet { edits: Edit[]; tests: Edit[]; notes: string }
 
 const TEXT = { type: "string" };
+const KEYS = { create: ["op", "path", "content"], replace: ["op", "path", "search", "replace"], delete: ["op", "path"] } as const;
+// One shape per operation, so a server that follows the schema cannot mix up their keys.
 const EDIT_SCHEMA: Json = {
-  type: "object", required: ["op", "path"],
-  properties: { op: { type: "string", enum: OPS }, path: TEXT, content: TEXT, search: TEXT, replace: TEXT },
+  anyOf: OPS.map((op) => ({
+    type: "object", required: KEYS[op], additionalProperties: false,
+    properties: Object.fromEntries(KEYS[op].map((key) => [key, key === "op" ? { type: "string", enum: [op] } : TEXT])),
+  })),
 };
 /** JSON schema of the implementer's and fixer's reply, sent to the server or put into the prompt. */
 export const EDIT_SET_SCHEMA: Json = {
@@ -48,14 +52,24 @@ export function parseEditSet(raw: unknown, allowEmpty = false): EditSet {
 }
 
 function parseEdit(raw: unknown, at: string): Edit {
-  const h = parse.object(raw, at);
-  const op = parse.oneOf(h["op"], `${at}.op`, OPS);
-  parse.knownKeys(h, { create: ["op", "path", "content"], replace: ["op", "path", "search", "replace"], delete: ["op", "path"] }[op], at);
+  const given = parse.object(raw, at);
+  const op = parse.oneOf(given["op"], `${at}.op`, OPS);
+  const h = op === "create" ? wholeFile(given) : given;
+  parse.knownKeys(h, KEYS[op], at);
   const path = parse.str(h["path"], `${at}.path`);
   const text = (key: string): string => (typeof h[key] === "string" ? h[key] : parse.fail(`${at}.${key}`, "string", h[key]));
   if (op === "create") return { op, path, content: text("content") };
   if (op === "replace") return { op, path, replace: text("replace"), search: parse.str(h["search"], `${at}.search`) };
   return { op, path };
+}
+
+// Small models put a new file's text under "replace", or send the keys of a replacement along, empty or with the same text.
+// With nothing to search for that has one meaning. Two different texts stay an error.
+function wholeFile({ search, replace, ...rest }: Json): Json {
+  if ((search ?? "") !== "") return { ...rest, search, ...(replace === undefined ? {} : { replace }) };
+  const isSpare = (replace ?? "") === "" || replace === rest["content"];
+  if (isSpare) return rest;
+  return rest["content"] === undefined ? { ...rest, content: replace } : { ...rest, replace };
 }
 
 /** A refused edit, with a reason code from DESIGN.md 10.3 and a message for the model. */

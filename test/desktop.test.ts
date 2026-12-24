@@ -48,3 +48,10 @@ test("everything the packaged app takes along exists, at the same distance from 
   assert.deepEqual(pkg.build.extraResources.filter((r) => r.to === "src" || r.to === "prompts").map((r) => r.from), ["../src", "../prompts"]);
   assert.match(read("server.mjs"), /from "\.\.\/src\/cli\/ui-command\.ts"/);
 });
+
+test("run from its source folder, the taskbar and the Dock show the VBH icon, not the one of Electron", () => {
+  const main = read("main.mjs");
+  assert.match(main, /setAppDetails\(\{.*icon\.ico.*relaunchCommand.*relaunchDisplayName/);
+  assert.match(main, /dock\?\.setIcon/);
+  assert.deepEqual([...fs.readFileSync(join(ROOT, "desktop", "icon.ico")).subarray(0, 4)], [0, 0, 1, 0]);
+});
