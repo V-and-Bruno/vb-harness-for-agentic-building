@@ -3,6 +3,7 @@
 
 import type { Config } from "../config.ts";
 import { ModelUnavailableError } from "../errors.ts";
+import { placeOf } from "../model/place.ts";
 import type { Capabilities } from "../model/probe.ts";
 import type { Profile } from "../model/profiles.ts";
 import type { StreamRequest, StreamResult } from "../model/stream.ts";
@@ -11,7 +12,6 @@ import { renderPrompt } from "../prompts.ts";
 import { fence } from "../untrusted.ts";
 import type { Chat, ModelChoice } from "./chats.ts";
 
-const HERE = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const TIMEOUT_MS = 10_000;
 /** What the model is shown: the newest messages, each cut, and the end of what is typed. */
 const MESSAGES = 4;
@@ -24,11 +24,6 @@ export interface SuggestOptions {
   config: Config;
   probe: { call(profile: Profile): Promise<Capabilities> };
   stream: { call(request: StreamRequest): Promise<StreamResult> };
-}
-
-/** @returns whether a model runs on this computer: not an assistant, and not a server elsewhere */
-export function isHere(profile: Profile): boolean {
-  return !profile.baseUrl.startsWith("tool:") && HERE.has(new URL(profile.baseUrl).hostname);
 }
 
 /**
@@ -47,8 +42,8 @@ export class Suggestions {
   model(want: ModelChoice | null): { profile: Profile; model: string } | null {
     const { profiles } = this.#o.config;
     const own = profiles.get(want?.profile ?? "");
-    if (own !== undefined && isHere(own)) return { profile: own, model: want?.model || own.model };
-    const other = [...profiles.values()].find(isHere);
+    if (own !== undefined && placeOf(own, want?.model || own.model) === "here") return { profile: own, model: want?.model || own.model };
+    const other = [...profiles.values()].find((p) => placeOf(p, p.model) === "here");
     return other === undefined ? null : { profile: other, model: other.model };
   }
 
