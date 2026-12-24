@@ -1352,3 +1352,5 @@ thing to do, in everyday words, and keeps the rest one click away.
 - **A first build makes its own project.** Building used to stop at "add a project". A text sent in **Build** without one now
   makes a plain HTML project named after it. That downloads nothing, writes only to `projects/`, and the line under the
   text box says so before the click. New chats start in **Build** for that reason; the last choice is remembered.
+- **A plain website has a preview too.** It has no dev server, so the app shows its files itself: on this computer only, never
+  hidden files or anything outside the folder, and only when asked for by its own address.

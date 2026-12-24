@@ -154,7 +154,7 @@ export class Projects {
           : stack !== null ? setupProblem(stack, path)
             : fixes.length > 0 ? "no checks are set up for this project yet, so nothing can prove that a change works"
               : "no checks found here: add a test, type check or build command first, so there is something to prove a change with";
-      return { ...base, git: true, branch, clean, stack: stack?.name ?? null, version, error, fixes: fixes.map(fixView), preview: stack?.preview != null };
+      return { ...base, git: true, branch, clean, stack: stack?.name ?? null, version, error, fixes: fixes.map(fixView), preview: stack !== null && (stack.preview !== null || isPlainSite(path)) };
     } catch (error) {
       if (!(error instanceof GitError)) throw error;
       return { ...base, error: error.message.includes("not a git repository") ? "not a git repository (run git init and commit first)" : error.message.slice(0, 200) };
@@ -371,6 +371,9 @@ export class Projects {
     return new Git({ env: withIdentity ? { ...env, ...fallbackIdentity(this.#o.env) } : env, cacheDir: join(this.#home, ".cache"), timeoutSec: 600 });
   }
 }
+
+/** @returns whether a folder is a website as it is: a page at its top */
+export const isPlainSite = (dir: string): boolean => isFile(join(dir, "index.html"));
 
 function writeBlank(path: string, name: string): void {
   fs.mkdirSync(path, { recursive: true });

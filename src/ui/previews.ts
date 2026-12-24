@@ -4,6 +4,7 @@
 import * as net from "node:net";
 import { ConfigError } from "../errors.ts";
 import * as exec from "../exec.ts";
+import { serveFolder } from "./static-files.ts";
 
 const MAX = 3;
 const HOST = "127.0.0.1";
@@ -12,14 +13,15 @@ const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 export interface PreviewView { key: string; label: string; url: string; alive: boolean; ready: boolean; output: string }
 /** A dev server that runs until it is stopped. */
 export interface DevServer { readonly alive: boolean; readonly output: string; stop(): Promise<void> }
-export interface PreviewStart { argv: readonly string[]; cwd: string; env: exec.Env; label: string }
+/** argv null: a plain website without a dev server, shown as it is. */
+export interface PreviewStart { argv: readonly string[] | null; cwd: string; env: exec.Env; label: string }
 type Starter = (argv: readonly string[], options: { cwd: string; env: exec.Env }) => Promise<DevServer>;
 
 const startServer: Starter = (argv, options) => exec.start(argv, options);
 
 /**
  * Preview: a project's own dev server (the stack's "preview" argv), on a free port on 127.0.0.1, for the project or for
- * what a build made. The command comes from config only; the port is its one placeholder. Only the computer running the
+ * what a build made. The command comes from config only; the port is its one placeholder. A plain website needs none. Only the computer running the
  * harness can start one, and every preview stops with the app.
  */
 export class Previews {
@@ -38,7 +40,7 @@ export class Previews {
       this.#running.delete(key);
       if (this.#running.size >= MAX) throw new ConfigError(`${MAX} previews are running already: stop one first`);
       const port = await this.#freePort();
-      const server = await this.#starter(argv.map((a) => (a === "{port}" ? String(port) : a)), { cwd, env });
+      const server = argv === null ? await serveFolder(cwd, port) : await this.#starter(argv.map((a) => (a === "{port}" ? String(port) : a)), { cwd, env });
       this.#running.set(key, { server, port, label });
     }
     return this.#view(key);
