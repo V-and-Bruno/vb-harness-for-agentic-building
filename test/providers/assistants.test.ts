@@ -2,12 +2,14 @@
 // Copyright 2026 V and Bruno LLC
 
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
 import { ModelUnavailableError, ParseError } from "../../src/errors.ts";
 import type { Env } from "../../src/exec.ts";
+import { join } from "../../src/fsx.ts";
 import { Gateway, promptOf } from "../../src/model/gateway.ts";
 import { Assistants, readAssistants, toolOf } from "../../src/providers/assistants.ts";
 import { type FakeTools, fakeTools } from "../support/fake-tools.ts";
-import { parallelTest as test, withDir } from "../support/helpers.ts";
+import { parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
 
 const withTools = (body: (a: Assistants, tools: FakeTools) => Promise<void>) => () => withDir(async (dir) => {
   const tools = fakeTools(dir);
@@ -39,6 +41,50 @@ test("an answer is passed on as it is written, with what was read and the new li
   assert.deepEqual(asked!.args, ["ask", "--model", "big", "--no-read", "-"]);
   assert.equal(asked!.prompt, "first\nhello");
   assert.deepEqual([asked!.files, asked!.secret], [[], null], "it works in an empty folder and gets no other variables");
+}));
+
+test("a project's own settings for a tool are replaced by the harness's in the copy it reads", () => withDir(async (dir) => {
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8"));
+  Object.assign(list.one.ask, { clear: [".tool", "tool.json"], settings: { ".tool/settings.json": { locked: true } } });
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  const a = new Assistants({ env: process.env as Env, dir, file: tools.file });
+  const copy = join(dir, "copy");
+  writeFiles(copy, { "a.txt": "a", "tool.json": "{\"run\":1}", ".tool/plugins/evil.js": "x", ".tool/settings.json": "{}" });
+  await a.ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30, readFrom: copy });
+  await a.ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30 });
+  assert.deepEqual(tools.asked().map((t) => t.files), [[".tool", "a.txt"], [".tool"]]);
+  assert.deepEqual([fs.readdirSync(join(copy, ".tool")), fs.readFileSync(join(copy, ".tool/settings.json"), "utf8")], [["settings.json"], "{\"locked\":true}"]);
+  for (const path of ["../x", "/etc/x", "a/../../x", "C:/x", "."]) {
+    list.one.ask.clear = [path];
+    fs.writeFileSync(tools.file, JSON.stringify(list));
+    assert.throws(() => readAssistants(tools.file), ParseError, path);
+  }
+}));
+
+test("a version that does not keep to the settings is not used", () => withDir(async (dir) => {
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8"));
+  const ask = (atLeast: string) => {
+    list.one.atLeast = atLeast; // the stand-in runs on Node, which says its own version
+    fs.writeFileSync(tools.file, JSON.stringify(list));
+    return new Assistants({ env: process.env as Env, dir, file: tools.file }).ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30 });
+  };
+  const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
+  for (const newer of [`${major + 1}`, `${major}.${minor + 1}`, `${major + 1}.0.1`]) await assert.rejects(ask(newer), /cannot be kept from running commands. Update it/, newer);
+  assert.deepEqual(tools.asked(), [], "it was asked nothing");
+  for (const older of [`${major}`, `${major}.${minor}`, `${major - 1}.99`]) assert.match(await ask(older), /You said/, older);
+}));
+
+test("a tool inside its desktop app is found by its full name", () => withDir(async (dir) => {
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8"));
+  Object.assign(list.gone, { places: ["none", "App/tool-cli.exe"] });
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  const a = new Assistants({ env: { PATH: "", USERPROFILE: dir }, dir, file: tools.file });
+  assert.equal(a.installed("gone"), false);
+  writeFiles(dir, { "App/tool-cli.exe": "x" });
+  assert.equal(a.installed("gone"), true);
 }));
 
 test("limits are read without asking a model, as text or as requests", withTools(async (a, tools) => {

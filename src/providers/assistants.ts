@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CommandNotFoundError, ModelUnavailableError, ParseError, UnsafeArgumentError, messageOf } from "../errors.ts";
 import * as exec from "../exec.ts";
-import { isFile, join, readJson, writeAtomic } from "../fsx.ts";
+import { dirname, isFile, join, readJson, writeAtomic } from "../fsx.ts";
 import { gateEnv } from "../gates/env.ts";
 import { redact } from "../log.ts";
 import * as parse from "../parse.ts";
@@ -67,6 +67,8 @@ export interface Assistant {
   command: string;
   places: readonly string[];
   site: string;
+  /** the first version that keeps to what `ask` allows; an older one, or one that does not say, is not used */
+  atLeast: string | null;
   /** what the user types in a terminal to sign in */
   signIn: string;
   env: readonly string[];
@@ -74,6 +76,10 @@ export interface Assistant {
   models: readonly { id: string; label: string }[];
   status: { argv: readonly string[]; is: Match } | null;
   ask: Readonly<Record<"argv" | "model" | "read" | "noRead" | "mcp" | "end", readonly string[]>>;
+  /** settings of this tool in the folder it works in: a project's own are taken away, as they could start programs */
+  clear: readonly string[];
+  /** settings the harness puts there instead, by path */
+  settings: Readonly<Record<string, Json>>;
   events: readonly EventRule[];
   limits: LimitsRule | null;
   /** what to say when the tool has no way to report limits */
@@ -113,7 +119,7 @@ export function readAssistants(file: string = ASSISTANTS_FILE): Map<string, Assi
 function parseAssistant(id: string, raw: unknown): Assistant {
   if (!TOOL_URL.test(`tool:${id}`)) parse.fail(`assistants.${id}`, "a name of lower-case letters, digits and -", id);
   const h = parse.object(raw, id);
-  parse.knownKeys(h, ["label", "command", "places", "site", "signIn", "env", "contextTokens", "models", "status", "ask", "events", "limits", "noLimits", "sessions", "export"], id);
+  parse.knownKeys(h, ["label", "command", "places", "site", "atLeast", "signIn", "env", "contextTokens", "models", "status", "ask", "events", "limits", "noLimits", "sessions", "export"], id);
   const list = (from: Json, key: string, at: string): readonly string[] => parse.strings(from[key] ?? [], `${at}.${key}`);
   const text = (from: Json, key: string, at: string): string | null => (from[key] == null ? null : parse.str(from[key], `${at}.${key}`));
   const match = (value: unknown, at: string): Match => parse.object(value ?? {}, at);
@@ -123,7 +129,8 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     return { minutes, used: parse.str(r["used"], `${at}[${i}].used`), resets: text(r, "resets", at), whole: parse.int(r["whole"] ?? 100, `${at}[${i}].whole`, 1) };
   });
   const ask = parse.object(h["ask"], `${id}.ask`);
-  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end"], `${id}.ask`);
+  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end", "clear", "settings"], `${id}.ask`);
+  const settings = parse.object(ask["settings"] ?? {}, `${id}.ask.settings`);
   const sessions = h["sessions"] == null ? null : parse.object(h["sessions"], `${id}.sessions`);
   const exported = h["export"] == null ? null : parse.object(h["export"], `${id}.export`);
   const places = (from: Json, key: string): { is: Match; at: string }[] => parse.array(from[key] ?? [], `${id}.sessions.${key}`).map((m, i) => {
@@ -133,7 +140,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
   const status = h["status"] == null ? null : parse.object(h["status"], `${id}.status`);
   const limits = h["limits"] == null ? null : parse.object(h["limits"], `${id}.limits`);
   return {
-    id, label: parse.str(h["label"], `${id}.label`), command: parse.str(h["command"], `${id}.command`), places: list(h, "places", id), site: parse.str(h["site"], `${id}.site`),
+    id, label: parse.str(h["label"], `${id}.label`), command: parse.str(h["command"], `${id}.command`), places: list(h, "places", id), site: parse.str(h["site"], `${id}.site`), atLeast: text(h, "atLeast", id),
     signIn: parse.str(h["signIn"], `${id}.signIn`), env: list(h, "env", id), contextTokens: parse.int(h["contextTokens"], `${id}.contextTokens`, 1024),
     models: parse.array(h["models"], `${id}.models`).map((m, i) => {
       const at = `${id}.models[${i}]`;
@@ -142,6 +149,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     }),
     status: status === null ? null : { argv: list(status, "argv", `${id}.status`), is: match(status["is"], `${id}.status.is`) },
     ask: { argv: list(ask, "argv", id), model: list(ask, "model", id), read: list(ask, "read", id), noRead: list(ask, "noRead", id), mcp: list(ask, "mcp", id), end: list(ask, "end", id) },
+    clear: list(ask, "clear", id).map(inFolder), settings: Object.fromEntries(Object.entries(settings).map(([path, value]) => [inFolder(path), parse.object(value, `${id}.ask.settings.${path}`)])),
     events: parse.array(h["events"], `${id}.events`).map((e, i) => {
       const at = `${id}.events[${i}]`;
       const o = parse.object(e, at);
@@ -178,6 +186,9 @@ export class Assistants {
   readonly #asking = new Map<string, Promise<Limits | null>>();
 
   /** @param o.dir where its empty working folder goes, under .cache */
+  /** programs whose version was checked */
+  readonly #current = new Set<string>();
+
   constructor(o: { env: exec.Env; dir: string; file?: string }) {
     this.all = readAssistants(o.file);
     this.#env = o.env;
@@ -234,6 +245,8 @@ export class Assistants {
     if (mcp !== null) writeAtomic(file, JSON.stringify({ mcpServers: mcp.servers }));
     const args = [...a.ask.argv, ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...(o.readFrom ? a.ask.read : a.ask.noRead),
       ...(mcp === null ? [] : fill(a.ask.mcp, { file, tools: mcp.tools.join(",") })), ...a.ask.end];
+    await this.#checkVersion(a);
+    const folder = this.#workIn(a, o.readFrom ?? null);
     let [text, failure] = ["", ""];
     const take = (event: unknown): void => {
       for (const rule of a.events) {
@@ -250,13 +263,13 @@ export class Assistants {
           }
           if (thought !== "") o.onThinking?.(thought);
           if (rule.read !== null) o.onRead?.(String(at(item, rule.read) ?? "").slice(0, 60), String(rule.target.map((p) => at(item, p)).find((v) => typeof v === "string") ?? "").slice(0, 120));
-          if (rule.error !== null) failure = String(at(item, rule.error) ?? "it reported an error");
+          if (rule.error !== null) failure = String(at(item, rule.error) ?? (failure || "it reported an error"));
           if (rule.limits.length > 0) this.#keep(a.id, rule.limits.flatMap((w) => windowOf(event, w) ?? []));
         }
       }
     };
     const lines = new Lines(take);
-    const r = await this.#run(a, args, { cwd: o.readFrom ?? this.#empty(), timeoutSec: o.timeoutSec, input: o.prompt, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
+    const r = await this.#run(a, args, { cwd: folder, timeoutSec: o.timeoutSec, input: o.prompt, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
     lines.end();
     if (o.signal?.aborted) return text;
     if (r.timedOut) throw new ModelUnavailableError(`${a.label} gave no answer in ${o.timeoutSec} s`);
@@ -306,6 +319,17 @@ export class Assistants {
     return limits;
   }
 
+  // An old version may not know the settings that keep it to reading, and would go on without them.
+  async #checkVersion(a: Assistant): Promise<void> {
+    const cli = this.#find(a);
+    if (a.atLeast === null || cli === null || this.#current.has(cli)) return;
+    const version = /\d+(?:\.\d+)+/.exec((await this.#run(a, ["--version"], { cwd: this.#empty(), timeoutSec: SHORT_SEC })).stdout)?.[0];
+    if (version === undefined || isOlder(version, a.atLeast)) {
+      throw new ModelUnavailableError(`${a.label} ${version ?? "(unknown version)"} cannot be kept from running commands. Update it to ${a.atLeast} or newer: ${a.site}`);
+    }
+    this.#current.add(cli);
+  }
+
   // The one place a tool is started. The arguments come from assistants.json, never from a model or a page.
   async #run(a: Assistant, args: readonly string[], { env = [], signal, ...rest }: RunOptions): Promise<exec.ExecResult> {
     const cli = this.#find(a);
@@ -325,7 +349,21 @@ export class Assistants {
     const home = exec.envLookup(this.#env, "USERPROFILE") ?? exec.envLookup(this.#env, "HOME");
     if (home === undefined) return null;
     const names = exec.isWindows() ? [`${a.command}.exe`, `${a.command}.cmd`] : [a.command];
-    return a.places.flatMap((dir) => names.map((n) => join(home, dir, n))).find(isFile) ?? null;
+    return a.places.flatMap((place) => [join(home, place), ...names.map((n) => join(home, place, n))]).find(isFile) ?? null;
+  }
+
+  // The copy it reads, or an empty folder of its own, with only the harness's settings for this tool in it.
+  #workIn(a: Assistant, readFrom: string | null): string {
+    const dir = readFrom ?? join(this.#dir, "work", a.id);
+    // The settings are written first and never missing for a moment: another question may be starting in the same folder.
+    const kept = Object.keys(a.settings);
+    for (const [path, value] of Object.entries(a.settings)) {
+      fs.mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeAtomic(join(dir, path), JSON.stringify(value));
+    }
+    for (const path of a.clear) clearExcept(dir, path, kept);
+    if (readFrom === null) fs.mkdirSync(dir, { recursive: true });
+    return dir;
   }
 
   #empty(): string {
@@ -333,6 +371,25 @@ export class Assistants {
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   }
+}
+
+function isOlder(version: string, than: string): boolean {
+  const [a, b] = [version, than].map((v) => v.split(".").map(Number)) as [number[], number[]];
+  const at = b.findIndex((n, i) => (a[i] ?? 0) !== n);
+  return at !== -1 && (a[at] ?? 0) < (b[at] ?? 0);
+}
+
+/** Deletes a file or folder, but not the files in `kept`. */
+function clearExcept(dir: string, path: string, kept: readonly string[]): void {
+  if (kept.includes(path)) return;
+  if (kept.some((k) => k.startsWith(`${path}/`))) for (const name of fs.readdirSync(join(dir, path))) clearExcept(dir, `${path}/${name}`, kept);
+  else fs.rmSync(join(dir, path), { recursive: true, force: true });
+}
+
+/** @throws ParseError for a path that leaves the folder */
+function inFolder(path: string): string {
+  if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(path) || path.split("/").some((p) => p === "." || p === "..")) throw new ParseError(`${JSON.stringify(path)}: not a path inside the folder`);
+  return path;
 }
 
 /** Puts chunks of output together into lines, and reads each as JSON. Lines that are not JSON are ignored. */
