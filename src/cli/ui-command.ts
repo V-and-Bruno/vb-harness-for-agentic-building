@@ -76,7 +76,8 @@ function isWsl(): boolean {
 
 // A fixed argv per platform; the URL is the app's own (I3).
 async function openBrowser(url: string, io: Io): Promise<void> {
-  const argv = process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", url] : process.platform === "darwin" ? ["open", url] : ["xdg-open", url];
+  const argv = process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", url] : process.platform === "darwin" ? ["open", url]
+    : process.platform === "android" ? ["termux-open-url", url] : ["xdg-open", url];
   try {
     await exec.run(argv, { cwd: process.cwd(), env: io.env, timeoutSec: 10 });
   } catch (error) {

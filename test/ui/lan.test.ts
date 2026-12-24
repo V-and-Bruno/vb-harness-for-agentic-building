@@ -92,6 +92,7 @@ test("an unpaired device gets only the pairing page", () => withServer(new Lan(I
   assert.ok(String(page.body).includes("Pair this device"));
   assert.ok(!String(page.body).includes(TOKEN), "no token before pairing");
   assert.equal((await lan("GET", "/pair.js")).status, 200);
+  for (const file of ["/app.webmanifest", "/icon-small.png", "/icon-large.png", "/icon-touch.png"]) assert.equal((await lan("GET", file)).status, 200, file);
   assert.equal((await lan("GET", "/api/state")).status, 401);
   assert.equal((await lan("POST", "/api/chats", { ...origin, "x-harness-token": TOKEN }, "{}")).status, 401);
   assert.equal((await lan("GET", "/", { host: `127.0.0.1:${server.port}` })).status, 421);

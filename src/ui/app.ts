@@ -47,8 +47,8 @@ import { Previews } from "./previews.ts";
 import { PUBLIC_DIR, page } from "./server.ts";
 
 const SCRIPT = "text/javascript; charset=utf-8";
-const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", txt: "text/plain; charset=utf-8" };
-const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|txt)$/;
+const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json", txt: "text/plain; charset=utf-8" };
+const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|png|webmanifest|txt)$/;
 const MODEL_ID = /^[\w.:/@-]{1,200}$/;
 const NO_MODEL = "set up a model provider first (Settings)";
 const NO_PREVIEW = "no preview command for this project: set \"preview\" in its stack in config.json";

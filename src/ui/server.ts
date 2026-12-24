@@ -24,7 +24,8 @@ const LAN_POST = [/^\/api\/chats$/, /^\/api\/chats\/[\w-]+\/(?:rename|delete|mod
 /** What it may not even read: model servers, settings, the setup check, and a project's code. */
 const LAN_GET_DENIED = /^\/api\/(?:(?:providers|assistants|limits|connections|settings|config|doctor|lan|previews)(?:\/|$)|runs\/[^/]+\/(?:changes|files?)$)/;
 /** What an unpaired device may load: the pairing page and what it needs. */
-const PAIRING_FILES = ["/pair.js", "/app.css", "/theme.css", "/favicon.svg", "/logo.svg", "/fonts/InterVariable.woff2"];
+const PAIRING_FILES = ["/pair.js", "/app.css", "/theme.css", "/favicon.svg", "/logo.svg", "/fonts/InterVariable.woff2",
+  "/app.webmanifest", "/icon-small.png", "/icon-large.png", "/icon-touch.png"];
 const MAX_CONNECTIONS = 64;
 const ONLY_HERE = "only on the computer running the harness";
 

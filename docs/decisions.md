@@ -1325,3 +1325,13 @@ thing to do, in everyday words, and keeps the rest one click away.
 - **No tricks.** No chance, no timers, no loss: a day off does not end a streak, points never go down, and there are no reminders.
   All of it can be turned off.
 - **What was reached stays,** in `progress.json`, also when a run's folder is deleted. Demos do not count.
+
+## On a phone's home screen, and on the phone itself (1.0.1)
+
+- **One app, not a second one.** The page got a manifest and icons, so a phone can keep it on its home screen. A separate
+  phone app would need its own code, stores and updates, for the same screens.
+- **Plain `http://` on the LAN stays.** Chrome installs a full app only from a secure address. A certificate for a home
+  address would have to be trusted by hand on every phone, which is harder than a shortcut.
+- **On Android the harness runs as it is, in Termux.** It needed three things: the names of Termux's own folders and its
+  `LD_PRELOAD` library in the gates' environment (on Android only), `termux-open-url` to open the browser, and no crash where
+  Android refuses to list network addresses. Not tested on a real phone yet.
