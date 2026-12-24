@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import * as fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { CommandNotFoundError, ModelUnavailableError, ParseError, UnsafeArgumentError, messageOf } from "../errors.ts";
+import * as exec from "../exec.ts";
+import { isFile, join, readJson, writeAtomic } from "../fsx.ts";
+import { gateEnv } from "../gates/env.ts";
+import { redact } from "../log.ts";
+import * as parse from "../parse.ts";
+import { type Json, isObject } from "../parse.ts";
+
+// Assistants: command-line tools the user installed and signed in to, used as models. A profile whose baseUrl is
+// "tool:<id>" is one of them. assistants.json describes each tool (I1: nothing here knows a vendor); this file only runs
+// what is described there. A tool answers with text and never changes a file: only the harness does (I2, I11).
+
+export const ASSISTANTS_FILE = fileURLToPath(new URL("../../assistants.json", import.meta.url));
+export const TOOL_URL = /^tool:([a-z][a-z0-9-]{0,30})$/;
+/** Goes into argv, so it can never look like an option. */
+export const ASSISTANT_MODEL = /^\w[\w.:/@-]{0,199}$/;
+const PROXY_ENV = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USER", "LOGNAME"];
+const MAX_OUTPUT = 32 * 1024 * 1024;
+const MAX_LINE = 4 * 1024 * 1024;
+const SHORT_SEC = 30;
+/** Limits are asked for again after this long. */
+const LIMITS_TTL_MS = 5 * 60 * 1000;
+
+/** How full one window of a plan is. */
+export interface LimitWindow {
+  /** its length: 300 is five hours, 10080 seven days */
+  minutes: number;
+  /** 0 to 100 */
+  used: number;
+  /** when it starts again: epoch milliseconds, or the tool's own words, or null */
+  resets: number | string | null;
+}
+export interface Limits { windows: LimitWindow[]; at: number }
+
+type Match = Readonly<Json>;
+interface WindowRule { minutes: number | string; used: string; resets: string | null; whole: number }
+interface EventRule {
+  is: Match; each: string | null; eachIs: Match; text: string | null; thinking: string | null; read: string | null; target: readonly string[];
+  error: string | null; block: boolean; limits: readonly WindowRule[];
+}
+interface LimitsRule { argv: readonly string[]; send: readonly unknown[]; answer: Match; windows: readonly WindowRule[]; lines: readonly { minutes: number; match: RegExp }[] }
+
+export interface Assistant {
+  id: string;
+  label: string;
+  command: string;
+  places: readonly string[];
+  site: string;
+  /** what the user types in a terminal to sign in */
+  signIn: string;
+  env: readonly string[];
+  contextTokens: number;
+  models: readonly { id: string; label: string }[];
+  status: { argv: readonly string[]; is: Match } | null;
+  ask: Readonly<Record<"argv" | "model" | "read" | "noRead" | "mcp" | "end", readonly string[]>>;
+  events: readonly EventRule[];
+  limits: LimitsRule | null;
+  /** what to say when the tool has no way to report limits */
+  noLimits: string | null;
+}
+
+/** What the page shows about one tool. */
+export interface AssistantState { id: string; label: string; site: string; signIn: string; installed: boolean; signedIn: boolean | null; models: readonly { id: string; label: string }[]; takesMcp: boolean; noLimits: string | null }
+
+export interface AskOptions {
+  id: string;
+  /** "default" leaves the choice to the tool */
+  model: string;
+  prompt: string;
+  /** a folder it may read; without one it works in an empty folder */
+  readFrom?: string | null;
+  /** MCP servers the user picked, in the common mcpServers form, and the tools of theirs it may use */
+  mcp?: { servers: Json; tools: readonly string[]; env: readonly string[] } | null;
+  timeoutSec: number;
+  signal?: AbortSignal | undefined;
+  onText?: (text: string) => void;
+  onThinking?: (text: string) => void;
+  onRead?: (tool: string, target: string) => void;
+}
+
+/** env names variables passed on besides the usual ones. */
+type RunOptions = Pick<exec.ExecOptions, "cwd" | "input" | "keepInputOpen" | "onOutput"> & { timeoutSec: number; env?: readonly string[]; signal?: AbortSignal | undefined };
+
+/** @throws ParseError when assistants.json is wrong */
+export function readAssistants(file: string = ASSISTANTS_FILE): Map<string, Assistant> {
+  const raw = parse.object(readJson(file), "assistants");
+  return new Map(Object.entries(raw).filter(([id]) => !id.startsWith("_")).map(([id, spec]) => [id, parseAssistant(id, spec)]));
+}
+
+function parseAssistant(id: string, raw: unknown): Assistant {
+  if (!TOOL_URL.test(`tool:${id}`)) parse.fail(`assistants.${id}`, "a name of lower-case letters, digits and -", id);
+  const h = parse.object(raw, id);
+  parse.knownKeys(h, ["label", "command", "places", "site", "signIn", "env", "contextTokens", "models", "status", "ask", "events", "limits", "noLimits"], id);
+  const list = (from: Json, key: string, at: string): readonly string[] => parse.strings(from[key] ?? [], `${at}.${key}`);
+  const text = (from: Json, key: string, at: string): string | null => (from[key] == null ? null : parse.str(from[key], `${at}.${key}`));
+  const match = (value: unknown, at: string): Match => parse.object(value ?? {}, at);
+  const windows = (value: unknown, at: string): WindowRule[] => parse.array(value ?? [], at).map((w, i) => {
+    const r = parse.object(w, `${at}[${i}]`);
+    const minutes = typeof r["minutes"] === "number" ? r["minutes"] : parse.str(r["minutes"], `${at}[${i}].minutes`);
+    return { minutes, used: parse.str(r["used"], `${at}[${i}].used`), resets: text(r, "resets", at), whole: parse.int(r["whole"] ?? 100, `${at}[${i}].whole`, 1) };
+  });
+  const ask = parse.object(h["ask"], `${id}.ask`);
+  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end"], `${id}.ask`);
+  const status = h["status"] == null ? null : parse.object(h["status"], `${id}.status`);
+  const limits = h["limits"] == null ? null : parse.object(h["limits"], `${id}.limits`);
+  return {
+    id, label: parse.str(h["label"], `${id}.label`), command: parse.str(h["command"], `${id}.command`), places: list(h, "places", id), site: parse.str(h["site"], `${id}.site`),
+    signIn: parse.str(h["signIn"], `${id}.signIn`), env: list(h, "env", id), contextTokens: parse.int(h["contextTokens"], `${id}.contextTokens`, 1024),
+    models: parse.array(h["models"], `${id}.models`).map((m, i) => {
+      const at = `${id}.models[${i}]`;
+      const o = parse.object(m, at);
+      return { id: parse.str(o["id"], `${at}.id`), label: parse.str(o["label"], `${at}.label`) };
+    }),
+    status: status === null ? null : { argv: list(status, "argv", `${id}.status`), is: match(status["is"], `${id}.status.is`) },
+    ask: { argv: list(ask, "argv", id), model: list(ask, "model", id), read: list(ask, "read", id), noRead: list(ask, "noRead", id), mcp: list(ask, "mcp", id), end: list(ask, "end", id) },
+    events: parse.array(h["events"], `${id}.events`).map((e, i) => {
+      const at = `${id}.events[${i}]`;
+      const o = parse.object(e, at);
+      parse.knownKeys(o, ["is", "each", "eachIs", "text", "thinking", "read", "target", "error", "block", "limits"], at);
+      return { is: match(o["is"], at), each: text(o, "each", at), eachIs: match(o["eachIs"], at), text: text(o, "text", at), thinking: text(o, "thinking", at), read: text(o, "read", at),
+        target: list(o, "target", at), error: text(o, "error", at), block: o["block"] === true, limits: windows(o["limits"], `${at}.limits`) };
+    }),
+    limits: limits === null ? null : {
+      argv: list(limits, "argv", `${id}.limits`), send: parse.array(limits["send"] ?? [], `${id}.limits.send`), answer: match(limits["answer"], `${id}.limits.answer`),
+      windows: windows(limits["windows"], `${id}.limits.windows`),
+      lines: parse.array(limits["lines"] ?? [], `${id}.limits.lines`).map((l, i) => {
+        const o = parse.object(l, `${id}.limits.lines[${i}]`);
+        return { minutes: parse.int(o["minutes"], `${id}.limits.lines[${i}].minutes`, 1), match: new RegExp(parse.str(o["match"], `${id}.limits.lines[${i}].match`), "m") };
+      }),
+    },
+    noLimits: text(h, "noLimits", id),
+  };
+}
+
+/** @returns the tool a profile's baseUrl names, or null when it is a server */
+export function toolOf(baseUrl: string): string | null { return TOOL_URL.exec(baseUrl)?.[1] ?? null; }
+
+export class Assistants {
+  readonly all: ReadonlyMap<string, Assistant>;
+  readonly #env: exec.Env;
+  readonly #dir: string;
+  readonly #limits = new Map<string, Limits>();
+  readonly #asking = new Map<string, Promise<Limits | null>>();
+
+  /** @param o.dir where its empty working folder goes, under .cache */
+  constructor(o: { env: exec.Env; dir: string; file?: string }) {
+    this.all = readAssistants(o.file);
+    this.#env = o.env;
+    this.#dir = join(o.dir, "assistants");
+  }
+
+  /** @throws ParseError */
+  get(id: string): Assistant {
+    const found = this.all.get(id);
+    if (found === undefined) throw new ParseError(`no assistant named ${JSON.stringify(id.slice(0, 40))}`);
+    return found;
+  }
+
+  installed(id: string): boolean { return this.#find(this.get(id)) !== null; }
+
+  /** @returns what is installed, and whether each one is signed in where it can say so */
+  states(): Promise<AssistantState[]> {
+    return Promise.all([...this.all.values()].map(async (a) => {
+      const installed = this.#find(a) !== null;
+      return { id: a.id, label: a.label, site: a.site, signIn: a.signIn, installed, signedIn: installed ? await this.#signedIn(a) : null, models: a.models, takesMcp: a.ask.mcp.length > 0, noLimits: a.noLimits };
+    }));
+  }
+
+  /** @returns the last limits a tool reported in this session */
+  known(id: string): Limits | null { return this.#limits.get(id) ?? null; }
+
+  /** Ask a tool how much of its plan is used. It asks no model, so it costs nothing. @returns null when it does not say */
+  limits(id: string, refresh = false): Promise<Limits | null> {
+    const a = this.get(id);
+    const known = this.known(id);
+    if (a.limits === null || (known !== null && !refresh && Date.now() - known.at < LIMITS_TTL_MS)) return Promise.resolve(known);
+    let asking = this.#asking.get(id);
+    if (asking === undefined) {
+      asking = this.#readLimits(a, a.limits).catch((error: unknown) => {
+        if (error instanceof ModelUnavailableError) return null;
+        throw error;
+      }).finally(() => this.#asking.delete(id));
+      this.#asking.set(id, asking);
+    }
+    return asking;
+  }
+
+  /**
+   * Ask a tool, and pass its answer on as it is written.
+   * @returns the whole answer
+   * @throws ModelUnavailableError when it cannot run, is not signed in, is at its limit, or gives no answer
+   */
+  async ask(o: AskOptions): Promise<string> {
+    const a = this.get(o.id);
+    if (!ASSISTANT_MODEL.test(o.model)) throw new ParseError(`model name ${JSON.stringify(o.model.slice(0, 60))} is not allowed`);
+    const mcp = o.mcp && o.mcp.tools.length > 0 && a.ask.mcp.length > 0 ? o.mcp : null;
+    const fill = (args: readonly string[], values: Record<string, string>): string[] => args.map((arg) => arg.replace(/\{(model|file|tools)\}/g, (all, key: string) => values[key] ?? all));
+    const file = join(this.#dir, "mcp.json");
+    if (mcp !== null) writeAtomic(file, JSON.stringify({ mcpServers: mcp.servers }));
+    const args = [...a.ask.argv, ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...(o.readFrom ? a.ask.read : a.ask.noRead),
+      ...(mcp === null ? [] : fill(a.ask.mcp, { file, tools: mcp.tools.join(",") })), ...a.ask.end];
+    let [text, failure] = ["", ""];
+    const take = (event: unknown): void => {
+      for (const rule of a.events) {
+        if (!matches(event, rule.is)) continue;
+        for (const item of rule.each === null ? [event] : listOf(at(event, rule.each)).filter((i) => matches(i, rule.eachIs))) {
+          const say = (path: string | null, before: boolean): string => {
+            const value = path === null ? undefined : at(item, path);
+            return typeof value !== "string" || value === "" ? "" : `${rule.block && before ? "\n\n" : ""}${value}`;
+          };
+          const [words, thought] = [say(rule.text, text !== ""), say(rule.thinking, true)];
+          if (words !== "") {
+            text += words;
+            o.onText?.(words);
+          }
+          if (thought !== "") o.onThinking?.(thought);
+          if (rule.read !== null) o.onRead?.(String(at(item, rule.read) ?? "").slice(0, 60), String(rule.target.map((p) => at(item, p)).find((v) => typeof v === "string") ?? "").slice(0, 120));
+          if (rule.error !== null) failure = String(at(item, rule.error) ?? "it reported an error");
+          if (rule.limits.length > 0) this.#keep(a.id, rule.limits.flatMap((w) => windowOf(event, w) ?? []));
+        }
+      }
+    };
+    const lines = new Lines(take);
+    const r = await this.#run(a, args, { cwd: o.readFrom ?? this.#empty(), timeoutSec: o.timeoutSec, input: o.prompt, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
+    lines.end();
+    if (o.signal?.aborted) return text;
+    if (r.timedOut) throw new ModelUnavailableError(`${a.label} gave no answer in ${o.timeoutSec} s`);
+    if (failure !== "" || (!r.success && text.trim() === "")) {
+      const why = failure || r.stderr.trim().split("\n").slice(-3).join(" ") || `it ended with status ${r.exitCode}`;
+      throw new ModelUnavailableError(`${a.label} could not answer: ${redact(why).slice(0, 300)}`);
+    }
+    if (text.trim() === "") throw new ModelUnavailableError(`${a.label} gave an empty answer`);
+    return text;
+  }
+
+  async #signedIn(a: Assistant): Promise<boolean | null> {
+    if (a.status === null) return null;
+    try {
+      const r = await this.#run(a, a.status.argv, { cwd: this.#empty(), timeoutSec: SHORT_SEC });
+      // Only the yes or no is used: the answer may also hold the account's name.
+      return r.success && (Object.keys(a.status.is).length === 0 || matches(jsonIn(r.stdout), a.status.is));
+    } catch (error) {
+      if (error instanceof ModelUnavailableError) return null;
+      throw error;
+    }
+  }
+
+  async #readLimits(a: Assistant, rule: LimitsRule): Promise<Limits | null> {
+    const found: LimitWindow[] = [];
+    const answered = new AbortController();
+    const lines = new Lines((event) => {
+      if (rule.send.length === 0 || !matches(event, rule.answer)) return;
+      found.push(...rule.windows.flatMap((w) => windowOf(event, w) ?? []));
+      answered.abort(); // a tool that serves requests would wait for the next one
+    });
+    const r = await this.#run(a, rule.argv, { cwd: this.#empty(), timeoutSec: SHORT_SEC, onOutput: (chunk) => lines.feed(chunk), signal: answered.signal,
+      ...(rule.send.length === 0 ? {} : { input: rule.send.map((m) => `${JSON.stringify(m)}\n`).join(""), keepInputOpen: true }) });
+    for (const { minutes, match } of rule.lines) {
+      const [, used, resets] = match.exec(r.stdout.replaceAll("\r", "")) ?? [];
+      if (used !== undefined) found.push({ minutes, used: Math.min(100, Number(used)), resets: resets ?? null });
+    }
+    return this.#keep(a.id, found);
+  }
+
+  #keep(id: string, windows: LimitWindow[]): Limits | null {
+    if (windows.length === 0) return this.known(id);
+    // A reply may bring only one of the windows along: the others stay as they were.
+    const others = (this.known(id)?.windows ?? []).filter((w) => !windows.some((n) => n.minutes === w.minutes));
+    const limits = { windows: [...windows, ...others], at: Date.now() };
+    this.#limits.set(id, limits);
+    return limits;
+  }
+
+  // The one place a tool is started. The arguments come from assistants.json, never from a model or a page.
+  async #run(a: Assistant, args: readonly string[], { env = [], signal, ...rest }: RunOptions): Promise<exec.ExecResult> {
+    const cli = this.#find(a);
+    if (cli === null) throw new ModelUnavailableError(`${a.label} is not installed on this computer`);
+    const options: exec.ExecOptions = { ...rest, env: gateEnv(this.#env, [...PROXY_ENV, ...a.env, ...env]), maxOutput: MAX_OUTPUT, ...(signal ? { signal } : {}) };
+    try {
+      return await exec.run([cli, ...args], options);
+    } catch (error) {
+      if (error instanceof CommandNotFoundError || error instanceof UnsafeArgumentError) throw new ModelUnavailableError(`${a.label} could not be started: ${messageOf(error)}`);
+      throw error;
+    }
+  }
+
+  #find(a: Assistant): string | null {
+    const onPath = exec.resolveExecutable(a.command, { path: exec.envLookup(this.#env, "PATH"), pathext: exec.envLookup(this.#env, "PATHEXT") });
+    if (onPath !== null) return onPath;
+    const home = exec.envLookup(this.#env, "USERPROFILE") ?? exec.envLookup(this.#env, "HOME");
+    if (home === undefined) return null;
+    const names = exec.isWindows() ? [`${a.command}.exe`, `${a.command}.cmd`] : [a.command];
+    return a.places.flatMap((dir) => names.map((n) => join(home, dir, n))).find(isFile) ?? null;
+  }
+
+  #empty(): string {
+    const dir = join(this.#dir, "empty");
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+}
+
+/** Puts chunks of output together into lines, and reads each as JSON. Lines that are not JSON are ignored. */
+class Lines {
+  readonly #take: (event: unknown) => void;
+  #rest = "";
+
+  constructor(take: (event: unknown) => void) {
+    this.#take = take;
+  }
+
+  feed(chunk: string): void {
+    const lines = (this.#rest + chunk).split("\n");
+    this.#rest = lines.pop() ?? "";
+    if (this.#rest.length > MAX_LINE) this.#rest = "";
+    lines.forEach((l) => this.#line(l));
+  }
+
+  end(): void {
+    this.#line(this.#rest);
+    this.#rest = "";
+  }
+
+  #line(line: string): void {
+    const event = jsonIn(line);
+    if (event !== null) this.#take(event);
+  }
+}
+
+function jsonIn(text: string): Json | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @returns the value at a path such as "event.delta.text" */
+function at(value: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((v, key) => (isObject(v) && Object.hasOwn(v, key) ? v[key] : undefined), value);
+}
+
+function matches(value: unknown, wanted: Match): boolean { return Object.entries(wanted).every(([path, want]) => at(value, path) === want); }
+
+function listOf(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
+
+function windowOf(event: unknown, rule: WindowRule): LimitWindow | null {
+  const used = at(event, rule.used);
+  const minutes = typeof rule.minutes === "number" ? rule.minutes : at(event, rule.minutes);
+  if (typeof used !== "number" || !Number.isFinite(used) || typeof minutes !== "number") return null;
+  const resets = rule.resets === null ? null : at(event, rule.resets);
+  return { minutes, used: Math.max(0, Math.min(100, Math.round((100 * used) / rule.whole))), resets: typeof resets === "number" ? resets * 1000 : null };
+}

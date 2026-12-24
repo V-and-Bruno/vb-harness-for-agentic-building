@@ -1,0 +1,110 @@
+{
+  "name": "vb-harness-desktop",
+  "productName": "VB Harness",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VB Harness as a desktop app: the harness and its page in a window of its own.",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "V and Bruno LLC (https://vandbruno.net/)",
+  "homepage": "https://vb-harness.vandbruno.net/",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "npx --yes electron-builder@26.18.0 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  },
+  "build": {
+    "appId": "net.vandbruno.vb-harness",
+    "productName": "VB Harness",
+    "copyright": "Copyright 2026 V and Bruno LLC",
+    "asar": false,
+    "npmRebuild": false,
+    "directories": {
+      "output": "out"
+    },
+    "files": [
+      "main.mjs",
+      "server.mjs",
+      "icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../src",
+        "to": "src"
+      },
+      {
+        "from": "../prompts",
+        "to": "prompts"
+      },
+      {
+        "from": "../config.example.json",
+        "to": "config.example.json"
+      },
+      {
+        "from": "../assistants.json",
+        "to": "assistants.json"
+      },
+      {
+        "from": "../package.json",
+        "to": "package.json"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "LICENSE.txt"
+      },
+      {
+        "from": "../NOTICE",
+        "to": "NOTICE.txt"
+      }
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "icon": "icon.png",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "VB-Harness-Setup-${version}.${ext}",
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "artifactName": "VB-Harness-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Development",
+      "artifactName": "VB-Harness-${version}.${ext}"
+    }
+  }
+}

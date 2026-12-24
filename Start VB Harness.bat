@@ -3,10 +3,11 @@ rem SPDX-License-Identifier: LicenseRef-MITNC-1.0
 rem Copyright 2026 V and Bruno LLC
 rem
 rem Double-click this file to start VB Harness on Windows.
-rem It checks for Ruby 3.3+, Git and Node.js. For each one that is missing it says what it is for and,
+rem It checks for Node.js 22.18+ and Git. For each one that is missing it says what it is for and,
 rem only after you press Y, installs it with winget (the package manager built into Windows) from the
 rem official winget catalog. If that is not possible it opens the official download page instead.
-rem Then it runs: ruby exe\harness ui --open
+rem The first time it also gets the app window (Electron, from npm; about 120 MB) into the desktop folder.
+rem Then it opens VB Harness in its own window. If the window cannot be set up, it opens in the browser.
 rem It never asks for administrator rights itself; an installer may ask, and Windows shows you when it does.
 
 setlocal
@@ -18,10 +19,10 @@ echo   VB Harness
 echo   ==========
 echo.
 
-if not exist "exe\harness" goto :not_unzipped
+if not exist "src\cli\main.ts" goto :not_unzipped
 
 set "INSTALLED="
-set "RUBY_MISSING="
+set "NODE_MISSING="
 
 rem --- Git -----------------------------------------------------------------
 where git >nul 2>nul
@@ -32,39 +33,44 @@ call :offer "Git" "Git.Git" "https://git-scm.com/downloads/win"
 echo.
 :git_ok
 
-rem --- Node.js -------------------------------------------------------------
+rem --- Node.js 22.18 or newer ----------------------------------------------
 where node >nul 2>nul
+if errorlevel 1 goto :node_missing
+node -e "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)" >nul 2>nul
 if not errorlevel 1 goto :node_ok
-echo   Node.js is missing. It runs website projects (Astro, Next.js, Vite). You can skip it if you
-echo   only build other kinds of projects.
+echo   Your Node.js is older than 22.18, which VB Harness needs.
+goto :node_offer
+:node_missing
+echo   Node.js is missing. VB Harness runs on it, so it cannot start without it.
+:node_offer
+set "NODE_MISSING=1"
 call :offer "Node.js" "OpenJS.NodeJS.LTS" "https://nodejs.org/en/download"
+if not errorlevel 1 set "NODE_MISSING="
 echo.
 :node_ok
 
-rem --- Ruby 3.3 or newer ---------------------------------------------------
-where ruby >nul 2>nul
-if errorlevel 1 goto :ruby_missing
-ruby -e "exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new('3.3') ? 0 : 1)" >nul 2>nul
-if not errorlevel 1 goto :ruby_ok
-echo   Your Ruby is older than 3.3, which VB Harness needs.
-goto :ruby_offer
-:ruby_missing
-echo   Ruby is missing. VB Harness is written in Ruby, so it cannot start without it.
-:ruby_offer
-set "RUBY_MISSING=1"
-call :offer "Ruby 3.4" "RubyInstallerTeam.Ruby.3.4" "https://rubyinstaller.org/downloads/"
-if not errorlevel 1 set "RUBY_MISSING="
-echo.
-:ruby_ok
-
 if defined INSTALLED goto :restart
-if defined RUBY_MISSING goto :no_ruby
+if defined NODE_MISSING goto :no_node
 
-rem --- Start ---------------------------------------------------------------
-echo   Starting VB Harness. Your browser opens in a moment.
+rem --- The app window -------------------------------------------------------
+if exist "desktop\node_modules\electron\dist\electron.exe" goto :start
+echo   Getting the app window ready. This happens once and downloads about 120 MB.
+echo.
+call npm ci --prefix desktop --no-fund --no-audit
+if errorlevel 1 goto :browser
+node desktop\node_modules\electron\install.js
+if not exist "desktop\node_modules\electron\dist\electron.exe" goto :browser
+
+:start
+start "" "desktop\node_modules\electron\dist\electron.exe" desktop
+exit /b 0
+
+:browser
+echo.
+echo   The app window could not be set up, so VB Harness opens in your browser instead.
 echo   Keep this window open while you use it. Close it to stop VB Harness.
 echo.
-ruby exe\harness ui --open
+node src\cli\main.ts ui
 if errorlevel 1 goto :crashed
 exit /b 0
 
@@ -76,8 +82,8 @@ echo   double-click "Start VB Harness" there.
 goto :wait_and_fail
 
 :restart
-if defined RUBY_MISSING (
-  echo   Ruby 3.3 or newer is still missing; install it from https://rubyinstaller.org/downloads/
+if defined NODE_MISSING (
+  echo   Node.js 22.18 or newer is still missing; install it from https://nodejs.org/en/download
 )
 echo   Done installing. Close this window and double-click "Start VB Harness" again,
 echo   so Windows picks up the new tools.
@@ -85,10 +91,9 @@ echo.
 pause
 exit /b 0
 
-:no_ruby
-echo   VB Harness cannot start without Ruby 3.3 or newer.
-echo   Install Ruby from https://rubyinstaller.org/downloads/ - the recommended "Ruby+Devkit" or plain
-echo   "Ruby" x64 installer, version 3.3 or newer - then double-click "Start VB Harness" again.
+:no_node
+echo   VB Harness cannot start without Node.js 22.18 or newer.
+echo   Install it from https://nodejs.org/en/download then double-click "Start VB Harness" again.
 goto :wait_and_fail
 
 :crashed

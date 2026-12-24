@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import type { ToolDefinition } from "../agent/toolbox.ts";
+import { ModelUnavailableError, messageOf } from "../errors.ts";
+import { type McpClient, type McpTool, mcpDefinition, mcpName } from "../mcp.ts";
+import { type Json, isObject } from "../parse.ts";
+import type { Skill, Skills } from "../skills.ts";
+import { fence } from "../untrusted.ts";
+import type { ChatTools } from "./chat-tools.ts";
+import type { HelperAnswer, ReadStep } from "./chats.ts";
+import type { EventSink } from "./http.ts";
+import type { TextRequest } from "./requests.ts";
+
+/** Other models one reply may ask, and tool-server calls it may make: each costs time, and maybe the user's plan. */
+export const MAX_ASKS = 4;
+const MAX_MCP_CALLS = 12;
+const ANSWER_CHARS = 24_000;
+
+export interface Helper {
+  /** the profile's name, which a model uses to ask it */
+  name: string;
+  ask(question: string): Promise<string>;
+}
+
+export interface WorkbenchOptions {
+  reading: ChatTools | null;
+  mcp: readonly { client: McpClient; tools: readonly McpTool[] }[];
+  helpers: readonly Helper[];
+  skills: { store: Skills | null; on: readonly Skill[] };
+  events: EventSink;
+}
+
+/**
+ * Everything a chat reply can use besides the conversation: the project's files, the user's tool servers and skills, and
+ * other models. What comes back is fenced (I9), except a skill: the user chose those instructions.
+ */
+export class Workbench {
+  readonly steps: ReadStep[] = [];
+  readonly answers: HelperAnswer[] = [];
+  readonly definitions: ToolDefinition[];
+  readonly #o: WorkbenchOptions;
+  #asks = 0;
+  #mcpCalls = 0;
+
+  constructor(options: WorkbenchOptions) {
+    this.#o = options;
+    const { reading, mcp, helpers, skills } = options;
+    const tool = (name: string, description: string, properties: Json): ToolDefinition => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required: Object.keys(properties) } } });
+    this.definitions = [
+      ...(reading?.definitions ?? []),
+      ...(helpers.length === 0 ? [] : [tool("ask_model", "Ask another model for help with one part of the work. It does not see this conversation: put everything it needs in the question.",
+        { model: { type: "string", enum: helpers.map((h) => h.name) }, question: { type: "string" } })]),
+      ...(skills.on.length === 0 ? [] : [tool("use_skill", "Read the instructions of a skill the user turned on.", { name: { type: "string", enum: skills.on.map((s) => s.name) } })]),
+      ...mcp.flatMap(({ client, tools }) => tools.map((t) => mcpDefinition(client.server.name, t))),
+    ];
+  }
+
+  /** Whether another call may be made in this reply. */
+  get more(): boolean {
+    const { reading, helpers, mcp, skills } = this.#o;
+    return (reading?.more ?? false) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
+  }
+
+  /** Run the calls of one reply: other models at the same time, the rest in order. A bad call gets an error text. */
+  async run(calls: readonly { name: string; arguments: unknown }[]): Promise<string[]> {
+    const asked = calls.map((c) => {
+      const args = c.name === "ask_model" ? argsOf(c.arguments) : null;
+      return args === null ? null : this.#ask(String(args["model"] ?? ""), String(args["question"] ?? ""));
+    });
+    const out: string[] = [];
+    for (const [i, c] of calls.entries()) out.push(await (asked[i] ?? this.#call(c.name, c.arguments)));
+    return out;
+  }
+
+  /** The same for requests a model wrote in its text. @returns one message with every result */
+  async answer(requests: readonly TextRequest[]): Promise<string> {
+    const parts = await Promise.all(requests.map(async (r) => (r.kind === "ask" ? `Answer of ${r.name}:\n${await this.#ask(r.name, r.text)}` : this.#skill(r.name))));
+    return `${parts.join("\n\n")}\n\nGo on with your reply to the user. Do not repeat what you already wrote.`;
+  }
+
+  async #ask(name: string, question: string): Promise<string> {
+    const helper = this.#o.helpers.find((h) => h.name === name);
+    if (helper === undefined) return fence(`error: there is no model ${JSON.stringify(name.slice(0, 40))} to ask; there are ${this.#o.helpers.map((h) => h.name).join(", ") || "none"}`);
+    if (question.trim() === "") return fence("error: write the question");
+    if (this.#asks >= MAX_ASKS) return fence("error: no more questions to other models in this reply; go on with what you have");
+    const id = this.#asks;
+    this.#asks += 1;
+    const started = performance.now();
+    this.#o.events.event("helper", { id, model: name, question, state: "running" });
+    let entry: HelperAnswer;
+    try {
+      const answer = (await helper.ask(question)).trim().slice(0, ANSWER_CHARS);
+      entry = { model: name, question, answer, ok: true, ms: 0 };
+    } catch (error) {
+      if (!(error instanceof ModelUnavailableError)) throw error;
+      entry = { model: name, question, answer: messageOf(error), ok: false, ms: 0 };
+    }
+    entry.ms = Math.round(performance.now() - started);
+    this.answers[id] = entry;
+    this.#o.events.event("helper", { id, ...entry, state: entry.ok ? "done" : "failed" });
+    return fence(entry.ok ? entry.answer : `error: ${entry.answer}`);
+  }
+
+  async #call(name: string, raw: unknown): Promise<string> {
+    const args = argsOf(raw);
+    if (name === "ask_model") return fence("error: the arguments must be one JSON object");
+    if (name === "use_skill" && this.#o.skills.on.length > 0) return this.#skill(String(args?.["name"] ?? ""));
+    for (const { client, tools } of this.#o.mcp) {
+      const tool = tools.find((t) => mcpName(client.server.name, t.name) === name);
+      if (tool !== undefined) return this.#mcp(client, tool.name, args);
+    }
+    const { reading } = this.#o;
+    if (reading === null) return this.#step({ tool: name.slice(0, 40), target: "", ok: false }, `error: there is no tool ${JSON.stringify(name.slice(0, 40))} here`);
+    const out = await reading.call(name, raw);
+    const step = reading.steps.at(-1);
+    if (step !== undefined) this.#note(step);
+    return out;
+  }
+
+  async #mcp(client: McpClient, tool: string, args: Json | null): Promise<string> {
+    const step = { tool: "mcp", target: `${client.server.name}: ${tool}` };
+    if (args === null) return this.#step({ ...step, ok: false }, "error: the arguments must be one JSON object");
+    if (this.#mcpCalls >= MAX_MCP_CALLS) return this.#step({ ...step, ok: false }, "error: no more calls to tool servers in this reply");
+    this.#mcpCalls += 1;
+    try {
+      const { ok, text } = await client.call(tool, args);
+      return this.#step({ ...step, ok }, text);
+    } catch (error) {
+      if (!(error instanceof ModelUnavailableError)) throw error;
+      return this.#step({ ...step, ok: false }, `error: ${messageOf(error)}`);
+    }
+  }
+
+  #skill(name: string): string {
+    const text = this.#o.skills.on.some((s) => s.name === name) ? (this.#o.skills.store?.read(name) ?? null) : null;
+    if (text === null) return this.#step({ tool: "skill", target: name.slice(0, 64), ok: false }, `error: no skill ${JSON.stringify(name.slice(0, 40))} is on`);
+    this.#note({ tool: "skill", target: name, ok: true });
+    return `Skill ${name}, chosen by the user:\n${text}`;
+  }
+
+  #step(step: ReadStep, text: string): string {
+    this.#note(step);
+    return fence(text);
+  }
+
+  #note(step: ReadStep): void {
+    this.steps.push(step);
+    this.#o.events.event("read", step);
+  }
+}
+
+function argsOf(raw: unknown): Json | null {
+  if (isObject(raw)) return raw;
+  try {
+    const value: unknown = JSON.parse(typeof raw === "string" && raw !== "" ? raw : "{}");
+    return isObject(value) ? value : null;
+  } catch {
+    return null;
+  }
+}

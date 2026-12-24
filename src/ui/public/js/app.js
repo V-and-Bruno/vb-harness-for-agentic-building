@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import { REMOTE, app, banner, get, go, loadState, post, probed } from "./api.js";
+import { DEMO, isOver, latest, resultOf } from "./build.js";
+import { drawChat, drawHome, runDemo, streamOf } from "./chat.js";
+import { MOD, buildFrom, chooseProject, loadAbilities, loadDraft, pickModel, setMode, sync, toggleMode, wireComposer } from "./composer.js";
+import { $, button, confirmed, dialog, el, icon, menu, remember, remembered } from "./dom.js";
+import { loadLimits } from "./limits.js";
+import { closePanel, isEdited, isOpen, openPanel } from "./panel.js";
+import { loadProgress } from "./progress.js";
+import { addProject } from "./projects.js";
+import { TABS, drawSettings, syncLan } from "./settings.js";
+
+// Starts the page and moves between its views: the home page, a chat, Settings.
+
+const BUSY = ["starting", "planning", "running"];
+let settingsOpen = false;
+
+/** Every change of view goes through here. @returns false when the user stays with an unsaved edit */
+async function leave({ settings = false } = {}) {
+  if (!await closePanel()) return false;
+  settingsOpen = settings;
+  $("side-app").hidden = settings;
+  $("side-settings").hidden = !settings;
+  document.body.classList.remove("side-open");
+  return true;
+}
+
+async function openChat(id) {
+  const chat = await get(`/api/chats/${id}`);
+  if (!await leave()) return;
+  app.chat = chat;
+  loadDraft();
+  setMode(chat.messages.at(-1)?.role === "build" ? "build" : "chat");
+  drawChat();
+  drawTop();
+  await drawChats();
+}
+
+async function openHome() {
+  if (!await leave()) return;
+  await loadProgress();
+  app.chat = null;
+  loadDraft();
+  setMode("chat"); // nothing is changed until the user says Build
+  drawHome();
+  drawTop();
+  await drawChats();
+  $("input").focus();
+}
+
+async function openSettings(tab) {
+  if (!settingsOpen && !await leave({ settings: true })) return;
+  document.body.classList.remove("at-home");
+  $("composer").hidden = true;
+  drawTop();
+  await drawSettings(tab, closeSettings);
+}
+
+const closeSettings = () => app.chat ? openChat(app.chat.id) : openHome();
+
+/** The title row: which chat this is, how full it is, and what its build changed. */
+function drawTop() {
+  const chat = settingsOpen ? null : app.chat;
+  const project = chat?.messages.findLast((m) => m.role === "build")?.project;
+  $("crumb").hidden = !project;
+  $("crumb").textContent = project === DEMO ? "Demo" : project ?? "";
+  $("title").textContent = settingsOpen ? "Settings" : chat?.title ?? "";
+  $("chat-menu").hidden = chat === null;
+  document.title = chat ? `${chat.title} · VB Harness` : "VB Harness";
+  drawPanelButton(chat);
+  void loadAbilities();
+  void drawContext();
+}
+
+function drawPanelButton(chat) {
+  const card = chat && latest();
+  const result = card && resultOf(card);
+  $("open-panel").hidden = !card || !isOver(card) || isOpen(card) || !(REMOTE || result?.files.length > 0);
+  if ($("open-panel").hidden) return;
+  $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
+}
+
+// Shown only once it matters: the chat is filling the model's memory.
+async function drawContext() {
+  const { chat } = app;
+  const { used, total } = chat ? await get(`/api/context?${new URLSearchParams({ chat: chat.id, ...chat.model })}`).catch(() => ({})) : {};
+  const full = total ? Math.min(100, Math.round((100 * used) / total)) : 0;
+  $("context").hidden = full < 50 || settingsOpen || app.chat !== chat;
+  $("context").textContent = `Chat ${full}% full`;
+  $("context").title = "Click to shorten the older part, so the model keeps up";
+}
+
+const DAY = 86_400_000;
+const midnight = () => new Date().setHours(24, 0, 0, 0);
+function ageOf(updated) {
+  const days = Math.floor((midnight() - Date.parse(updated)) / DAY);
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days <= 7 ? "This week" : "Older";
+}
+
+/** "5m", "3h", "2d", "14 Mar": how long ago, in as little room as possible. */
+function shortAge(updated) {
+  const min = Math.max(0, Math.floor((Date.now() - Date.parse(updated)) / 60_000));
+  return min < 1 ? "now" : min < 60 ? `${min}m` : min < 1440 ? `${Math.floor(min / 60)}h` : min < 7 * 1440 ? `${Math.floor(min / 1440)}d` : new Date(updated).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+/** What the end of a chat's row says: its build's state while that matters, else its age. */
+function stateOf(chat) {
+  if (BUSY.includes(chat.runStatus) || streamOf(chat)) return el("span", { class: "state", title: "Working" }, el("span", { class: "spin" }));
+  if (chat.runStatus === "waiting") return el("span", { class: "state waiting", title: "Has a question for you" }, icon("question"), "Needs you");
+  return el("span", { class: "age", text: shortAge(chat.updated) });
+}
+
+async function drawChats() {
+  app.state.chats = await get("/api/chats").catch(() => app.state.chats);
+  const active = (c) => BUSY.includes(c.runStatus) || c.runStatus === "waiting";
+  const { chats } = app.state;
+  let group = null;
+  $("chat-list").replaceChildren(...[...chats.filter(active), ...chats.filter((c) => !active(c))].flatMap((c) => {
+    const heading = group === (group = active(c) ? "In progress" : ageOf(c.updated)) ? [] : [el("div", { class: "heading", text: group })];
+    return [...heading, el("button", { type: "button", class: "row-btn chat-row", title: c.title, "aria-current": c.id === app.chat?.id ? "true" : null, onclick: () => openChat(c.id) }, el("span", { class: "path", text: c.title }), stateOf(c))];
+  }));
+}
+
+function rename() {
+  const input = el("input", { class: "input", value: app.chat.title, "aria-label": "Title" });
+  const save = button("Rename", async () => {
+    app.chat = await post(`/api/chats/${app.chat.id}/rename`, { title: input.value });
+    box.close();
+    drawTop();
+    await drawChats();
+  }, { primary: true });
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") save.click(); });
+  const box = dialog("Rename the chat", input, [save]);
+  input.select();
+}
+
+const failed = (e) => dialog("That did not work", el("p", { text: e.message }));
+
+async function shorten() {
+  if (streamOf(app.chat)) return;
+  $("context").textContent = "Shortening…";
+  $("context").hidden = false;
+  try {
+    app.chat = await post(`/api/chats/${app.chat.id}/compact`);
+    drawChat();
+  } catch (e) {
+    failed(e);
+  }
+  await drawContext();
+}
+
+async function empty() {
+  if (!await confirmed("Empty this chat?", "All its messages are deleted. This cannot be undone.", "Empty", true)) return;
+  try {
+    await post(`/api/chats/${app.chat.id}/clear`);
+    await openChat(app.chat.id);
+  } catch (e) {
+    failed(e);
+  }
+}
+
+async function remove() {
+  if (!await confirmed("Delete this chat?", "Its messages are deleted. Code that a build made stays on its branch. This cannot be undone.", "Delete", true)) return;
+  try {
+    await post(`/api/chats/${app.chat.id}/delete`);
+    await openHome();
+  } catch (e) {
+    failed(e);
+  }
+}
+
+/** One box to go anywhere: chats, and what the app can do. */
+function finder() {
+  if (document.querySelector("dialog")) return;
+  const actions = [["New chat", "compose", openHome], ...(REMOTE ? [] : [["Add a project", "folderPlus", () => addProject()], ["New project", "plus", () => addProject("create")], ["Watch a demo", "play", runDemo],
+    ...TABS.map(([id, name, sign]) => [`Settings: ${name}`, sign, () => openSettings(id)])])];
+  const input = el("input", { placeholder: "Search chats and actions", "aria-label": "Search chats and actions", role: "combobox", "aria-expanded": "true", "aria-controls": "found", autocomplete: "off", spellcheck: "false" });
+  const list = el("div", { class: "found", role: "listbox", id: "found" });
+  let at = 0;
+  const all = () => [...list.querySelectorAll("button")];
+  const choose = (n) => {
+    at = (n + all().length) % Math.max(1, all().length);
+    all().forEach((b, i) => b.setAttribute("aria-selected", String(i === at)));
+    all()[at]?.scrollIntoView({ block: "nearest" });
+  };
+  const row = (text, sign, action, more) => el("button", { type: "button", role: "option", tabindex: "-1", onclick: () => {
+    box.close();
+    void Promise.resolve(action()).catch(failed);
+  } }, icon(sign), el("span", { class: "path", text }), more);
+  const draw = () => {
+    const find = input.value.trim().toLowerCase();
+    const has = (text) => text.toLowerCase().includes(find);
+    const chats = app.state.chats.filter((c) => has(c.title)).slice(0, find ? 30 : 6).map((c) => row(c.title, "chat", () => openChat(c.id), stateOf(c)));
+    const acts = actions.filter(([text]) => has(text)).map(([text, sign, action]) => row(text, sign, action));
+    list.replaceChildren(...(chats.length > 0 ? [el("div", { class: "heading", text: find ? "Chats" : "Recent chats" }), ...chats] : []), ...(acts.length > 0 ? [el("div", { class: "heading", text: "Actions" }), ...acts] : []),
+      ...(chats.length + acts.length === 0 ? [el("p", { class: "heading", text: "Nothing found." })] : []));
+    choose(0);
+    list.scrollTop = 0;
+  };
+  const box = el("dialog", { class: "finder", "aria-label": "Search" }, el("div", { class: "search" }, icon("search"), input, el("kbd", { text: "Esc" })), list);
+  input.addEventListener("input", draw);
+  input.addEventListener("keydown", (ev) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+    if (step) {
+      ev.preventDefault();
+      choose(at + step);
+    } else if (ev.key === "Enter" && !ev.isComposing) {
+      ev.preventDefault();
+      all()[at]?.click();
+    }
+  });
+  box.addEventListener("click", (ev) => { if (ev.target === box) box.close(); });
+  box.addEventListener("close", () => box.remove());
+  draw();
+  document.body.append(box);
+  box.showModal();
+}
+
+function shortcut(ev) {
+  const typing = /^(TEXTAREA|INPUT|SELECT)$/.test(ev.target.tagName);
+  const alt = ev.altKey && !ev.ctrlKey && !ev.metaKey;
+  const action = (ev.ctrlKey || ev.metaKey) && ev.code === "KeyK" ? finder : (ev.ctrlKey || ev.metaKey) && ev.code === "KeyB" ? toggleSide : alt && ev.code === "KeyN" ? openHome : alt && ev.code === "KeyS" ? () => settingsOpen ? closeSettings() : openSettings() :
+    alt && ev.code === "KeyM" ? toggleMode : !typing && ev.key === "/" ? () => $("input").focus() : ev.key === "Escape" && !document.querySelector("dialog") && !isEdited() ? (settingsOpen ? closeSettings : closePanel) : null;
+  if (action === null) return;
+  if (ev.key !== "Escape") ev.preventDefault();
+  void action();
+}
+
+function toggleSide() {
+  if (matchMedia("(max-width: 800px)").matches) return document.body.classList.toggle("side-open");
+  const off = document.body.classList.toggle("no-side");
+  remember("noSide", off ? "1" : "");
+}
+
+app.views = {
+  home: openHome, chat: openChat, settings: openSettings, panel: openPanel, chats: drawChats, title: drawTop, sync: () => {
+    sync();
+    void drawContext();
+  }, compact: shorten, clear: empty, build: buildFrom,
+  project: (name) => {
+    chooseProject(name);
+    if (app.chat === null && !settingsOpen) drawHome();
+  },
+  model: () => {
+    drawTop();
+    void probed().then(loadAbilities, () => {});
+  },
+};
+
+document.documentElement.classList.toggle("desktop", location.hash === "#desktop"); // the desktop app opens the page so
+const isMac = MOD === "Cmd";
+for (const b of document.querySelectorAll("[data-icon]")) b.prepend(icon(b.dataset.icon));
+for (const k of document.querySelectorAll("[data-key]")) k.textContent = isMac ? k.dataset.key.replace("Ctrl+", "⌘").replace("Alt+", "⌥") : k.dataset.key;
+document.body.classList.toggle("no-side", remembered("noSide") === "1");
+wireComposer();
+$("new-chat").addEventListener("click", openHome);
+$("find").addEventListener("click", finder);
+$("open-settings").addEventListener("click", () => openSettings());
+$("level").addEventListener("click", () => openSettings("progress"));
+for (const b of document.querySelectorAll(".side-toggle")) b.addEventListener("click", toggleSide);
+$("context").addEventListener("click", shorten);
+$("open-panel").addEventListener("click", () => openPanel(latest(), REMOTE ? "summary" : "changes"));
+$("view").addEventListener("scroll", () => document.querySelector(".main").classList.toggle("scrolled", $("view").scrollTop > 4), { passive: true });
+$("chat-menu").addEventListener("click", () => menu($("chat-menu"), [{ label: "Rename", icon: "edit", action: rename }, { label: "Hand over to another model", icon: "people", action: () => pickModel($("chat-menu")) }, { label: "Shorten older messages", icon: "shrink", action: shorten }, { line: true }, { label: "Empty", icon: "x", action: empty }, { label: "Delete", icon: "trash", danger: true, action: remove }]));
+document.addEventListener("keydown", shortcut);
+document.querySelector(".main").addEventListener("pointerdown", (ev) => { if (!ev.target.closest(".side-toggle")) document.body.classList.remove("side-open"); });
+setInterval(() => {
+  if (document.hidden) return;
+  void syncLan();
+  void loadLimits();
+}, 15_000);
+
+try {
+  await loadState();
+  await loadProgress();
+  await openHome();
+  void loadLimits();
+  void syncLan();
+} catch (e) {
+  banner(e.message, button("Reload", () => location.reload()));
+}

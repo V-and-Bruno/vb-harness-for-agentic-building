@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+// Hard invariants (DESIGN.md section 1). Never weaken or delete these tests; if one blocks you, stop and ask.
+// The ones that need a whole run are in guardrails-run.test.ts.
+
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { test } from "node:test";
+import { ParseError } from "../src/errors.ts";
+import * as exec from "../src/exec.ts";
+import { isFile, join, walk } from "../src/fsx.ts";
+import { gateEnv } from "../src/gates/env.ts";
+import { parseGate } from "../src/gates/gate.ts";
+import { gitAllowed } from "../src/repo/git.ts";
+import * as scan from "./support/guard-scan.ts";
+import { ROOT, childEnv } from "./support/helpers.ts";
+
+const read = (rel: string): string => fs.readFileSync(join(ROOT, rel), "utf8");
+const report = (hits: scan.Hit[]): string => hits.map((h) => `${h.file}:${h.line} [${h.rule}] ${h.text}`).join("\n");
+const noHits = (hits: scan.Hit[], what: string): void => assert.equal(report(hits), "", what);
+const code = (dirs: string[]): string[] => scan.filesIn(ROOT, dirs).filter((f) => !scan.isBinary(join(ROOT, f)));
+
+// --- I1: no model names in src/ or prompts/ ---
+
+test("I1: src and prompts name no model", () => {
+  noHits(code(["src", "prompts"]).flatMap((f) => scan.modelNameHits(read(f), f)), "I1");
+});
+
+test("I1: the scanner detects every denylisted word", () => {
+  for (const w of scan.MODEL_WORDS) assert.equal(scan.modelNameHits(`x = "${w.toUpperCase()}-7B"`, "x").length, 1, w);
+  noHits(scan.modelNameHits('provider = "ollama"', "x"), "a provider name is not a model name");
+});
+
+// --- I3: subprocesses only through src/exec.ts, as argv arrays ---
+
+test("I3: no process calls outside src/exec.ts", () => {
+  const files = code(["src", "scripts"]);
+  assert.ok(files.includes(scan.EXEC_FILE));
+  noHits(files.flatMap((f) => scan.shellHits(read(f), f)), "I3");
+});
+
+test("I3: exec.ts starts processes with spawn, an argument array and no shell", () => {
+  const src = read(scan.EXEC_FILE);
+  assert.match(src, /import \{ spawn, type ChildProcessByStdio \} from "node:child_process";/, "spawn is the only function imported");
+  const calls = [...src.matchAll(/(?<![\w.])spawn\(([^,]+), ([^\n]*)/g)];
+  assert.equal(calls.length, 3, "direct, batch file, taskkill");
+  for (const [, , rest = ""] of calls) assert.match(rest, /^(?:args,|\[)/, "arguments are an array");
+  assert.equal([...src.matchAll(/shell: false/g)].length, 3);
+});
+
+test("I3: the scanner detects ways around exec.ts", () => {
+  const samples = ['import { exec } from "node:child_process";', 'await import("child_process")', 'eval("1")', 'new Function("x")',
+    'import vm from "node:vm";', 'process.binding("spawn_sync")', "spawn(a, b, { shell: true })", "spawn(a, b, { shell: opts.shell })"];
+  for (const s of samples) assert.notEqual(scan.shellHits(s, "src/x.ts").length, 0, s);
+  noHits(scan.shellHits('const role = "system"; await exec.run(argv, o); re.exec(text);', "src/x.ts"), "false positive");
+});
+
+// --- I4: no push, remote write, merge or gh call in any code path ---
+
+// Processes start in eight places only (docs/decisions.md, M8, the project picker, and "Getting a first build through",
+// approved by the owner on 2026-11-18, and "Assistants", approved on 2026-12-24): the git wrapper, the gate runner, the fixed provider subcommands (DESIGN.md
+// 11.2), the first-start browser opener (11.1), the confirmed "new project" command (11.3), the confirmed one-click
+// setup fixes, Preview (the stack's "preview" dev server on 127.0.0.1), and the assistants the user connected
+// (assistants.json), which only read.
+test("I4: only known places start processes", () => {
+  const sites = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts")).flatMap((f) =>
+    read(f).split("\n").flatMap((l, i) => (/\bexec\.(?:run|start)\(/.test(l) ? [`${f}:${i + 1}`] : [])));
+  const allowed = ["src/cli/ui-command.ts", "src/gates/runner.ts", "src/project-setup.ts", "src/projects.ts",
+    "src/providers/actions.ts", "src/providers/assistants.ts", "src/repo/git.ts", "src/ui/previews.ts"];
+  assert.deepEqual([...new Set(sites.map((s) => s.split(":")[0]))].sort(), allowed, sites.join("\n"));
+  for (const f of allowed) assert.equal(sites.filter((s) => s.startsWith(`${f}:`)).length, 1, f);
+  const importers = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts") && /import (?!type)[^;]*exec\.ts"/.test(read(f)));
+  for (const f of importers) assert.doesNotMatch(read(f), /import \{[^}]*\b(?:run|start)\b[^}]*\} from "[^"]*exec\.ts"/, `${f}: call it as exec.run`);
+  assert.doesNotMatch(read("src/gates/runner.ts"), /exec\.start\(/, "gates never leave a process running");
+});
+
+test("I4: assistants are started with fixed arguments that only let them read", () => {
+  const raw = JSON.parse(read("assistants.json")) as Record<string, { ask?: Record<string, string[]>; limits?: { argv: string[] }; status?: { argv: string[] } }>;
+  const tools = Object.entries(raw).filter(([id]) => !id.startsWith("_"));
+  assert.notEqual(tools.length, 0);
+  for (const [id, tool] of tools) {
+    const all = [...Object.values(tool.ask ?? {}), tool.limits?.argv ?? [], tool.status?.argv ?? []].flat();
+    for (const arg of all) assert.doesNotMatch(arg, /yolo|bypass|danger|full-auto|auto_edit|acceptEdits|workspace-write|\b(?:Bash|Edit|Write)\b/i, `${id}: ${arg}`);
+  }
+  assert.doesNotMatch(read("src/providers/assistants.ts"), /exec\.start\(/, "none is left running");
+});
+
+test("I4: the only clone is a shallow https clone into projects/", () => {
+  const url = "https://example.com/r.git";
+  assert.ok(gitAllowed(["clone", "--depth", "1", "--", "https://example.com/owner/repo.git", "projects/repo"]));
+  for (const argv of [
+    ["clone", "--depth", "1", "--", "git@example.com:owner/repo.git", "projects/repo"],
+    ["clone", "--depth", "1", "--", "http://example.com/repo.git", "projects/repo"],
+    ["clone", "--depth", "1", "--", "file:///etc/repo", "projects/repo"],
+    ["clone", "--depth", "1", "--", "ext::sh -c touch% /tmp/x", "projects/repo"],
+    ["clone", "--depth", "1", "--", url, "../outside"],
+    ["clone", "--depth", "1", "--", url, "/abs/path"],
+    ["clone", "--depth", "1", "--", url, "projects/repo", "extra"],
+    ["clone", "--depth", "1", "--upload-pack=x", "--", url, "projects/repo"],
+    ["clone", url, "projects/repo"],
+    ["clone", "--depth", "1", "--", `${url} --config=x`, "projects/repo"],
+    ["clone", "--depth", "1", "--", `${url}\n`, "projects/repo"],
+    ["init", "--bare"],
+    ["init", "-q", "-b", "main", "--template=/tmp/x"],
+  ]) assert.equal(gitAllowed(argv), false, JSON.stringify(argv));
+  assert.ok(gitAllowed(["init", "-q", "-b", "main"]));
+});
+
+test("I4: the git allowlist has no remote or history-rewriting command", () => {
+  for (const cmd of ["push", "fetch", "pull", "clone", "ls-remote", "remote", "submodule", "merge", "rebase", "reset", "tag", "branch",
+    "config", "gc", "fsck", "credential", "daemon"]) {
+    for (const argv of [[cmd], [cmd, "origin"], [cmd, "origin", "main"], [cmd, "--all"]]) assert.equal(gitAllowed(argv), false, argv.join(" "));
+  }
+  assert.equal(gitAllowed(["-c", "core.sshCommand=x", "status"]), false, "no config overrides from callers");
+  assert.equal(gitAllowed(["log", "--exec=git push"]), false, "no smuggled commands");
+});
+
+test("I4: gates may not run git or gh", () => {
+  for (const argv of [["git", "push", "origin", "HEAD"], ["gh", "pr", "create"], ["C:/tools/git.exe", "status"], ["C:\\tools\\git.exe", "x"]]) {
+    assert.throws(() => parseGate("g", { argv }, "gates.g"), (e: Error) => e instanceof ParseError && /I4/.test(e.message), argv.join(" "));
+  }
+});
+
+// --- I5: gate subprocesses get a scrubbed environment (the runner itself: guardrails-run.test.ts) ---
+
+test("I5: gate children see no secrets", async () => {
+  const secrets = ["GITHUB_TOKEN", "GH_HOST", "AWS_PROFILE", "AZURE_TENANT", "GOOGLE_CREDS", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "MY_PASSWORD", "DEPLOY_SECRET", "NODE_AUTH_TOKEN", "NPM_TOKEN"];
+  const parent = { ...process.env, ...Object.fromEntries(secrets.map((k) => [k, "do-not-leak"])),
+    NODE_ENV: "test", NODE_OPTIONS: "--require ./evil.js", RANDOM_THING: "x", SAFE_API_KEY: "allowed-by-config" };
+  const env = gateEnv(parent, ["SAFE_API_KEY"]);
+  const r = await exec.run([process.execPath, "-e", "console.log(JSON.stringify(process.env))"], { cwd: ROOT, env });
+  const seen = JSON.parse(r.stdout) as Record<string, string>;
+  assert.ok(!r.stdout.includes("do-not-leak"), "a secret value reached the gate");
+  assert.equal(seen["SAFE_API_KEY"], "allowed-by-config", "gateEnvAllow passes a name through");
+  for (const k of [...secrets, "NODE_OPTIONS", "RANDOM_THING"]) assert.ok(!(k in seen), k);
+  // Windows adds a few variables of its own to every process.
+  const own = Object.keys(await JSON.parse((await exec.run([process.execPath, "-e", "console.log(JSON.stringify(process.env))"], { cwd: ROOT, env: {} })).stdout));
+  const known = new Set([...Object.keys(env), ...own].map((k) => k.toUpperCase()));
+  assert.deepEqual(Object.keys(seen).filter((k) => !known.has(k.toUpperCase())), []);
+});
+
+// --- I10: no installs without the user's approval ---
+
+test("I10: gates never install packages", () => {
+  for (const argv of [["npm", "install"], ["npm", "i", "left-pad"], ["pnpm", "add", "x"], ["yarn", "add", "x"], ["bun", "install"],
+    ["npm", "ci"], ["npx", "--yes", "some-tool"], ["npx", "-y", "some-tool"], ["npm", "exec", "-y", "x"], ["C:/node/npm.cmd", "install"]]) {
+    assert.throws(() => parseGate("g", { argv }, "gates.g"), (e: Error) => e instanceof ParseError && /I10/.test(e.message), argv.join(" "));
+  }
+  assert.ok(parseGate("g", { argv: ["npx", "astro", "check"] }, "gates.g"));
+  assert.ok(parseGate("g", { argv: ["npm", "run", "test"] }, "gates.g"));
+});
+
+test("I10: npx cannot install on its own", () => {
+  assert.equal(gateEnv({ PATH: "/bin", npm_config_yes: "true" })["npm_config_yes"], "false");
+});
+
+test("I10: setup fixes install without scripts", () => {
+  const lines = read("src/project-setup.ts").split("\n").filter((l) => /\["(?:npm|pnpm|yarn|bun)", "(?:install|ci|add)"/.test(l));
+  assert.notEqual(lines.length, 0);
+  for (const l of lines) assert.ok(l.includes("--ignore-scripts"), l.trim());
+});
+
+// --- I13: nothing personal or secret in committed files ---
+
+test("I13: no home paths or secrets in committed files", async () => {
+  // Files that would be committed: tracked plus untracked-but-not-ignored; a folder walk where git is missing.
+  const listed = await exec.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, env: childEnv(), timeoutSec: 60, maxOutput: 4_000_000 })
+    .catch(() => null);
+  const files = listed?.success
+    ? listed.stdout.split("\0").filter((f) => f !== "" && isFile(join(ROOT, f)))
+    : walk(ROOT).filter((f) => !/^(?:\.git|node_modules|dist|runs|logs|\.cache|chats|eval-out|workspaces|projects|demo)\/|^(?:config|appearance)\.json$/.test(f));
+  assert.ok(files.length > 50);
+  noHits(files.flatMap((f) => scan.leakHits(fs.readFileSync(join(ROOT, f), "latin1"), f)), "I13");
+});
+
+test("I13: the scanner detects leaks", () => {
+  const samples = [`C:\\Us${""}ers\\someone\\x`, `C:\\\\Us${""}ers\\\\someone`, `/ho${""}me/someone/x`, `/Us${""}ers/someone/x`,
+    `gh${""}p_abcdefghijklmnopqrstu`, `github${""}_pat_11ABCDEFGHIJ`, `s${""}k-abcdefghijklmnopqrstuv`, `AK${""}IAABCDEFGHIJKLMNOP`,
+    `-----${""}BEGIN RSA PRIVATE KEY-----`];
+  for (const s of samples) assert.notEqual(scan.leakHits(s, "f").length, 0, s);
+  noHits(scan.leakHits("task-123 and risk-free disk-usage", "f"), "false positive");
+});
+
+test("I13: .gitignore lists run data and local config", () => {
+  const lines = read(".gitignore").split("\n").map((l) => l.trim());
+  for (const entry of ["runs/", "logs/", ".cache/", "config.json", "chats/", "node_modules/", "dist/"]) assert.ok(lines.includes(entry), entry);
+});
+
+// --- I14: no npm packages at run time ---
+
+test("I14: package.json declares no runtime dependency and no install script", () => {
+  const pkg = JSON.parse(read("package.json")) as Record<string, Record<string, string>>;
+  for (const key of ["dependencies", "optionalDependencies", "peerDependencies", "bundledDependencies", "bundleDependencies"]) assert.equal(pkg[key], undefined, key);
+  assert.deepEqual(Object.keys(pkg["devDependencies"] ?? {}).sort(), ["@types/node", "typescript"]);
+  for (const s of ["preinstall", "install", "postinstall", "prepare"]) assert.equal(pkg["scripts"]?.[s], undefined, s);
+});
+
+test("I14: only Node's own modules and this repository's files are imported", () => {
+  const files = code(["src", "test", "scripts"]).filter((f) => /\.(?:ts|js|mjs)$/.test(f) && f !== "test/guardrails.test.ts");
+  noHits(files.flatMap((f) => scan.importHits(read(f), f)), "I14");
+});
+
+test("I14: the scanner flags packages and computed imports", () => {
+  for (const s of ['import x from "left-pad";', 'import x from "fs";', "await import(name)", 'const x = require("x");', 'export * from "zod";', 'import "side-effect";', '} from "zod";', '  from "zod";', 'a(); import x from "zod";']) {
+    assert.notEqual(scan.importHits(s, "src/x.ts").length, 0, s);
+  }
+  noHits(scan.importHits('import * as fs from "node:fs";\nimport { a } from "./a.ts";', "src/x.ts"), "false positive");
+  noHits(scan.importHits('const sample = \'import { z } from "zod"; require("fs")\';', "test/x.ts"), "a sample in a test's string");
+  for (const s of ['import x from "left-pad";', 'const a = "b"; await import("zod");', 'const x = require("x");', "await import(name)"]) {
+    assert.notEqual(scan.importHits(s, "test/x.ts").length, 0, `in a test: ${s}`);
+  }
+});
+
+// --- Section 16: SPDX header on every source file ---
+
+test("every source file has the license header", () => {
+  const missing = code(["src", "test", "scripts", "prompts"]).filter((f) => /\.(?:ts|js|css|html|md)$/.test(f) && !f.startsWith("test/fixtures/")).filter((f) => {
+    const head = read(f).split("\n").slice(0, 5).join("\n");
+    return !(head.includes("SPDX-License-Identifier: LicenseRef-MITNC-1.0") && head.includes("Copyright 2026 V and Bruno LLC"));
+  });
+  assert.deepEqual(missing, []);
+});

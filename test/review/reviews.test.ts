@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { compareGate } from "../../src/gates/baseline.ts";
+import { join } from "../../src/fsx.ts";
+import { intake } from "../../src/intake.ts";
+import type { Json } from "../../src/parse.ts";
+import { parsePlan } from "../../src/plan/plan.ts";
+import { RepoMap } from "../../src/repo/map.ts";
+import { renderReport } from "../../src/report/render.ts";
+import { loadRun } from "../../src/report/sources.ts";
+import { type ReviewRecord, Reviewer } from "../../src/review/reviewer.ts";
+import { type RunEvent, readEvents } from "../../src/state/events.ts";
+import { reasonText } from "../../src/state/reasons.ts";
+import { type ChatBody, type FakeLlm, type Reply, textOf } from "../support/fake-llm.ts";
+import { parallelTest as test, writeFiles } from "../support/helpers.ts";
+import { DONE, REVIEW_SETUP, claim, concede, confirmTest, discovery, json, verdict } from "../support/review-fixture.ts";
+import { PRICE, type Ran, type Script, TAX, lastOf, replace, runClient, stepOf, storeOf, systemOf, task, toolReply, withFixture, withRun } from "../support/run-fixture.ts";
+
+const T1 = task("T1", "Double the price", [PRICE]);
+const DOUBLE = replace(PRICE, "  return n;", "  return n * 2;");
+const ROUND = replace(PRICE, "  return n * 2;", "  return Math.round(n * 2 * 100) / 100;");
+const outcomes = (r: Ran): string[][] => r.tasks.map((t) => [t.id, t.status]);
+const reviewOf = (r: Ran): ReviewRecord => JSON.parse(fs.readFileSync(join(r.store.taskDir("T1"), "review.json"), "utf8")) as ReviewRecord;
+const claims = (list: ReviewRecord["findings"]): unknown[][] => list.map((c) => [c.id, c.reason]);
+
+// --- a claim that a test confirms ---
+
+const CONFIRM = "tests/harness-confirm-T1-C1.test.txt";
+const reviewed = (confirm: Reply): Script => ({
+  "T1 implement": DOUBLE, "T1R1 implement": ROUND, confirm, review: [discovery([claim(PRICE, 2, "Prices are not rounded to cents, so fractional amounts reach the page.", "return n * 2;")]), discovery([])],
+  verify: [DONE, json({ verdicts: [verdict(1, "return n * 2;")] })], challenge: [DONE, concede("price(0.333) returns 0.666, not 0.67.")] });
+
+test("a claim that a failing test confirms becomes a fix task with that test", () => withRun([T1], { ...REVIEW_SETUP, script: reviewed(confirmTest(CONFIRM, "expect_includes src/lib/price.ts Math.round\n")) }, async (r) => {
+  assert.deepEqual([outcomes(r), r.outcome.exitCode], [[["T1", "done"], ["T1R1", "done"]], 0]);
+  const log = (await r.git("log", "--format=%s", "main..HEAD")).trim().split("\n");
+  assert.equal(log[1], "T1: Double the price", "review does not hold back the task it reviewed");
+  assert.match(log[0] ?? "", /^fix: prices are not rounded/);
+  assert.equal(r.read(CONFIRM), "expect_includes src/lib/price.ts Math.round\n", "the test is committed with the fix");
+  assert.ok(r.read(PRICE).includes("Math.round"));
+  assert.deepEqual(reviewOf(r).findings.map((f) => [f.id, f.test]), [["C1", CONFIRM]]);
+  const plan = JSON.parse(fs.readFileSync(r.store.planPath, "utf8")) as { tasks: Json[] };
+  assert.deepEqual(plan.tasks.map((t) => t["id"]), ["T1", "T1R1"], "a resumed run knows the fix task");
+  assert.deepEqual(plan.tasks[1]?.["acceptance"], [{ kind: "test", path: CONFIRM, write: true, describe: "fails while the defect is present" }, { kind: "gate", gate: "typecheck" }]);
+  assert.ok(fs.existsSync(r.store.finalReviewPath));
+}));
+
+test("a test that cannot be written leaves a question and no task", () => withRun([T1], { ...REVIEW_SETUP, script: reviewed(json({ edits: [], tests: [], notes: "no runner for this" })) }, (r) => {
+  assert.deepEqual(outcomes(r), [["T1", "done"]]);
+  assert.deepEqual([reviewOf(r).findings, claims(reviewOf(r).questions)], [[], [["C1", "confirm.test_not_writable"]]]);
+}));
+
+// --- the check against the request ---
+
+const REQUEST = "Double the price and round it to cents.";
+const GAP = "tests/harness-confirm-T1-G1.test.txt";
+const item = (status: string, requirement = "Round to cents."): Json => ({ requirement, status, file: PRICE, why: "It returns n * 2 unrounded." });
+const checked = (items: Json[], check: (r: Ran) => void, { request = REQUEST, script = {}, tasks = [T1] }: { request?: string | null; script?: Script; tasks?: Json[] } = {}) => withRun(tasks,
+  { ...REVIEW_SETUP, ...(request === null ? {} : { request }), script: { "T1 implement": DOUBLE, "T1R1 implement": ROUND, request: json({ items }), confirm: confirmTest(GAP, "expect_includes src/lib/price.ts Math.round\n"), ...script } }, check);
+
+test("something the request asks for and the change leaves out is fixed, once a test shows it", async () => {
+  await checked([item("met", "Double the price."), item("missing")], (r) => {
+    assert.deepEqual(outcomes(r), [["T1", "done"], ["T1R1", "done"]]);
+    const [found] = reviewOf(r).findings;
+    assert.deepEqual([found?.id, found?.test, found?.reason, found?.file], ["G1", GAP, "request.gap", PRICE]);
+    assert.match(found?.problem ?? "", /^The request asks for this and the change does not do it: Round to cents\./);
+    assert.equal(r.asked("verify").length, 0, "a failing test is the proof, so the verifier is not asked");
+    assert.equal(r.asked("request").length, 2, "T1 and the final review; not the fix task");
+  });
+  await checked([item("missing")], (r) => {
+    assert.deepEqual(outcomes(r), [["T1", "done"]]);
+    assert.deepEqual([reviewOf(r).findings, claims(reviewOf(r).questions)], [[], [["G1", "confirm.test_passes"]]], "no failing test, no finding (I8)");
+  }, { script: { confirm: confirmTest(GAP, "expect_includes src/lib/price.ts return\n") } });
+});
+
+test("the request check makes no claims without gaps, and says when it could not run", async () => {
+  await checked([item("met"), item("elsewhere")], (r) => {
+    assert.deepEqual([...reviewOf(r).findings, ...reviewOf(r).questions], []);
+    assert.equal(r.asked("confirm").length, 0);
+  });
+  await checked([item("maybe")], (r) => {
+    assert.deepEqual(outcomes(r), [["T1", "done"]]);
+    assert.ok(reviewOf(r).failures.some((f) => f.startsWith("request-check: ")), JSON.stringify(reviewOf(r).failures));
+  });
+  await checked([item("missing")], (r) => assert.equal(r.asked("request").length, 0), { request: null });
+});
+
+test("the request check sees the request, its task and who owns the rest", () => checked([item("met")], (r) => {
+  assert.deepEqual(outcomes(r), [["T1", "done"], ["T2", "done"]]);
+  const prompts = r.asked("request").map(lastOf);
+  for (const part of [REQUEST, "T1: Double the price", `T2: Raise the tax (${TAX})`]) assert.ok(prompts[0]?.includes(part), part);
+  assert.ok(prompts[2]?.includes(REQUEST) && !prompts[2].includes("This change is one task"), "the final check holds the whole run to the whole request");
+}, { script: { "T2 implement": replace(TAX, "0.2", "0.25") }, tasks: [T1, task("T2", "Raise the tax", [TAX], { dependsOn: ["T1"] })] }));
+
+// --- replays of claims that were published as findings once and were wrong; none may become one ---
+
+const CARD = `import type { Plan, Billing } from "../types";
+import { ICONS } from "./icons";
+
+export function PricingCard({ plan, billing }: { plan: Plan; billing: Billing }) {
+  const { Icon, size } = ICONS[plan.icon];
+  return <p><Icon size={size} />{price.format(plan.prices[billing])}</p>;
+}
+`;
+const STEPS = `export function watch(steps: Element[], show: (i: number) => void) {
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) if (entry.isIntersecting) show(steps.indexOf(entry.target));
+  });
+  steps.forEach((s) => observer.observe(s));
+}
+`;
+const CACHE = `export async function page(db: Db, cache: Cache, slug: string) {
+  const version = await db.contentVersion(slug);
+  const key = \`\${slug}:\${version}\`;
+  return (await cache.get(key)) ?? render(slug);
+}
+`;
+const ICON_LINE = "const { Icon, size } = ICONS[plan.icon];";
+const PRICE_LINE = "return <p><Icon size={size} />{price.format(plan.prices[billing])}</p>;";
+const STEP_LINE = "for (const entry of entries) if (entry.isIntersecting) show(steps.indexOf(entry.target));";
+const CACHE_LINE = "return (await cache.get(key)) ?? render(slug);";
+const CLAIMS = [
+  claim("src/components/PricingCard.tsx", 5, "ICONS[plan.icon] is read without a check, so an unknown icon crashes the render.", ICON_LINE),
+  claim("src/components/PricingCard.tsx", 6, "plan.prices[billing] has no null check, so a missing price renders NaN.", PRICE_LINE),
+  claim("src/lib/steps.ts", 3, "show() runs only when a step enters, so the sequence never moves backward.", STEP_LINE),
+  claim("src/lib/cache.ts", 4, "A publish can be served stale from the cache after the content changes.", CACHE_LINE),
+];
+
+// The verifier fetches the card's type before judging, and the challenge fetches cache.ts before defending it.
+function replay(body: ChatBody): Reply {
+  const system = systemOf(body);
+  const all = body.messages.map(textOf).join("\n");
+  const tools = "tools" in body;
+  const fetched = body.messages.some((m) => m.role === "tool");
+  const step = stepOf(body);
+  if (step === "review") return discovery(system.startsWith("You are a careful") ? CLAIMS : []);
+  if (step === "verify") {
+    if (tools && all.includes("PricingCard") && !fetched) return toolReply("find_symbol", { name: "Plan" });
+    if (tools) return DONE;
+    return json({ verdicts: all.includes("PricingCard.tsx")
+      ? [verdict(1, ICON_LINE, { requires_type_violation: true, reason: "PlanIcon is a union of the ICONS keys" }), verdict(2, PRICE_LINE, { depends_on_unseen: true, unseen: "price.format" }), verdict(3, STEP_LINE)]
+      : [verdict(1, CACHE_LINE)] });
+  }
+  if (step === "challenge") {
+    const cache = all.includes("src/lib/cache.ts");
+    if (tools) return cache && !fetched ? toolReply("read_file", { path: "src/lib/cache.ts", start_line: 1, end_line: 5 }) : DONE;
+    return cache ? json({ defence: "The key includes the content version read on every request (line 3), so a stale copy cannot match.", defence_holds: true, concede_reason: "", unseen: "" })
+      : concede("Scrolling back up never calls show with an earlier index.");
+  }
+  if (step === "confirm") return confirmTest(/"path": "([^"]+)"/.exec(system)?.[1] ?? "", "expect_includes src/lib/steps.ts entry.isIntersecting\n");
+  throw new Error(`unexpected request: ${step}`);
+}
+
+const replayed = (o: { top?: Json; stack?: Json }, check: (r: { record: ReviewRecord; reasons: Record<string, string | null>; events: RunEvent[]; llm: FakeLlm; report: () => string; root: string; followUps: number }) => void) =>
+  withFixture({ ...REVIEW_SETUP, ...o, chat: replay }, async (f) => {
+    const store = storeOf(f, "replay");
+    const setup = await intake({ config: f.config, repo: f.repo, store, env: f.env, cacheDir: join(f.tmp, ".cache") });
+    const { worktree, stack, runner, baseline, events } = setup;
+    writeFiles(worktree.root, { "src/components/PricingCard.tsx": CARD, "src/lib/steps.ts": STEPS, "src/lib/cache.ts": CACHE });
+    const typecheck = compareGate(await runner.run(stack.gates.get("typecheck")!), baseline.get("typecheck"));
+    const reviewer = new Reviewer({ client: runClient(f.config, store), config: f.config, worktree, stack, runner, baseline, events, store, map: new RepoMap(worktree.root, { protectedPaths: stack.protectedPaths }), cacheDir: null });
+    const plan = { tasks: [task("T1", "Pricing", ["src/types.ts"])] };
+    await reviewer.review({ task: parsePlan(plan).tasks[0]!, diff: await worktree.patch(10), gates: [typecheck] });
+    const record = JSON.parse(fs.readFileSync(join(store.taskDir("T1"), "review.json"), "utf8")) as ReviewRecord;
+    fs.writeFileSync(store.planPath, JSON.stringify(plan));
+    store.writeRun({ status: "done" });
+    check({ record, events: readEvents(store.eventsPath), llm: f.llm, root: worktree.root, followUps: reviewer.takeFollowUps("T1").length, report: () => renderReport(loadRun(store)),
+      reasons: Object.fromEntries([...record.rejected, ...record.abstained, ...record.questions].map((c) => [c.id, c.reason])) });
+  });
+
+test("claims that were wrong before never become findings", () => replayed({}, ({ record, reasons, events, llm, root, followUps }) => {
+  assert.deepEqual([record.findings, followUps], [[], 0], "I8: nothing unconfirmed is a finding");
+  assert.deepEqual(reasons, { C1: "verify.requires_type_violation", C2: "verify.unseen_code", C3: "confirm.test_passes", C4: "challenge.defence_holds" });
+  assert.deepEqual(record.questions.map((q) => [q.id, q.outcome]), [["C3", "accept"]]);
+  assert.ok(!fs.readdirSync(join(root, "tests")).some((f) => f.startsWith("harness-confirm-")), "the confirming test is removed");
+  const verify = llm.chats.filter((b) => stepOf(b) === "verify");
+  assert.ok(verify.some((b) => b.messages.some((m) => /export (type PlanIcon|interface Plan)/.test(textOf(m)))), "the verifier saw the declared type");
+  assert.ok(!verify.some((b) => /severity|confidence/i.test(lastOf(b))), "verification never sees severity");
+  assert.equal(events.find((e) => e.stage === "review.judge" && e.reason === "verify.unseen_code")?.kind, "skipped");
+}));
+
+test("claims left when the verifier's budget is spent are recorded, not dropped", () => replayed({ top: { maxVerifierCalls: 1 } }, ({ record, reasons, events, report }) => {
+  assert.deepEqual([reasons["C3"], reasons["C4"], record.findings], ["verify.abstained", "verify.abstained", []]);
+  assert.match(events.find((e) => e.stage === "review.verify" && e.kind === "skipped")?.detail ?? "", /verifier budget \(maxVerifierCalls 1\) is spent; 1 claims left unverified/);
+  assert.match(report(), /Not verified \(T1, `src\/lib\/cache\.ts:4`, the run's verifier budget .*\): A publish can be served stale/);
+}));
+
+test("a stack's review notes reach the reviewer and the verifier", () => replayed({ stack: { reviewNotes: ["Astro escapes {expression} output; only set:html inserts raw HTML."] } }, ({ llm }) => {
+  for (const step of ["review", "verify"]) assert.ok(systemOf(llm.chats.find((b) => stepOf(b) === step)!).includes("- Astro escapes {expression} output; only set:html inserts raw HTML."), step);
+  assert.ok(reasonText("request.nothing_to_check") !== "");
+}));

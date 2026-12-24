@@ -3,10 +3,11 @@
 # Copyright 2026 V and Bruno LLC
 #
 # Double-click this file to start VB Harness on macOS.
-# It checks for Git, Node.js and Ruby 3.3+. For each one that is missing it says what it is for and,
-# only after you type y, installs it: Git with Apple's Command Line Tools, Node.js and Ruby with
+# It checks for Git and Node.js 22.18+. For each one that is missing it says what it is for and,
+# only after you type y, installs it: Git with Apple's Command Line Tools, Node.js with
 # Homebrew (https://brew.sh). If that is not possible it opens the official download page instead.
-# Then it runs: ruby exe/harness ui --open
+# The first time it also gets the app window (Electron, from npm; about 120 MB) into the desktop folder.
+# Then it opens VB Harness in its own window. If the window cannot be set up, it opens in the browser.
 # It never uses sudo itself; the Homebrew installer asks for your Mac password when it needs it.
 
 set -u
@@ -17,11 +18,10 @@ ask() { local answer; read -r -p "  $1 Type y for yes or n for no: " answer; [[ 
 open_page() { say "The official download page opens instead: $1"; open "$1"; }
 fail() { echo; say "$@"; echo; read -r -p "  Press Return to close this window. " _; exit 1; }
 
-# A new Terminal window may not know where Homebrew puts its tools. Homebrew's Ruby is listed last
-# so it comes first, ahead of the old Ruby that macOS ships.
+# A new Terminal window may not know where Homebrew puts its tools.
 use_brew_paths() {
   local dir rest
-  for dir in /usr/local/bin /opt/homebrew/bin /usr/local/opt/ruby/bin /opt/homebrew/opt/ruby/bin; do
+  for dir in /usr/local/bin /opt/homebrew/bin; do
     [[ -d $dir ]] || continue
     rest=":$PATH:"
     while [[ $rest == *":$dir:"* ]]; do
@@ -34,9 +34,9 @@ use_brew_paths() {
   export PATH
 }
 
-ruby_ok() {
-  command -v ruby >/dev/null &&
-    ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.3") ? 0 : 1)' 2>/dev/null
+node_ok() {
+  command -v node >/dev/null &&
+    node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' 2>/dev/null
 }
 
 # /usr/bin/git is only a placeholder until Apple's Command Line Tools are installed.
@@ -79,7 +79,7 @@ echo
 say "VB Harness" "=========="
 echo
 
-[[ -f exe/harness ]] || fail "This file has to run from the unzipped folder." \
+[[ -f src/cli/main.ts ]] || fail "This file has to run from the unzipped folder." \
   "Double-click the ZIP you downloaded, open the new folder and double-click \"Start VB Harness\" there."
 
 use_brew_paths
@@ -96,24 +96,29 @@ if ! git_ok; then
   echo
 fi
 
-if ! command -v node >/dev/null; then
-  say "Node.js is missing. It runs website projects (Astro, Next.js, Vite). You can skip it" \
-      "if you only build other kinds of projects."
+if ! node_ok; then
+  say "VB Harness runs on Node.js and needs version 22.18 or newer, which this Mac does not have yet."
   brew_install "Node.js" node "https://nodejs.org/en/download"
+  node_ok || fail "VB Harness cannot start without Node.js 22.18 or newer." \
+    "Install it from https://nodejs.org/en/download, then double-click \"Start VB Harness\" again."
   echo
 fi
 
-if ! ruby_ok; then
-  say "VB Harness is written in Ruby and needs version 3.3 or newer, which this Mac does not have yet."
-  brew_install "Ruby" ruby "https://www.ruby-lang.org/en/documentation/installation/"
-  ruby_ok || fail "VB Harness cannot start without Ruby 3.3 or newer." \
-    "Install it, then double-click \"Start VB Harness\" again."
+electron="desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+if [[ ! -x $electron ]]; then
+  say "Getting the app window ready. This happens once and downloads about 120 MB."
+  npm ci --prefix desktop --no-fund --no-audit && node desktop/node_modules/electron/install.js
   echo
 fi
+if [[ -x $electron ]]; then
+  nohup "$electron" desktop >/dev/null 2>&1 &
+  say "VB Harness opens in its own window. You can close this one."
+  exit 0
+fi
 
-say "Starting VB Harness. Your browser opens in a moment." \
+say "The app window could not be set up, so VB Harness opens in your browser instead." \
     "Keep this window open while you use it. Close it to stop VB Harness."
 echo
-ruby exe/harness ui --open ||
+node src/cli/main.ts ui ||
   fail "VB Harness stopped with an error; the message is above." \
     "If it says it cannot listen on port 4567, VB Harness is probably already open in another window."

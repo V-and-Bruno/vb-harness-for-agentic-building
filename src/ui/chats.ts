@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import { randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import { ConfigError, ParseError } from "../errors.ts";
+import { isDir, join, readJson, writeJson } from "../fsx.ts";
+import { isObject } from "../parse.ts";
+import { isoSeconds, localStamp } from "../text.ts";
+
+const ID = /^c\d{8}-\d{6}-[0-9a-f]{6}$/;
+const TITLE_MAX = 60;
+const MAX_TEXT = 200_000;
+const NEW_TITLE = "New chat";
+
+export interface ModelChoice { profile: string; model: string }
+export interface AttachedFile { kind: string; name: string; meta: string; content: string }
+/** What a reply looked up in the project. */
+export interface ReadStep { tool: string; target: string; ok: boolean }
+
+/** What another model answered when this reply asked it. */
+export interface HelperAnswer { model: string; question: string; answer: string; ok: boolean; ms: number }
+
+/** One message. Fields besides role and at depend on the role. */
+export interface Message {
+  /** "note" is a remark of the app, such as a model switch; "build" is a run started here */
+  role: "user" | "assistant" | "note" | "build";
+  at?: string;
+  content?: string;
+  mode?: "chat" | "build";
+  images?: string[];
+  files?: AttachedFile[];
+  /** the project the user let this message read */
+  reads?: string;
+  /** a linked design, read once and saved */
+  design?: string;
+  designError?: string;
+  thinking?: string;
+  thinkingMs?: number;
+  model?: string;
+  finish?: string;
+  /** asked again with thinking off */
+  retried?: boolean;
+  read?: ReadStep[];
+  helpers?: HelperAnswer[];
+  /** the skill the user named for this message */
+  skill?: string;
+  runId?: string;
+  project?: string;
+}
+
+export interface Chat {
+  id: string;
+  title: string;
+  model: ModelChoice | null;
+  messages: Message[];
+  /** the messages up to upTo, summarized */
+  summary: { upTo: number; text: string } | null;
+  created: string;
+  updated: string;
+}
+
+/** What the sidebar shows; run is the chat's latest build. */
+export interface ChatSummary { id: string; title: string; updated: string; run?: string }
+
+/** Chats, saved as chats/<id>.json (git-ignored, DESIGN.md 11.3). */
+export class Chats {
+  readonly #dir: string;
+  readonly #index = new Map<string, { sig: string; summary: ChatSummary | null }>();
+
+  constructor(dir: string) {
+    this.#dir = dir;
+  }
+
+  /** @returns newest first */
+  list(): ChatSummary[] {
+    const ids = isDir(this.#dir) ? fs.readdirSync(this.#dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)) : [];
+    return ids.flatMap((id) => this.summaryOf(id) ?? []).sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : b.id.localeCompare(a.id)));
+  }
+
+  /** @returns null for an unknown chat. Read again only when the file changed. */
+  summaryOf(id: string): ChatSummary | null {
+    if (!ID.test(id)) return null;
+    const stat = fs.statSync(this.#path(id), { throwIfNoEntry: false });
+    if (stat === undefined) {
+      this.#index.delete(id);
+      return null;
+    }
+    const sig = `${stat.mtimeMs} ${stat.size}`;
+    const known = this.#index.get(id);
+    if (known?.sig === sig) return known.summary;
+    const chat = this.#read(id);
+    const run = chat?.messages.findLast((m) => m.role === "build")?.runId;
+    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run }) };
+    this.#index.set(id, { sig, summary });
+    return summary;
+  }
+
+  create(model: ModelChoice | null = null): Chat {
+    const now = new Date();
+    const at = isoSeconds(now);
+    const chat: Chat = { id: `c${localStamp(now).compact}-${randomBytes(3).toString("hex")}`, title: NEW_TITLE, model, messages: [], summary: null, created: at, updated: at };
+    writeJson(this.#path(chat.id), chat);
+    return chat;
+  }
+
+  /** @throws ConfigError for an unknown or malformed id */
+  get(id: unknown): Chat {
+    const chat = typeof id === "string" && ID.test(id) ? this.#read(id) : null;
+    if (chat === null) throw new ConfigError(`no chat ${String(id).slice(0, 40)}`);
+    return chat;
+  }
+
+  /** Change a chat and save it. @throws ConfigError for an unknown id; what change throws, with nothing saved */
+  update(id: unknown, change: (chat: Chat) => void): Chat {
+    const chat = this.get(id);
+    change(chat);
+    chat.updated = isoSeconds(new Date());
+    writeJson(this.#path(chat.id), chat);
+    return chat;
+  }
+
+  /** Add a message; the first one names the chat. */
+  append(id: string, message: Message): Chat {
+    return this.update(id, (chat) => {
+      const m = { ...message, at: isoSeconds(new Date()) };
+      if (m.content !== undefined) m.content = m.content.slice(0, MAX_TEXT);
+      chat.messages.push(m);
+      if (chat.title === NEW_TITLE && m.role === "user") {
+        const first = oneLine(m.content) || (m.files?.[0]?.name ?? (m.images ? "Picture" : NEW_TITLE));
+        chat.title = first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX)}…` : first;
+      }
+    });
+  }
+
+  /** @throws ParseError */
+  rename(id: string, title: unknown): Chat {
+    const text = oneLine(title);
+    if (text === "" || text.length > TITLE_MAX * 2) throw new ParseError(`a title of 1-${TITLE_MAX * 2} characters`);
+    return this.update(id, (c) => { c.title = text; });
+  }
+
+  /** Forget the messages; the title and model stay. */
+  clear(id: string): Chat {
+    return this.update(id, (c) => { [c.messages, c.summary] = [[], null]; });
+  }
+
+  delete(id: string): void {
+    fs.rmSync(this.#path(this.get(id).id));
+  }
+
+  #path(id: string): string { return join(this.#dir, `${id}.json`); }
+
+  #read(id: string): Chat | null {
+    try {
+      const data = readJson(this.#path(id));
+      return isObject(data) && data["id"] === id && Array.isArray(data["messages"]) ? (data as unknown as Chat) : null; // written by this class
+    } catch {
+      return null;
+    }
+  }
+}
+
+function oneLine(text: unknown): string {
+  return typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
+}
