@@ -12,6 +12,7 @@ Questions: {"text": "...", "blocking": true}
 Rules:
 - A task creates, modifies or deletes at most {{maxFiles}} files. Prefer one component, function or page per task.
 - A file a task creates must be short enough to write in one reply: at most about {{maxCreateLines}} lines. Split a bigger module into several files and tasks.
+- When the home page is still a starter page with placeholder words, build the request in that page ("modify") instead of adding a second page: one task that fills the whole page, since its check fails while any placeholder is left. Replace every placeholder, remove a section the request has nothing for, and keep its classes and its design files as they are unless the request asks for another design.
 - To remove a file, list it under "delete" of the task that removes it; it counts as one of the task's files. Never list a file to delete under "modify" or "create".
 - Every task creates, modifies or deletes at least one file. Do not plan tasks that only inspect, analyse or verify: put the files to look at under "read" of the task that makes the change.
 - A test the task writes ({"kind": "test", "write": true}) counts as one of its files; give its exact path, a test file such as tests/<name>.test.ts, never the file under test.

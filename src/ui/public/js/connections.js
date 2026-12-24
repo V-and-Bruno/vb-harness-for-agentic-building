@@ -70,6 +70,9 @@ export async function toolsTab(again) {
     await again();
   };
   return [
+    el("h3", { text: "Writing" }), el("section", { class: "item" },
+      setting("Suggest what comes next", c.canSuggest ? "Grey words appear while you write; press Tab to take them. Only a model on this computer makes them, never an assistant or an online one." : "Needs a model that runs on this computer. Open Models to add one.",
+        c.canSuggest && toggle("Suggest what comes next", c.chat.suggest, (suggest) => save({ chat: { suggest } })))),
     el("h3", { text: "Long chats" }), el("section", { class: "item" },
       setting("Shorten by itself", "The older part becomes a summary, so the model keeps up. You can always do it by hand with /compact.", toggle("Shorten by itself", c.chat.autoCompact, (autoCompact) => save({ chat: { autoCompact } }))),
       c.chat.autoCompact && setting("When", "How full the model's memory may get first.", dropdown("When to shorten", [50, 60, 70, 80, 90, 95].map((n) => [n, `At ${n}%`]), c.chat.compactAt, (compactAt) => save({ chat: { compactAt } })))),

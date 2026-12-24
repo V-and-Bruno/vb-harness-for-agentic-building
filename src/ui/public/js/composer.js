@@ -5,6 +5,7 @@ import { REMOTE, app, assistantNames, get, go, loadState, post } from "./api.js"
 import { drawChat, streamOf, streamReply } from "./chat.js";
 import { $, button, el, icon, menu, remember, remembered } from "./dom.js";
 import { limitBars } from "./limits.js";
+import { dropGuess, guess, hasGuess, takeGuess } from "./suggest.js";
 import { MAX_FILES, MAX_PICTURES, readDocument, shrink } from "./files.js";
 import { addProject, applyFix, preview } from "./projects.js";
 
@@ -215,6 +216,7 @@ export function pickModel(anchor = $("model")) {
 
 export async function send() {
   if ($("send").disabled || !$("stop").hidden) return;
+  dropGuess();
   const text = input().value;
   const command = /^\/(compact|clear)$/.exec(text.trim())?.[1];
   if (command && app.chat) {
@@ -271,9 +273,15 @@ export async function stop() {
 }
 
 export function loadDraft(text = remembered(draftKey())) {
+  dropGuess();
   input().value = text;
   say(null);
 }
+
+/** What a message in the box is for, to guess the rest of it. */
+const about = () => ({ mode, chat: app.chat?.id ?? "", model: modelChoice() });
+/** Guess the next message of this chat, when its reply is there and nothing is written yet. */
+export const guessNext = () => { if (input().value === "" && document.activeElement === input() && app.chat) guess(about); };
 
 /** Put a text in the box, ready to build. */
 export function buildFrom(text) {
@@ -335,7 +343,16 @@ export function wireComposer() {
   });
   input().addEventListener("input", () => {
     remember(draftKey(), input().value);
+    guess(about);
     say(null);
+  });
+  for (const off of ["blur", "pointerdown"]) input().addEventListener(off, dropGuess);
+  input().addEventListener("keydown", (ev) => {
+    if (ev.key === "Tab" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.isComposing && takeGuess()) ev.preventDefault();
+    else if (ev.key === "Escape" && hasGuess()) {
+      ev.stopPropagation();
+      dropGuess();
+    } else if (/^(Arrow|Home|End|Page)/.test(ev.key)) dropGuess();
   });
   input().addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter" || ev.isComposing || !(ev.ctrlKey || ev.metaKey || (enterSends() && !ev.shiftKey && !ev.altKey))) return;

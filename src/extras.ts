@@ -12,6 +12,8 @@ export interface ChatSettings {
   autoCompact: boolean;
   /** percent of the model's memory the chat may fill first */
   compactAt: number;
+  /** guess what the user writes next, with a model on this computer only */
+  suggest: boolean;
 }
 
 /** A tool server (Model Context Protocol) the user added. */
@@ -40,10 +42,10 @@ export const SERVER_NAME = /^[a-z][a-z0-9-]{0,30}$/;
 /** @throws ParseError */
 export function parseChatSettings(raw: unknown): ChatSettings {
   const h = parse.object(raw, "chat");
-  parse.knownKeys(h, ["autoCompact", "compactAt"], "chat");
+  parse.knownKeys(h, ["autoCompact", "compactAt", "suggest"], "chat");
   const compactAt = parse.int(parse.field(h, "compactAt", 80), "chat.compactAt", 30);
   if (compactAt > 95) throw new ParseError("chat.compactAt: expected a percentage from 30 to 95");
-  return { autoCompact: parse.bool(parse.field(h, "autoCompact", true), "chat.autoCompact"), compactAt };
+  return { autoCompact: parse.bool(parse.field(h, "autoCompact", true), "chat.autoCompact"), compactAt, suggest: parse.bool(parse.field(h, "suggest", false), "chat.suggest") };
 }
 
 /** @throws ParseError */

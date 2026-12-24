@@ -98,6 +98,9 @@ export class Builds {
     return true;
   }
 
+  /** whether any build runs now */
+  get isBusy(): boolean { return [...this.#jobs.values()].some((j) => j.running); }
+
   isRunning(id: string): boolean { return this.#jobs.get(id)?.running === true; }
 
   /** A note to a running agent-mode run, or the answer to its question. @returns the note's number */

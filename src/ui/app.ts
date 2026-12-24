@@ -3,13 +3,14 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Changes } from "../changes.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { DEMO_REQUEST, demoEnv, runDemo } from "../demo.ts";
 import { checkSetup, isReady } from "../doctor.ts";
 import { ConfigError, GitError, ModelUnavailableError, ParseError, PathError, messageOf } from "../errors.ts";
 import { type Env, envLookup, resolveExecutable } from "../exec.ts";
-import { absolute, dirname, isDir, isFile, join, realpath } from "../fsx.ts";
+import { absolute, dirname, isDir, isFile, join, realpath, slash } from "../fsx.ts";
 import { gateEnv } from "../gates/env.ts";
 import type { Stack } from "../gates/gate.ts";
 import { reattach } from "../intake.ts";
@@ -36,6 +37,7 @@ import { mirror } from "../repo/mirror.ts";
 import { isProtected } from "../repo/paths.ts";
 import { topLevel } from "../repo/worktree.ts";
 import { Skills, skillStates } from "../skills.ts";
+import { Notepad } from "../taskmaster.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
@@ -43,12 +45,15 @@ import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
 import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
+import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
 import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
 import { Previews } from "./previews.ts";
 import { PUBLIC_DIR, page } from "./server.ts";
 
 const SCRIPT = "text/javascript; charset=utf-8";
+// What other sessions start to reach Taskmaster.
+const PROGRAM = slash(fileURLToPath(new URL("../cli/main.ts", import.meta.url)));
 const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json", txt: "text/plain; charset=utf-8" };
 const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|png|webmanifest|txt)$/;
 const MODEL_ID = /^[\w.:/@-]{1,200}$/;
@@ -73,7 +78,7 @@ export interface AppOptions {
 }
 
 /** What needs a valid config: all of it is replaced when the config changes. */
-interface Loaded { config: Config; projects: Projects; conversation: Conversation; probe: Probe }
+interface Loaded { config: Config; projects: Projects; conversation: Conversation; probe: Probe; suggestions: Suggestions }
 type Handler = (request: Request, args: string[]) => Promise<Reply> | Reply;
 
 /**
@@ -90,6 +95,7 @@ export class App {
   readonly #assistants: Assistants;
   readonly #skills: Skills;
   readonly #progress: ProgressBook;
+  readonly #notepad: Notepad;
   readonly #builds: Builds;
   /** the demo has its own folder and config, so the user's config and runs are never touched */
   readonly #demos: Builds;
@@ -116,6 +122,8 @@ export class App {
     ["GET", /^\/api\/streams\/([0-9a-f]{16})$/, (_, [id = ""]) => streamReply(async (events) =>
       this.#loaded === null ? events.event("error", { error: "no model is set up" }) : this.#loaded.conversation.run(id, events))],
     ["POST", /^\/api\/streams\/([0-9a-f]{16})\/stop$/, (_, [id = ""]) => jsonReply({ stopped: this.#loaded?.conversation.stop(id) ?? false })],
+
+    ["POST", /^\/api\/suggest$/, async (r) => jsonReply({ text: await this.#suggest(bodyOf(r)) })],
 
     ["GET", /^\/api\/runs\/([\w-]+)\/events$/, (r, [id = ""]) => streamReply((events) => this.#buildsOf(id).events(id, Number(/^\d{1,9}$/.exec(r.query["after"] ?? "")?.[0] ?? 0), events))],
     ["GET", /^\/api\/runs\/([\w-]+)\/report$/, (_, [id = ""]) => textReply(this.#buildsOf(id).report(id), "text/markdown; charset=utf-8")],
@@ -153,6 +161,12 @@ export class App {
     ["GET", /^\/api\/connections$/, () => jsonReply(this.#connections())],
     ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
     ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
+    ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
+    ["POST", /^\/api\/taskmaster$/, (r) => jsonReply({ version: this.#notepad.save(bodyOf(r)["text"], bodyOf(r)["version"]) })],
+    ["POST", /^\/api\/taskmaster\/([0-9a-f]{12})\/(approve|decline)$/, (r, [id = "", answer]) => {
+      this.#notepad.answer(id, answer === "approve", String(bodyOf(r)["seen"] ?? ""));
+      return jsonReply({ ok: true });
+    }],
     ["GET", /^\/api\/progress$/, () => jsonReply(this.#progressNow())],
     ["GET", /^\/api\/settings$/, () => jsonReply(this.#settings())],
     ["POST", /^\/api\/settings$/, (r) => this.#saveSettings(bodyOf(r))],
@@ -180,6 +194,7 @@ export class App {
     this.#http = new Gateway(options.http ?? new Http(), this.#assistants);
     this.#skills = new Skills(this.#home, options.env);
     this.#progress = new ProgressBook(this.#home);
+    this.#notepad = new Notepad(this.#home);
     this.#chats = new Chats(join(this.#home, "chats"));
     const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
     this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });
@@ -233,7 +248,7 @@ export class App {
   }
 
   async #state(): Promise<Json> {
-    return { configured: this.#loaded !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
+    return { configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }
@@ -278,6 +293,7 @@ export class App {
   }
 
   async #chatAction(id: string, action: string | undefined, data: Json): Promise<Reply> {
+    this.#loaded?.suggestions.stop();
     if (action === "delete" || action === "clear") {
       const run = this.#chats.summaryOf(id)?.run;
       if (run !== undefined && this.#buildsOf(run).isGoing(run)) return errorReply(409, `this chat's build is still going: stop it first, then ${action} the chat`);
@@ -335,6 +351,13 @@ export class App {
     const skill = named !== undefined && this.#skills.read(named) !== null ? { skill: named } : {};
     this.#chats.append(id, { role: "user", content: text, mode: "chat", ...skill, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}), ...(reads === null ? {} : { reads }), ...design });
     return jsonReply({ stream: conversation.prepare(id) });
+  }
+
+  // Never while a build runs: a guess must not slow down the model that is working.
+  async #suggest(data: Json): Promise<string> {
+    if (this.#loaded === null || this.#builds.isBusy) return "";
+    const id = String(data["chat"] ?? "");
+    return this.#loaded.suggestions.next(String(data["text"] ?? "").slice(-4000), id === "" ? null : this.#chats.get(id), this.#modelChoice(data["model"]), data["mode"] === "build");
   }
 
   async #usage(query: Request["query"]): Promise<{ used: number; total: number | null }> {
@@ -638,7 +661,7 @@ export class App {
 
   #connections(): Json {
     const { config } = this.#ready();
-    return { chat: config.chat, helpers: config.helpers, profiles: [...config.profiles.values()].map((p) => ({ name: p.name, model: this.#nameOf({ profile: p.name, model: p.model }), assistant: toolOf(p.baseUrl) !== null })),
+    return { chat: config.chat, canSuggest: this.#ready().suggestions.model(null) !== null, helpers: config.helpers, profiles: [...config.profiles.values()].map((p) => ({ name: p.name, model: this.#nameOf({ profile: p.name, model: p.model }), assistant: toolOf(p.baseUrl) !== null })),
       skills: skillStates(this.#skills, config.skills), skillsFolder: join(this.#home, "skills"),
       servers: [...config.mcp.values()].map((s) => ({ ...s, keySet: s.keyEnv === null ? null : Boolean(this.#o.env[s.keyEnv]) })) };
   }
@@ -714,7 +737,7 @@ export class App {
       if (realpath(await topLevel(path, git)) !== root) throw new ConfigError(`${name}: not the top folder of a git repository`);
       return ChatTools.open({ root, stack: projects.stackFor(path), settings: config.agent, git, room });
     } });
-    this.#loaded = { config, probe, projects, conversation };
+    this.#loaded = { config, probe, projects, conversation, suggestions: new Suggestions({ config, probe, stream: new Stream(env) }) };
   }
 
   #ready(): Loaded {

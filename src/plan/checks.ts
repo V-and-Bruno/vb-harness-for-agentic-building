@@ -3,10 +3,11 @@
 
 import * as fs from "node:fs";
 import { ParseError, PathError, TaskTooLargeError } from "../errors.ts";
-import { isDir, isFile } from "../fsx.ts";
+import { isDir, isFile, join, readTextOrNull } from "../fsx.ts";
 import type { GateResult } from "../gates/runner.ts";
 import type { Stack } from "../gates/gate.ts";
 import { PROTECTED, normalizePath, normalizedOrNull, resolveInWorktree } from "../repo/paths.ts";
+import { isUntouched } from "../starter.ts";
 import { clip } from "../text.ts";
 import { requiredSections } from "../task/gather.ts";
 import { fence } from "../untrusted.ts";
@@ -43,7 +44,7 @@ export interface CheckOptions {
 
 /** Check a plan against the worktree (DESIGN.md 5.3). @returns empty when the plan passes */
 export function checkPlan(plan: Plan, o: CheckOptions): Issue[] {
-  const issues = [...cycle(plan), ...(o.request ? uncovered(plan, o.request, o) : [])];
+  const issues = [...cycle(plan), ...besideStarter(plan, o.root), ...(o.request ? uncovered(plan, o.request, o) : [])];
   for (const task of plan.tasks) {
     const issue = (reason: string, message: string): Issue => ({ task: task.id, reason, message: `${task.id}${message}` });
     const bad = checkPaths(plan, task, o, issue);
@@ -61,6 +62,15 @@ export function checkPlan(plan: Plan, o: CheckOptions): Issue[] {
     if (o.budget != null && bad.length === 0) issues.push(...checkSize(task, o.budget, o));
   }
   return issues;
+}
+
+// A new website is one empty page, ready to be filled in. A field run wrote its page into a folder beside it: every check
+// passed, and the user opened a website of sample words.
+function besideStarter(plan: Plan, root: string): Issue[] {
+  const all = plan.tasks.flatMap(changes);
+  const page = all.find((p) => /\.html?$/i.test(p));
+  if (page === undefined || all.includes("index.html") || !isUntouched(readTextOrNull(join(root, "index.html")) ?? "")) return [];
+  return [{ task: null, reason: "plan.beside_home_page", message: `index.html is the home page and still has only sample words, but the plan writes ${page} instead. Use one task that modifies index.html and fills in the whole page there, and create no other page` }];
 }
 
 /** @returns the per-task gates that run a task's tests */

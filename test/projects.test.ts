@@ -5,12 +5,15 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { loadConfig } from "../src/config.ts";
 import { type Check, checkSetup } from "../src/doctor.ts";
+import * as exec from "../src/exec.ts";
 import type { Env } from "../src/exec.ts";
 import { delimiter } from "node:path";
 import { join, realpath } from "../src/fsx.ts";
+import { suggestStack } from "../src/gates/suggest.ts";
 import type { HttpLike } from "../src/model/http.ts";
 import type { Json } from "../src/parse.ts";
 import { Projects } from "../src/projects.ts";
+import { SAMPLE_WORDS, starterFiles } from "../src/starter.ts";
 import { FakeLlm } from "./support/fake-llm.ts";
 import { NODE, git, makeRepo, parallelTest as test, withDir, writeFiles } from "./support/helpers.ts";
 import { FILES } from "./support/run-fixture.ts";
@@ -96,6 +99,38 @@ test("a blank project is ready to build in, and a plain folder can become one", 
   for (const p of [".env", ".env.*", "!.env.example", "*.pem", "*.key", ".DS_Store"]) assert.ok(ignored.includes(p), p);
   const s = await projects.status(projects.link(plain, true).path);
   assert.deepEqual([s.error, s.preview], [null, true], "the dev script turns the preview on");
+}));
+
+test("a new website starts with a finished design that a small model can fill in", () => {
+  const { "index.html": page = "", "style.css": style = "" } = starterFiles("quick-site");
+  assert.ok(Buffer.byteLength(page) < 4096, "small enough to be sent back whole (rewriteMaxBytes)");
+  assert.ok(page.includes("<title>Quick Site</title>") && !page.includes("NAME"));
+  const classes = new Set([...page.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(" ")));
+  for (const c of classes) assert.ok(style.includes(`.${c}`), `the design knows .${c}`);
+  const looks = /Looks: ([^.]+)\./.exec(page)![1]!.split(", ");
+  assert.ok(looks.length >= 5);
+  for (const look of looks.filter((l) => l !== "warm")) assert.ok(style.includes(`[data-look="${look}"]`), look);
+  assert.match(style, /prefers-reduced-motion: reduce/);
+  assert.doesNotMatch(page + style, /https?:|url\(/, "it needs nothing from the internet");
+  assert.doesNotMatch(page + style, /SPDX|Copyright/, "the page belongs to its maker");
+});
+
+test("a new website's check fails while sample words are left on a page that was started", () => withDir(async (dir) => {
+  const files = starterFiles("site");
+  writeFiles(dir, files);
+  const check = async (page: string): Promise<string | null> => {
+    fs.writeFileSync(join(dir, "index.html"), page);
+    const r = await exec.run([NODE, "check-page.mjs"], { cwd: dir, env: { ...process.env } as exec.Env, timeoutSec: 20 });
+    return r.success ? null : r.stdout;
+  };
+  const page = files["index.html"]!;
+  for (const words of SAMPLE_WORDS) assert.ok(page.includes(words), words);
+  assert.equal(await check(page), null, "nobody has touched it yet");
+  assert.match((await check(page.replace("A short, bold", "Fresh, warm")))!, /^index\.html:\d+: sample words are still there: "A few words/);
+  const done = SAMPLE_WORDS.reduce((text, words) => text.replaceAll(words, "Real"), page);
+  assert.equal(await check(done), null);
+  assert.equal(await check(done.replace("Real", "10 am to 10 pm, $100")), null, "real times and prices are not sample words");
+  assert.deepEqual(suggestStack(dir)?.stack.protectedPaths.includes("check-page.mjs"), true, "a build cannot change its own check");
 }));
 
 // A user pointed the harness at a project no stack matches and got "no configured stack matches".

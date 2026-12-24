@@ -34,7 +34,7 @@ export function buildCard(runId, project, request) {
   let card = cards.get(runId);
   if (card === undefined) {
     const part = (cls) => el("div", { class: cls });
-    card = { runId, project, request, run: {}, events: [], seq: 0, source: null, lost: false, demo: project === DEMO,
+    card = { runId, project, request, run: {}, events: [], seq: 0, source: null, lost: false, demo: project === DEMO, rows: {},
       parts: { head: part("head row"), progress: el("div", { class: "progress" }, el("i")), tasks: part("tasks"), ask: part("ask"), results: part("results"), next: part("next"), earned: part("earned"), stamp: part("stamped"), more: el("details", { class: "more" }, el("summary", {}, icon("right"), "Details"), part("inside")) } };
     card.node = el("section", { class: "build", "aria-label": "Build" }, Object.values(card.parts));
     cards.set(runId, card);
@@ -159,14 +159,20 @@ function draw(card) {
   parts.progress.hidden = !running || all.length === 0;
   parts.progress.firstChild.style.width = `${all.length === 0 ? 0 : Math.max(3, (100 * done) / all.length)}%`;
 
-  redraw(parts.tasks, [all, [...facts.tasks], running], () => all.map((task) => {
+  // A row is drawn again only when it changes itself: its points pop in once, and its spinner turns on.
+  const rows = all.map((task) => {
     const t = facts.tasks.get(task.id);
     const now = t?.state === "running" && running;
-    return el("div", { class: "task", "data-state": now ? "now" : t?.state === "running" ? "waiting" : t?.state ?? "waiting" },
+    const row = card.rows[task.id] ??= el("div", { class: "task" });
+    row.dataset.state = now ? "now" : t?.state === "running" ? "waiting" : t?.state ?? "waiting";
+    const points = t?.state === "done" && !card.demo && isOn() && POINTS.part + (t.fixed ? 0 : POINTS.firstTry);
+    redraw(row, [task.title, t?.state, t?.why, now, points], () => [
       signOf(t?.state, now),
       el("span", { class: "words" }, task.title, ["blocked", "skipped"].includes(t?.state) && el("span", { class: "why", text: t.why ?? (t.state === "blocked" ? "could not be finished" : "skipped") })),
-      t?.state === "done" && !card.demo && isOn() && el("span", { class: "got", title: t.fixed ? "Passed your checks" : "Passed your checks at the first try", text: `+${POINTS.part + (t.fixed ? 0 : POINTS.firstTry)}` }));
-  }));
+      points && el("span", { class: "got", title: t.fixed ? "Passed your checks" : "Passed your checks at the first try", text: `+${points}`, onanimationend: (ev) => ev.target.classList.add("settled") })]);
+    return row;
+  });
+  redraw(parts.tasks, all.map((task) => task.id), () => rows);
 
   const question = running ? run.agentQuestion : null;
   redraw(parts.ask, [waiting ? run.questions : null, question, running && run.mode === "agent"], () =>

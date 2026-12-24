@@ -3,7 +3,7 @@
 
 import { REMOTE, app, assistantNames, get, go, loadState, post, probed } from "./api.js";
 import { buildCard } from "./build.js";
-import { handOver, loadDraft, lookAtProject, nameOf, others, say } from "./composer.js";
+import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } from "./composer.js";
 import { $, alive, announce, button, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
@@ -170,7 +170,7 @@ export function streamReply(id, chat, again) {
     paint();
     node.append(...[after(text, true)].filter(Boolean));
     announce("The reply is finished.");
-    void end();
+    void end().then(guessNext);
   });
   on("error", (d) => {
     const why = d.error ?? "The connection was lost.";

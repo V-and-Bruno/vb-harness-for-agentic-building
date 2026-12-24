@@ -50,7 +50,7 @@ export function suggestStack(root: string, windows = process.platform === "win32
     label: parts.map((p) => p.label).join(" and "),
     stack: {
       framework: { name: first.label }, dependencyDirs: parts.flatMap((p) => p.dirs ?? []), gates,
-      alwaysGates: Object.keys(gates).filter((n) => gates[n]?.when !== "integration"), protectedPaths: PROTECTED, ...(preview ? { preview } : {}),
+      alwaysGates: Object.keys(gates).filter((n) => gates[n]?.when !== "integration"), protectedPaths: [...PROTECTED, ...(isFile(join(root, "check-page.mjs")) ? ["check-page.mjs"] : [])], ...(preview ? { preview } : {}),
     },
   };
 }

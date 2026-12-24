@@ -9,6 +9,7 @@ import type { Json } from "../../src/parse.ts";
 import { type CheckOptions, type Issue, checkPlan, namedPaths, testGates, unavailableGates } from "../../src/plan/checks.ts";
 import { acceptanceLine, acceptanceTests, deletable, dependants, linkDependencies, ordered, parsePlan, planJson, writable } from "../../src/plan/plan.ts";
 import { renderPrompt } from "../../src/prompts.ts";
+import { starterFiles } from "../../src/starter.ts";
 import { withDir, writeFiles } from "../support/helpers.ts";
 
 const task = (id: string, over: Json = {}): Json => ({ id, title: `Task ${id}`, intent: "Do it.", files: { modify: ["src/a.ts"] }, dependsOn: [], acceptance: [{ kind: "gate", gate: "typecheck" }], ...over });
@@ -34,6 +35,15 @@ test("a good plan passes; a task must change something, but not too much", () =>
   assert.deepEqual([many.reason, many.message], ["plan.too_many_files", "T3 creates, modifies or deletes 4 files; the limit is 3 per task. Split it into smaller tasks"]);
   const big = only([task("T3", { files: { modify: ["src/big.ts"] } })], { budget: 2000 });
   assert.match(big.message, /^split T3: its files need ~\d+ tokens, the budget is 2000$/);
+}));
+
+test("a new website's own page is filled in, not left empty beside another one", () => withDir((root) => {
+  writeFiles(root, starterFiles("bakery"));
+  const find = (files: Json): string[] => checkPlan(parsePlan({ tasks: [task("T1", { files })] }), { root, maxFiles: 3, protectedPaths: [], gates: ["typecheck"] }).map((i) => i.reason);
+  assert.deepEqual(find({ create: ["bakery/index.html", "bakery/style.css"] }), ["plan.beside_home_page"]);
+  assert.deepEqual([find({ modify: ["index.html"] }), find({ modify: ["index.html"], create: ["menu.html"] }), find({ create: ["tool.js"] })], [[], [], []]);
+  writeFiles(root, { "index.html": "<h1>Morning Crumb</h1>" });
+  assert.deepEqual(find({ create: ["menu.html"] }), [], "the home page is written: more pages are fine");
 }));
 
 test("a test the task writes is one of its files", () => withChecks((find, only) => {

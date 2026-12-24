@@ -20,7 +20,7 @@ test("--version and --help answer whatever follows them", async () => {
     const [code, out] = await cli(args);
     assert.equal(code, 0);
     assert.ok(out.startsWith("Usage: harness"));
-    assert.match(out, /^ {4}run {6}plan and build a request in a repository$/m);
+    assert.match(out, /^ {4}run {8}plan and build a request in a repository$/m);
     assert.ok(out.includes("Documentation: https://vb-harness.vandbruno.net"));
   }
   const [code, out] = await cli(["run", "--help"]);

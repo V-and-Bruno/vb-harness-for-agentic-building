@@ -11,15 +11,19 @@ import { closePanel, isEdited, isOpen, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
 import { addProject } from "./projects.js";
 import { TABS, drawSettings, syncLan } from "./settings.js";
+import { drawTaskmaster, loadTaskmaster } from "./taskmaster.js";
 
 // Starts the page and moves between its views: the home page, a chat, Settings.
 
 const BUSY = ["starting", "planning", "running"];
 let settingsOpen = false;
+let padOpen = false;
 
 /** Every change of view goes through here. @returns false when the user stays with an unsaved edit */
-async function leave({ settings = false } = {}) {
+async function leave({ settings = false, notepad = false } = {}) {
   if (!await closePanel()) return false;
+  padOpen = notepad;
+  $("open-taskmaster").toggleAttribute("aria-current", notepad);
   settingsOpen = settings;
   $("side-app").hidden = settings;
   $("side-settings").hidden = !settings;
@@ -58,6 +62,15 @@ async function openSettings(tab) {
   await drawSettings(tab, closeSettings);
 }
 
+async function openTaskmaster() {
+  if (!await leave({ notepad: true })) return;
+  document.body.classList.remove("at-home");
+  $("composer").hidden = true;
+  app.chat = null;
+  drawTop();
+  await Promise.all([drawTaskmaster(), drawChats()]);
+}
+
 const closeSettings = () => app.chat ? openChat(app.chat.id) : openHome();
 
 /** The title row: which chat this is, how full it is, and what its build changed. */
@@ -66,7 +79,7 @@ function drawTop() {
   const project = chat?.messages.findLast((m) => m.role === "build")?.project;
   $("crumb").hidden = !project;
   $("crumb").textContent = project === DEMO ? "Demo" : project ?? "";
-  $("title").textContent = settingsOpen ? "Settings" : chat?.title ?? "";
+  $("title").textContent = settingsOpen ? "Settings" : padOpen ? "Taskmaster" : chat?.title ?? "";
   $("chat-menu").hidden = chat === null;
   document.title = chat ? `${chat.title} · VB Harness` : "VB Harness";
   drawPanelButton(chat);
@@ -177,7 +190,7 @@ async function remove() {
 /** One box to go anywhere: chats, and what the app can do. */
 function finder() {
   if (document.querySelector("dialog")) return;
-  const actions = [["New chat", "compose", openHome], ...(REMOTE ? [] : [["Add a project", "folderPlus", () => addProject()], ["New project", "plus", () => addProject("create")], ["Watch a demo", "play", runDemo],
+  const actions = [["New chat", "compose", openHome], ...(REMOTE ? [] : [["Add a project", "folderPlus", () => addProject()], ["New project", "plus", () => addProject("create")], ["Watch a demo", "play", runDemo], ["Taskmaster", "checks", openTaskmaster],
     ...TABS.map(([id, name, sign]) => [`Settings: ${name}`, sign, () => openSettings(id)])])];
   const input = el("input", { placeholder: "Search chats and actions", "aria-label": "Search chats and actions", role: "combobox", "aria-expanded": "true", "aria-controls": "found", autocomplete: "off", spellcheck: "false" });
   const list = el("div", { class: "found", role: "listbox", id: "found" });
@@ -260,6 +273,8 @@ document.body.classList.toggle("no-side", remembered("noSide") === "1");
 wireComposer();
 $("new-chat").addEventListener("click", openHome);
 $("find").addEventListener("click", finder);
+$("open-taskmaster").hidden = REMOTE;
+$("open-taskmaster").addEventListener("click", openTaskmaster);
 $("open-settings").addEventListener("click", () => openSettings());
 $("level").addEventListener("click", () => openSettings("progress"));
 for (const b of document.querySelectorAll(".side-toggle")) b.addEventListener("click", toggleSide);
@@ -274,12 +289,14 @@ setInterval(() => {
   void syncLan();
   void loadLimits();
 }, 15_000);
+setInterval(() => { if (!document.hidden) void loadTaskmaster(); }, 4000);
 
 try {
   await loadState();
   await loadProgress();
   await openHome();
   void loadLimits();
+  void loadTaskmaster();
   void syncLan();
 } catch (e) {
   banner(e.message, button("Reload", () => location.reload()));
