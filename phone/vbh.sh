@@ -92,7 +92,7 @@ start_model() {
   say "Starting ${file##*/}. This can take a minute."
   # Its name in the app: the file's name, in characters every part of the harness accepts.
   local name
-  name=$(basename "$file" .gguf | tr -c 'A-Za-z0-9._\n-' '-')
+  name=$(basename "$file" .gguf | tr -cs 'A-Za-z0-9._\n-' '-' | sed 's/-*$//')
   llama-server -m "$file" -a "$name" --host 127.0.0.1 --port 8080 -c "${VBH_CONTEXT:-16384}" -np 1 -t "${VBH_THREADS:-$(fast_cores)}" --jinja >"$log" 2>&1 </dev/null &
   server=$!
   local _
