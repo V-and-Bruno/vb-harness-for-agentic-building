@@ -5,7 +5,7 @@
 VB Harness is a free desktop app. It works with a model on your own computer, or with a Claude, GPT, Gemini or OpenCode
 plan you already have.
 
-![A finished build: the parts ticked off and the VBH stamp in the chat, and beside it every changed line](docs/media/app-changes.png)
+[![Video: one click on Start, one sentence typed, the app builds a bakery page in checked parts, shows the changed lines and previews the page (sample data)](docs/media/intro-preview.webp)](docs/media/intro.mp4)
 
 **Start here:** [download VB Harness](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/archive/refs/heads/main.zip),
 unzip it and double-click **Start VB Harness**. It asks before it installs anything that is missing, then opens the app.
@@ -220,6 +220,8 @@ before it continues. You can uninstall Ruby if nothing else needs it.
 Double-click **Start VB Harness**, or run `harness` to use it in the browser at `http://127.0.0.1:4567/`. The app opens on
 the text box. The first time, it asks you to choose a model.
 
+[![Video: the welcome screen, one click on Start, then the demo build running to the end (sample data)](docs/media/first-run-preview.webp)](docs/media/first-run.mp4)
+
 ![The start page: "What should we build?", your progress, and the text box with Chat and Build, and the model](docs/media/app-home.png)
 
 **The screen has three parts.** On the left, your chats, with a mark on
@@ -232,6 +234,8 @@ it wider; **×** closes it.
 If exactly one model is running when you first open the app, it is connected for you. **Settings → Models** lists what
 runs on this computer. **Use** picks a model; the harness then finds out what it can
 do and shows it in one line, for example "48K context · JSON mode: yes · tools: yes · thinking can be turned off".
+
+![The welcome screen: one Start button, and the model it will use](docs/media/app-welcome.png)
 
 - **LM Studio:** **Start** starts its server, **Load a downloaded model** loads one (after unloading the others, so
   two models never fill your memory at once), and **Free the memory** unloads everything.
@@ -289,6 +293,8 @@ button for the next step:
 - **Run checks** runs your project's checks again, over everything, including what you edited.
 - **Summary** is the [report](#understanding-a-run).
 
+![A finished build: the parts ticked off and the VBH stamp in the chat, and beside it every changed line](docs/media/app-changes.png)
+
 All of this happens in the build's separate copy. Your project has none of it until you add it: **Keep changes**
 shows the one command that does (`git merge harness/RUN_ID`), ready to copy. The harness never merges for you. If you
 don't want the result, there is nothing to undo.
@@ -318,6 +324,8 @@ tools, says which are installed and signed in, and connects one with a click.
 | GPT | [Codex CLI](https://developers.openai.com/codex/cli) | `codex login` | 5 hours and 7 days |
 | Gemini | [Gemini CLI](https://geminicli.com/docs/get-started/installation/) | `gemini` | no: the tool does not report them |
 | OpenCode | [OpenCode](https://opencode.ai/docs/) | `opencode auth login` | no: only on its website |
+
+[![Video: a question in a chat, two other AIs asked for help, the chat handed over to Claude, and the 5-hour and 7-day limits (sample data)](docs/media/recording-preview.webp)](docs/media/recording.mp4)
 
 ![Settings, Assistants: how much of the 5-hour and 7-day limits is used, the model, and who may ask it (sample data)](docs/media/app-assistants.png)
 
