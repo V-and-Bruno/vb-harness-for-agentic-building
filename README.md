@@ -1,57 +1,25 @@
 # VB Harness
 
-**Proof-first coding with local models.** Models write code; your project's own checks decide whether it
-survives.
+**Say what you want. An AI model builds it in small parts, and your project's own checks decide what is kept.**
 
-VB Harness is an engineering harness that makes local coding agents accountable for their changes. It doesn't try to
-make the model smarter: it breaks your request into small tasks, has the model write each one in an isolated copy,
-and keeps a change only when your type check, lint, build and tests pass and an independent review can't prove it
-wrong.
+VB Harness is a free desktop app. It works with a model on your own computer, or with a Claude, GPT, Gemini or OpenCode
+plan you already have.
 
-![VB Harness: a finished build in the chat, and beside it the changed lines of each file, with buttons to edit the files, run the checks again and keep the result](docs/media/app-changes.png)
+[![Video: one click on Start, one sentence typed, the app builds a bakery page in checked parts, shows the changed lines and previews the page (sample data)](docs/media/intro-preview.webp)](docs/media/intro.mp4)
 
-- **Your checks decide, not the model.** Every change runs your type check, lint, build and tests. A change that
-  breaks one goes back to the model with the exact errors, and only a green change is committed.
-- **Claims need proof.** The final review may only report a bug it can show with a failing test; unproven claims are
-  dropped, so the report holds no invented problems.
-- **Your checkout is never touched.** Work happens in its own worktree on a new branch: no pushes, no installs
-  without your OK, git hooks off. You review the branch like any pull request.
-- **Built for small models.** Small tasks, exact edits instead of whole files, JSON checked on every reply, and
-  context fitted to the model's window. Any OpenAI-compatible server works: LM Studio, Ollama, llama.cpp, vLLM.
-- **Small, verifiable tasks.** A feature becomes a plan of small tasks, each with the files it may touch and how it
-  will be proved; the plan is checked before any code is written.
-- **You see what it cost.** Every model call is counted by role (planner, implementer, fixer, reviewer), so you know
-  where the time and tokens went.
-- **Your other AI plans, in the same chat.** Connect Claude, GPT, Gemini or OpenCode through their own tools, hand a chat
-  over from one model to another, let models ask each other, and see how much of each plan is left.
-- **Progress you can feel.** Every part that passes your checks earns points toward levels, a daily goal and milestones.
-  Only proven work counts.
-- **A desktop app.** It opens in its own window, like any program. The harness itself has no npm dependencies; only the
-  window needs one, [Electron](https://www.electronjs.org/).
-- **An app you can read at a glance.** Plan in Chat, start a build, see every changed line, edit the code yourself,
-  preview the result, even from your phone.
+**Start here:** [download VB Harness](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/archive/refs/heads/main.zip),
+unzip it and double-click **Start VB Harness**. It asks before it installs anything that is missing, then opens the app.
 
-Get real coding work out of the model on your own machine. The harness plans a feature as small tasks, has your
-local model implement them one at a time, proves every change with your project's own type check, lint, build and
-tests, and re-reviews what it built with an evidence gate. It is built around the weak spots of local models:
-hallucinated APIs and defects, wrong edits, broken JSON, and small context windows.
+- **Checked, not trusted.** A change is kept only when your type check, lint, build and tests pass.
+- **Your project is safe.** The work happens on a separate branch. Nothing changes until you keep it.
+- **Any model.** Small local models are what it is built for.
 
-AstroJS, Next.js and Vite ship with ready-made profiles. Any OpenAI-compatible endpoint works: LM Studio, Ollama, llama.cpp's server,
-vLLM, or a hosted API.
-
-**Documentation: [vb-harness.vandbruno.net](https://vb-harness.vandbruno.net)**, with the guides, the cookbook and the design
-decisions.
-
-**New in 1.0:** the harness is now a desktop app, written in TypeScript; Ruby is gone. The app has a new, calmer look and
-a panel to read and edit what a build changed. Your `config.json`, chats and runs stay where they are.
-[What changed, and why TypeScript](#why-typescript).
-
-**Status: early development.** Everything below works and is tested, but expect rough edges and changes.
+[Documentation](https://vb-harness.vandbruno.net) · early development, so expect rough edges.
 
 ## Never coded? Build your own website
 
-You don't need to write code: you describe the website in plain words, a model on your own computer builds it, and
-one click shows it in your browser. Setup takes about 30 minutes, once.
+You describe the website in plain words, a model on your own computer builds it, and **Preview** shows it in your
+browser. Setup takes about 30 minutes, once.
 
 1. **Install LM Studio** from [lmstudio.ai](https://lmstudio.ai/). It runs AI models on your computer.
    Pick a video for the next two steps: a [quick LM Studio setup](https://www.youtube.com/watch?v=396Xg5ZSL80), or
@@ -59,7 +27,8 @@ one click shows it in your browser. Setup takes about 30 minutes, once.
 2. **Download a coding model** in LM Studio's **Discover** tab (the models come from
    [Hugging Face](https://huggingface.co/models?library=gguf&sort=trending)). Pick one that fits your computer's
    memory; LM Studio marks the ones that fit.
-3. **Download VB Harness:** on GitHub, **Code → Download ZIP**, and unzip it (on Windows, right-click the ZIP →
+3. **[Download VB Harness](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/archive/refs/heads/main.zip)**
+   and unzip it (on Windows, right-click the ZIP →
    **Extract All…**; on a Mac, double-click it).
 4. **Double-click Start VB Harness** in the unzipped folder: `Start VB Harness.bat` on Windows,
    `Start VB Harness.command` on a Mac. A small window checks for the two free tools VB Harness needs, Node.js and
@@ -97,7 +66,7 @@ You need [Node.js 22.18+](#requirements), git, and a model server; [LM Studio](h
 [Ollama](https://ollama.com/) is the easiest. Then:
 
 ```bash
-git clone https://github.com/Viktotovich/vb-harness-for-agentic-building.git
+git clone https://github.com/V-and-Bruno/vb-harness-for-agentic-building.git
 cd vb-harness-for-agentic-building
 npm start
 ```
@@ -162,7 +131,7 @@ build would not start, each with what to do, without changing anything or asking
 
 ## How it works
 
-![How a run works: a request is planned into small tasks; each task is gathered, implemented as exact edits, applied, checked by your gates with fix rounds, reviewed and committed; then integration gates, a final review and a report. Model steps are filled in blue, steps decided by code are outlined in green.](docs/media/how-it-works.svg)
+![How a run works: a request is planned into small tasks; each task is gathered, implemented as exact edits, applied, checked by your gates with fix rounds, reviewed and committed; then integration gates, a final review and a report. Model steps are filled in violet, steps decided by code are outlined in green.](docs/media/how-it-works.svg)
 
 1. **Intake.** The harness checks your repository is clean, creates a git worktree on a new branch
    `harness/<runId>`, detects the stack, and runs your checks once to record a **baseline**. Anything already
@@ -199,7 +168,7 @@ Your checkout is never changed. The work stays on the `harness/<runId>` branch u
 ## Install
 
 ```bash
-git clone https://github.com/Viktotovich/vb-harness-for-agentic-building.git
+git clone https://github.com/V-and-Bruno/vb-harness-for-agentic-building.git
 cd vb-harness-for-agentic-building
 npm start -- --version
 ```
@@ -251,6 +220,8 @@ before it continues. You can uninstall Ruby if nothing else needs it.
 Double-click **Start VB Harness**, or run `harness` to use it in the browser at `http://127.0.0.1:4567/`. The app opens on
 the text box. The first time, it asks you to choose a model.
 
+[![Video: the welcome screen, one click on Start, then the demo build running to the end (sample data)](docs/media/first-run-preview.webp)](docs/media/first-run.mp4)
+
 ![The start page: "What should we build?", your progress, and the text box with Chat and Build, and the model](docs/media/app-home.png)
 
 **The screen has three parts.** On the left, your chats, with a mark on
@@ -264,6 +235,8 @@ If exactly one model is running when you first open the app, it is connected for
 runs on this computer. **Use** picks a model; the harness then finds out what it can
 do and shows it in one line, for example "48K context · JSON mode: yes · tools: yes · thinking can be turned off".
 
+![The welcome screen: one Start button, and the model it will use](docs/media/app-welcome.png)
+
 - **LM Studio:** **Start** starts its server, **Load a downloaded model** loads one (after unloading the others, so
   two models never fill your memory at once), and **Free the memory** unloads everything.
 - **Ollama:** type a model's name and choose **Download**.
@@ -271,7 +244,7 @@ do and shows it in one line, for example "48K context · JSON mode: yes · tools
   variable that holds the key, never the key itself.
 - **Plan with it** next to a second model lets that one plan and review, while the first writes the code.
 
-![Settings, Models: the model in use and what it can do, then the servers found on this computer](docs/media/app-connect-a-model.png)
+![Settings, Models: the model in use, your own plans, and the model servers on this computer](docs/media/app-connect-a-model.png)
 
 ### 2. Chat
 
@@ -288,7 +261,11 @@ switched to **Build**, for you to edit and send: nothing starts until you do.
   [80% full](#skills-tool-servers-and-long-chats); `/compact` does it at once, and `/clear` empties the chat.
 - Click the model's name to [hand the chat over](#assistants-claude-gpt-gemini-and-opencode) to another one.
 
-![A planning chat: a question about a component, the model's folded thoughts, and its reply with a sketch of the code](docs/media/app-chat.png)
+![A chat: a question about a menu, two assistants asked for help, and the answer (sample data)](docs/media/app-chat.png)
+
+**Already have chats somewhere else?** **Settings → Import chats** brings over the sessions Claude Code and Codex keep on this
+computer with one click, and the export files of Claude, ChatGPT and Gemini. Importing again adds only what is new, and
+everything stays on your computer.
 
 ### 3. Build
 
@@ -303,7 +280,7 @@ reaches your code.
 
 A stopped or failed build says why in one sentence, keeps what was finished, and offers **Continue** or **Try again**.
 
-![A finished build in the chat: its parts ticked off, the files it changed, the button to review them, and the points it earned](docs/media/app-build.png)
+![A finished build: three parts ticked off with their points, the VBH stamp and the Review changes button](docs/media/app-build.png)
 
 ### 4. Look at the changes, and edit them
 
@@ -320,11 +297,13 @@ button for the next step:
 - **Run checks** runs your project's checks again, over everything, including what you edited.
 - **Summary** is the [report](#understanding-a-run).
 
+![A finished build: the parts ticked off and the VBH stamp in the chat, and beside it every changed line](docs/media/app-changes.png)
+
 All of this happens in the build's separate copy. Your project has none of it until you add it: **Keep changes**
 shows the one command that does (`git merge harness/RUN_ID`), ready to copy. The harness never merges for you. If you
 don't want the result, there is nothing to undo.
 
-![The Files tab: the project's files, and one of them open in the editor](docs/media/app-editor.png)
+![The Files tab: the files of a sample bakery site, with one page open in the editor](docs/media/app-editor.png)
 
 The app only listens on `127.0.0.1`, refuses other host names, and needs a per-start token for every change.
 
@@ -336,7 +315,7 @@ harness, so the app loads nothing from the internet. The choice is saved in `app
 
 ![The same build in the light look](docs/media/app-light.png)
 
-![Settings, Look: automatic, light or dark, and the four dark colour sets as small pictures](docs/media/app-appearance.png)
+![Settings, Look: Automatic, Light or Dark, and the four dark colour sets](docs/media/app-appearance.png)
 
 ## Assistants: Claude, GPT, Gemini and OpenCode
 
@@ -350,10 +329,14 @@ tools, says which are installed and signed in, and connects one with a click.
 | Gemini | [Gemini CLI](https://geminicli.com/docs/get-started/installation/) | `gemini` | no: the tool does not report them |
 | OpenCode | [OpenCode](https://opencode.ai/docs/) | `opencode auth login` | no: only on its website |
 
-![Settings, Assistants: how much of the 5-hour and 7-day limits is used, the model, and who may ask it](docs/media/app-assistants.png)
+[![Video: a question in a chat, two other AIs asked for help, the chat handed over to Claude, and the 5-hour and 7-day limits (sample data)](docs/media/recording-preview.webp)](docs/media/recording.mp4)
+
+![Settings, Assistants: how much of the 5-hour and 7-day limits is used, the model, and who may ask it (sample data)](docs/media/app-assistants.png)
 
 - **Hand a chat over.** Click the model's name and pick another one: it takes over the whole conversation. When a model fails
   or reaches its limit, buttons under the message hand the chat to one that can go on.
+  ![One chat, two models: the first answered with help from two assistants, then the chat was handed to Claude, which wrote the code (sample data)](docs/media/app-hand-over.png)
+
 - **Models can ask each other.** Turn on **Other models may ask it**, and any model in a chat can send a question to that
   assistant, up to four in one reply, all at the same time. It works between all of them, your own models too. In Build,
   models do this with **Agent** on. Every question and answer is shown above the reply.
@@ -385,6 +368,8 @@ GPT, Gemini and OpenCode follow their makers' documentation and were tested with
   choose how full, or turn it off.
 
 Skills and tool servers work in Chat, not in Build.
+
+![Settings, Skills and tools: when a long chat is shortened, tool servers and skills, each with a switch](docs/media/app-skills-and-tools.png)
 
 ## Points, levels and milestones
 
@@ -460,6 +445,8 @@ The Phone tab (and the terminal, with `--lan`) shows an address such as `http://
 6-digit code, with **New code** and **Stop sharing**; the app on the computer also shows them in a banner at the top. Open the address on your phone, type the code, and the phone gets the full app: chat,
 start builds, answer questions, send the agent notes, stop and continue, read the summary. The code itself stays on the
 computer. The app is laid out for phones.
+
+<img src="docs/media/phone-build.png" alt="The app on a narrow phone screen: a request and its finished build" width="300">
 
 What protects it:
 
@@ -684,7 +671,7 @@ changed while the run was paused. Each line says what to do about it.
 Replies that were discarded and retried with thinking off count too. Rejections show where a model struggles, and
 they are how you compare models.
 
-![The Summary tab beside the chat: what was built in plain words, then the technical details](docs/media/app-report.png)
+![The Summary tab beside the finished build: what was made, what is left and what you need to do](docs/media/app-report.png)
 
 **Findings** in the report are only claims confirmed by a failing test. Everything else the review raised is under
 **Questions**, clearly marked as unconfirmed.
@@ -868,7 +855,7 @@ pitfalls the reviewer and verifier are given). The example's Astro stack has a f
 version), `{checks}` (how many gates passed) and `{gates}` (their names), for example
 `"Commit by {model} from vb-harness {version}. {checks} checks passed"`.
 
-**Review** (`review`, default `full` in `Config.parse`; `init` and the app start Balanced with `light`): `full` reviews every task and the whole run; `light` skips the per-task
+**Review** (`review`): `full`, the default in a hand-written config, reviews every task and the whole run (`init` and the app start with `light`); `light` skips the per-task
 review of a small change (80 changed lines or fewer) whose blocking gates passed cleanly first time (not `baseline_same`), and keeps the final review;
 `off` skips review. In every mode the verifier stops when the run has used `maxVerifierCalls`, or after
 `maxRefutedInARow` claims in a row were refuted by the code; the claims left are recorded as unverified
