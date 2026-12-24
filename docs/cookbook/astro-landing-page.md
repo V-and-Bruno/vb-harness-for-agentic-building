@@ -75,8 +75,11 @@ build runs:
 
 ## 2. A new Astro project
 
-In the app, choose **Add project** (on the start page, or next to the project picker in Build mode), then **New
-Astro site**, and type the folder name, `tidewater-clay`. Nothing runs until you have seen the exact command:
+The pictures of the app in this recipe are from version 0.1. Since 1.0 the screens look simpler, and the steps are the
+same.
+
+In the app, choose **Add a project…** in the project picker, then **New project** and **Astro**, and type the name,
+`tidewater-clay`. Nothing runs until you have seen the exact command:
 
 ```text
 Before anything runs, this is exactly what will happen:
@@ -86,9 +89,8 @@ npm create astro@latest tidewater-clay -- --template minimal --install --no-git 
 Into projects/tidewater-clay. It downloads code from the internet and installs the template's dependencies.
 ```
 
-**Create project** runs it, writes a `.gitignore`, makes a git repository and commits "New Astro project". The start
-page ticks off **Add project**, and the project chip under the text box shows the branch and its state, `main ·
-clean`. The line under the box names the Astro version it found.
+**Create project** runs it, writes a `.gitignore`, makes a git repository and commits "New Astro project". The new
+project is then the one chosen under the text box.
 
 ![The start page with the new project: main · clean, astro 7.4.13](../media/cookbook/01-new-project.png)
 
@@ -206,7 +208,7 @@ no components; each component is its own task; and one last task composes the pa
 
 ## 6. Write the Build request
 
-Switch the text box to **Build**, pick the project and choose **Start build** with this request:
+Switch the text box to **Build**, pick the project and send this request:
 
 ```text
 Build the landing page for Tidewater Clay, a small pottery studio. Static page only: no client JavaScript, no
@@ -256,8 +258,8 @@ Why each part is there:
 | Exact text ("Hand-thrown in small batches", the class names) | Wording is a value too. Give it, or the model writes its own. |
 | index.astro last | The only file that imports everything, so it is the only task that has to wait for all the others. |
 
-The app adds a build card under the request and streams the run into it: a progress bar through Plan, Tasks,
-Final checks, Review and Report, and a **Now** line that says in plain words what the model is doing.
+The app adds a build card under the request and streams the run into it: it says in plain words what the model is doing
+and ticks off each part. **Details** holds the rest.
 
 ![The Build request sent, with its build card starting](../media/cookbook/05-build-started.png)
 
@@ -470,7 +472,8 @@ git log --oneline main..harness/RUN_ID
 git diff main...harness/RUN_ID
 ```
 
-The card's **Preview** button serves the branch so you can look at the page before merging it. Each run here was
+The card's **Preview** button serves the branch so you can look at the page before merging it, and **Review changes**
+shows every changed line. Each run here was
 merged before the next one started, so the next request could name the files as they were:
 
 ```bash

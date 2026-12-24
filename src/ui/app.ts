@@ -1,0 +1,698 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import { Changes } from "../changes.ts";
+import { type Config, loadConfig } from "../config.ts";
+import { DEMO_REQUEST, demoEnv, runDemo } from "../demo.ts";
+import { checkSetup, isReady } from "../doctor.ts";
+import { ConfigError, GitError, ModelUnavailableError, ParseError, PathError, messageOf } from "../errors.ts";
+import { type Env, envLookup, resolveExecutable } from "../exec.ts";
+import { absolute, dirname, isDir, isFile, join, realpath } from "../fsx.ts";
+import { gateEnv } from "../gates/env.ts";
+import type { Stack } from "../gates/gate.ts";
+import { reattach } from "../intake.ts";
+import { McpClient } from "../mcp.ts";
+import { AnyStream, Gateway } from "../model/gateway.ts";
+import { Http, type HttpLike } from "../model/http.ts";
+import { Probe, describeCapabilities } from "../model/probe.ts";
+import { ENV_NAME } from "../model/profiles.ts";
+import { Stream } from "../model/stream.ts";
+import { MODES, SECOND_PROFILE, SECOND_ROLES, currentMode, primaryProfile, secondProfile } from "../modes.ts";
+import { type Json, isObject } from "../parse.ts";
+import type { Pipeline } from "../pipeline.ts";
+import { type Fix, fixCommand, fixView, runFix, setupFixes } from "../project-setup.ts";
+import { CHECKS_FIX, type ProjectPlan, Projects, pickFolder } from "../projects.ts";
+import { ProgressBook } from "../progress.ts";
+import { actionArgv, lmStudioModels, runAction } from "../providers/actions.ts";
+import { ASSISTANT_MODEL, Assistants, type Limits, toolOf } from "../providers/assistants.ts";
+import { type DetectOptions, type Provider, detectCustom, detectLocal, stripSlash } from "../providers/detect.ts";
+import { connectAssistant, disconnectAssistant, readConfigJson, replaceConfig, updateExtras, updateSettings, useModel } from "../providers/setup.ts";
+import { stringsOf } from "../report/sources.ts";
+import { Git } from "../repo/git.ts";
+import { mirror } from "../repo/mirror.ts";
+import { isProtected } from "../repo/paths.ts";
+import { topLevel } from "../repo/worktree.ts";
+import { Skills, skillStates } from "../skills.ts";
+import { REASON_TEXT } from "../state/reasons.ts";
+import { loadLook, lookCss, saveLook } from "./appearance.ts";
+import { parseAttachments } from "./attachments.ts";
+import { Builds } from "./builds.ts";
+import { ChatTools, SECRETS } from "./chat-tools.ts";
+import { type Chat, type ChatSummary, Chats, type ModelChoice } from "./chats.ts";
+import { Conversation, checkImages } from "./conversation.ts";
+import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
+import { Previews } from "./previews.ts";
+import { PUBLIC_DIR, page } from "./server.ts";
+
+const SCRIPT = "text/javascript; charset=utf-8";
+const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", txt: "text/plain; charset=utf-8" };
+const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|txt)$/;
+const MODEL_ID = /^[\w.:/@-]{1,200}$/;
+const NO_MODEL = "set up a model provider first (Settings)";
+const NO_PREVIEW = "no preview command for this project: set \"preview\" in its stack in config.json";
+
+export interface AppOptions {
+  /** config.json; chats/, runs/ and .cache/ live next to it */
+  configPath: string;
+  /** put in the page, for POST requests */
+  token: string;
+  env: Env;
+  /** the demo passes its own env */
+  pipelineFor: (config: Config, home: string, env: Env) => Pipeline;
+  http?: HttpLike;
+  /** where to look for providers, instead of the defaults */
+  detect?: Pick<DetectOptions, "clis" | "urls">;
+  /** describes the assistants, instead of assistants.json */
+  assistantsFile?: string;
+}
+
+/** What needs a valid config: all of it is replaced when the config changes. */
+interface Loaded { config: Config; projects: Projects; conversation: Conversation; probe: Probe }
+type Handler = (request: Request, args: string[]) => Promise<Reply> | Reply;
+
+/**
+ * The app's routes (DESIGN.md 11.3). The server has already checked Host, token and Origin (I15). Every action follows a
+ * user's click or keypress; nothing a model writes can start one. No route runs an arbitrary command: provider actions,
+ * setup fixes and previews are fixed lists or come from the config.
+ */
+export class App {
+  readonly #o: AppOptions;
+  readonly #file: string;
+  readonly #home: string;
+  readonly #http: HttpLike;
+  readonly #chats: Chats;
+  readonly #assistants: Assistants;
+  readonly #skills: Skills;
+  readonly #progress: ProgressBook;
+  readonly #builds: Builds;
+  /** the demo has its own folder and config, so the user's config and runs are never touched */
+  readonly #demos: Builds;
+  readonly #previews = new Previews();
+  readonly #static = new Map<string, { at: number; body: Buffer; etag: string }>();
+  #loaded: Loaded | null = null;
+  /** the last model check: probing, done or error */
+  #probing: Json | null = null;
+
+  readonly #routes: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
+    ["GET", /^\/$/, () => this.#index()],
+    ["GET", /^\/theme\.css$/, () => textReply(lookCss(loadLook(this.#home)), TYPES["css"])],
+    ["GET", /^\/api\/state$/, async () => jsonReply(await this.#state())],
+    ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
+    ["GET", /^\/api\/context$/, async (r) => jsonReply(await this.#usage(r.query))],
+    ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#loaded?.conversation.abilities(this.#modelChoice(r.query)) ?? { images: false, tools: false })],
+    ["GET", /^\/api\/appearance$/, () => jsonReply(loadLook(this.#home))],
+    ["POST", /^\/api\/appearance$/, (r) => jsonReply(saveLook(this.#home, bodyOf(r)))],
+
+    ["GET", /^\/api\/chats$/, () => jsonReply(this.#chatList())],
+    ["POST", /^\/api\/chats$/, (r) => jsonReply(this.#chats.create(this.#modelChoice(bodyOf(r)["model"])))],
+    ["GET", /^\/api\/chats\/([\w-]+)$/, (_, [id]) => jsonReply(this.#chats.get(id))],
+    ["POST", /^\/api\/chats\/([\w-]+)\/(rename|delete|model|send|compact|clear)$/, (r, [id = "", action]) => this.#chatAction(id, action, bodyOf(r))],
+    ["GET", /^\/api\/streams\/([0-9a-f]{16})$/, (_, [id = ""]) => streamReply(async (events) =>
+      this.#loaded === null ? events.event("error", { error: "no model is set up" }) : this.#loaded.conversation.run(id, events))],
+    ["POST", /^\/api\/streams\/([0-9a-f]{16})\/stop$/, (_, [id = ""]) => jsonReply({ stopped: this.#loaded?.conversation.stop(id) ?? false })],
+
+    ["GET", /^\/api\/runs\/([\w-]+)\/events$/, (r, [id = ""]) => streamReply((events) => this.#buildsOf(id).events(id, Number(/^\d{1,9}$/.exec(r.query["after"] ?? "")?.[0] ?? 0), events))],
+    ["GET", /^\/api\/runs\/([\w-]+)\/report$/, (_, [id = ""]) => textReply(this.#buildsOf(id).report(id), "text/markdown; charset=utf-8")],
+    ["POST", /^\/api\/runs\/([\w-]+)\/answer$/, (r, [id = ""]) => {
+      this.#buildsOf(id).answer(id, bodyOf(r)["answers"]);
+      return jsonReply({ ok: true });
+    }],
+    ["POST", /^\/api\/runs\/([\w-]+)\/stop$/, (_, [id = ""]) => jsonReply({ stopping: this.#buildsOf(id).stop(id) })],
+    ["POST", /^\/api\/runs\/([\w-]+)\/resume$/, (_, [id = ""]) => jsonReply({ run: this.#buildsOf(id).resume(id) })],
+    ["POST", /^\/api\/runs\/([\w-]+)\/note$/, (r, [id = ""]) => jsonReply({ note: this.#buildsOf(id).note(id, bodyOf(r)["text"]) })],
+    ["POST", /^\/api\/runs\/([\w-]+)\/fix$/, (r, [id = ""]) => this.#runFix(id, bodyOf(r))],
+    ["GET", /^\/api\/runs\/([\w-]+)\/changes$/, async (_, [id = ""]) => jsonReply(await this.#diff(id))],
+    ["GET", /^\/api\/runs\/([\w-]+)\/files$/, async (_, [id = ""]) => jsonReply(await this.#changes(id).files())],
+    ["GET", /^\/api\/runs\/([\w-]+)\/file$/, async (r, [id = ""]) => jsonReply(await this.#changes(id).read(r.query["path"]))],
+    ["POST", /^\/api\/runs\/([\w-]+)\/file$/, async (r, [id = ""]) => {
+      const { path, text, version } = bodyOf(r);
+      return jsonReply(await this.#changes(id, true).save(path, text, version));
+    }],
+    ["POST", /^\/api\/runs\/([\w-]+)\/check$/, async (_, [id = ""]) => jsonReply(await this.#changes(id, true).check())],
+    ["POST", /^\/api\/demo$/, (r) => this.#demo(bodyOf(r))],
+
+    ["GET", /^\/api\/previews$/, async () => jsonReply(await this.#previews.list())],
+    ["POST", /^\/api\/previews\/start$/, (r) => this.#preview(bodyOf(r))],
+    ["POST", /^\/api\/previews\/stop$/, async (r) => jsonReply({ stopped: await this.#previews.stop(String(bodyOf(r)["key"])) })],
+
+    ["GET", /^\/api\/providers$/, async () => jsonReply(await this.#providers())],
+    ["POST", /^\/api\/providers\/custom$/, async (r) => jsonReply(await this.#custom(bodyOf(r)))],
+    ["POST", /^\/api\/providers\/action$/, async (r) => jsonReply(await this.#providerAction(bodyOf(r)))],
+    ["POST", /^\/api\/providers\/use$/, async (r) => jsonReply(await this.#useProvider(bodyOf(r)))],
+    ["GET", /^\/api\/assistants$/, async () => jsonReply(await this.#assistantList())],
+    ["POST", /^\/api\/assistants\/(connect|disconnect)$/, async (r, [action]) => jsonReply(await this.#connect(action, bodyOf(r)))],
+    ["GET", /^\/api\/limits$/, async (r) => jsonReply(await this.#limits(r.query["refresh"] === "1"))],
+    ["GET", /^\/api\/connections$/, () => jsonReply(this.#connections())],
+    ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
+    ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
+    ["GET", /^\/api\/progress$/, () => jsonReply(this.#progressNow())],
+    ["GET", /^\/api\/settings$/, () => jsonReply(this.#settings())],
+    ["POST", /^\/api\/settings$/, (r) => this.#saveSettings(bodyOf(r))],
+    ["GET", /^\/api\/config$/, () => jsonReply({ text: isFile(this.#file) ? fs.readFileSync(this.#file, "utf8") : "" })],
+    ["POST", /^\/api\/config$/, (r) => {
+      replaceConfig(this.#file, String(bodyOf(r)["text"] ?? ""), this.#o.env);
+      this.#load();
+      return jsonReply(this.#settings());
+    }],
+    ["GET", /^\/api\/doctor$/, async (r) => jsonReply(await this.#doctor(r.query["project"]))],
+
+    ["GET", /^\/api\/projects$/, async () => {
+      const { projects } = this.#ready();
+      return jsonReply(await Promise.all(projects.list().map(async (p) => ({ ...(await projects.status(p.path, p.name)), linked: p.linked }))));
+    }],
+    ["POST", /^\/api\/projects\/(validate|link|unlink|clone|create|fix|pick|init-git)$/, (r, [action]) => this.#projectAction(action, bodyOf(r))],
+  ];
+
+  /** @throws ConfigError, ParseError when there is a config and it is not valid */
+  constructor(options: AppOptions) {
+    this.#o = options;
+    this.#file = absolute(options.configPath);
+    this.#home = dirname(this.#file);
+    this.#assistants = new Assistants({ env: options.env, dir: join(this.#home, ".cache"), ...(options.assistantsFile === undefined ? {} : { file: options.assistantsFile }) });
+    this.#http = new Gateway(options.http ?? new Http(), this.#assistants);
+    this.#skills = new Skills(this.#home, options.env);
+    this.#progress = new ProgressBook(this.#home);
+    this.#chats = new Chats(join(this.#home, "chats"));
+    const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
+    this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });
+    this.#demos = new Builds({ runsDir: join(this.#demoDir, "runs"), pipeline: () => options.pipelineFor(loadConfig(join(this.#demoDir, "config.json"), options.env), this.#demoDir, demoEnv(options.env)) });
+    this.#load();
+  }
+
+  /** "system", "dark" or "light" */
+  get look(): string { return loadLook(this.#home).mode; }
+
+  async call(request: Request): Promise<Reply> {
+    try {
+      for (const [method, path, handler] of this.#routes) {
+        const match = method === request.method ? path.exec(request.path) : null;
+        if (match !== null) return await handler(request, match.slice(1));
+      }
+      return request.method === "GET" && STATIC.test(request.path) ? this.#asset(request) : errorReply(404, "not found");
+    } catch (error) {
+      if (error instanceof ConfigError) return errorReply(error.message.startsWith("no ") ? 404 : 400, error.message);
+      if (error instanceof ParseError || error instanceof GitError || error instanceof PathError) return errorReply(400, error.message);
+      if (error instanceof ModelUnavailableError) return errorReply(503, error.message);
+      throw error;
+    }
+  }
+
+  /** Stop what the app started that outlives a request. */
+  async close(): Promise<void> { await this.#previews.stopAll(); }
+
+  // --- the page and its state ---
+
+  // The page, with the token and the look filled in, so it opens in its colours without a flash. Both come from fixed
+  // sets, never from a request.
+  #index(): Reply {
+    return textReply(page("index.html").replace("{{TOKEN}}", this.#o.token).replace("{{MODE}}", this.look), "text/html; charset=utf-8");
+  }
+
+  #asset({ path, headers }: Request): Reply {
+    const full = `${PUBLIC_DIR}${path.slice(1)}`;
+    const at = fs.statSync(full, { throwIfNoEntry: false })?.mtimeMs;
+    if (at === undefined) return errorReply(404, "not found");
+    let entry = this.#static.get(path);
+    if (entry?.at !== at) {
+      const body = fs.readFileSync(full);
+      entry = { at, body, etag: `"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"` };
+      this.#static.set(path, entry);
+    }
+    const type = TYPES[path.slice(path.lastIndexOf(".") + 1)] ?? "application/octet-stream";
+    const common = { ETag: entry.etag, "Cache-Control": type === "font/woff2" ? "public, max-age=31536000, immutable" : "no-cache" };
+    const known = (headers["if-none-match"] ?? "").split(",").map((t) => t.trim().replace(/^W\//, ""));
+    return known.includes(entry.etag) ? { status: 304, headers: common, body: "" } : { status: 200, headers: { ...common, "Content-Type": type }, body: entry.body };
+  }
+
+  async #state(): Promise<Json> {
+    return { configured: this.#loaded !== null, configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
+      reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
+      missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
+  }
+
+  // --- chats ---
+
+  // Each with the status of its latest build, so the list shows which chat is building or waits for an answer.
+  #chatList(): (ChatSummary & { runStatus?: string | null })[] {
+    return this.#chats.list().map((c) => (c.run === undefined ? c : { ...c, runStatus: this.#buildsOf(c.run).status(c.run) }));
+  }
+
+  async #chatAction(id: string, action: string | undefined, data: Json): Promise<Reply> {
+    if (action === "delete" || action === "clear") {
+      const run = this.#chats.summaryOf(id)?.run;
+      if (run !== undefined && this.#buildsOf(run).isGoing(run)) return errorReply(409, `this chat's build is still going: stop it first, then ${action} the chat`);
+      if (action === "clear") return jsonReply(this.#chats.clear(id));
+      this.#chats.delete(id);
+      return jsonReply({ deleted: id });
+    }
+    if (action === "rename") return jsonReply(this.#chats.rename(id, data["title"]));
+    if (action === "compact") return jsonReply(await this.#ready().conversation.compact(id));
+    if (action === "model") return jsonReply(this.#switchModel(id, data));
+    return data["mode"] === "build" ? this.#sendBuild(id, data) : this.#sendChat(id, data);
+  }
+
+  #switchModel(id: string, data: Json): Chat {
+    const choice = this.#modelChoice(data);
+    if (choice === null) throw new ParseError("choose a configured model");
+    return this.#chats.update(id, (c) => {
+      const isNew = c.model?.profile !== choice.profile || c.model.model !== choice.model;
+      if (c.model !== null && isNew && c.messages.length > 0) c.messages.push({ role: "note", content: `Handed over from ${this.#nameOf(c.model)} to ${this.#nameOf(choice)}, with the whole conversation` });
+      c.model = choice;
+    });
+  }
+
+  async #sendBuild(id: string, data: Json): Promise<Reply> {
+    if (listOf(data["images"]).length > 0) throw new ParseError("pictures go to Chat: ask for a description there, then build from it");
+    if (listOf(data["files"]).length > 0) throw new ParseError("files go to Chat (read-only): inspect them there, then build from a summary");
+    const text = String(data["text"] ?? "");
+    if (text.trim() === "") throw new ParseError("the message is empty");
+    this.#chats.get(id);
+    const { projects } = this.#ready();
+    const project = projects.find(String(data["project"] ?? ""));
+    const { error } = await projects.status(project.path, project.name);
+    if (error !== null) throw new ParseError(`${project.name}: ${error}`);
+    const run = this.#builds.start(text, project.path);
+    this.#chats.append(id, { role: "user", content: text, mode: "build" });
+    this.#chats.append(id, { role: "build", runId: run, project: project.name });
+    return jsonReply({ run });
+  }
+
+  async #sendChat(id: string, data: Json): Promise<Reply> {
+    const text = String(data["text"] ?? "");
+    const given = checkImages(data["images"]);
+    if (text.trim() === "" && given.length === 0 && listOf(data["files"]).length === 0) throw new ParseError("the message is empty");
+    const { conversation, projects } = this.#ready();
+    const { model } = this.#chats.get(id);
+    const wanted = String(data["reads"] ?? "").trim();
+    const reads = wanted === "" ? null : projects.find(wanted).name;
+    const can = given.length > 0 || reads !== null || listOf(data["files"]).length > 0 ? await conversation.abilities(model) : { images: false, tools: false };
+    if (reads !== null && !can.tools) throw new ParseError("this model cannot look things up: it does not call tools");
+    if (given.length > 0 && !can.images) throw new ParseError("this model cannot see pictures");
+    const { files, images: taken } = parseAttachments(data["files"], { seesImages: can.images, checkImages });
+    const images = checkImages([...given, ...taken]);
+    const design = await conversation.design(text);
+    const named = /^\/([\w-]+)(?=\s|$)/.exec(text.trim())?.[1];
+    const skill = named !== undefined && this.#skills.read(named) !== null ? { skill: named } : {};
+    this.#chats.append(id, { role: "user", content: text, mode: "chat", ...skill, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}), ...(reads === null ? {} : { reads }), ...design });
+    return jsonReply({ stream: conversation.prepare(id) });
+  }
+
+  async #usage(query: Request["query"]): Promise<{ used: number; total: number | null }> {
+    const id = query["chat"] ?? "";
+    const chat = this.#chats.summaryOf(id) === null ? null : this.#chats.get(id);
+    return await this.#loaded?.conversation.usage(chat, this.#modelChoice(query)) ?? { used: 0, total: null };
+  }
+
+  // A choice from the page, when its profile is configured.
+  #modelChoice(data: unknown): ModelChoice | null {
+    if (!isObject(data)) return null;
+    const { profile, model } = data;
+    if (typeof profile !== "string" || typeof model !== "string" || !MODEL_ID.test(model) || this.#loaded?.config.profiles.has(profile) !== true) return null;
+    return { profile, model };
+  }
+
+  // --- builds ---
+
+  get #demoDir(): string { return join(this.#home, "demo"); }
+
+  #buildsOf(id: string): Builds { return this.#demos.has(id) ? this.#demos : this.#builds; }
+
+  // The bundled project and a scripted model, shown in a chat like any build. Needs no model and no config.
+  #demo(data: Json): Reply {
+    const { id } = this.#chats.get(data["chat"]);
+    const run = this.#demos.begin((runId, stop) => runDemo({ dir: this.#demoDir, env: this.#o.env, pipelineFor: this.#o.pipelineFor, runId, stop }));
+    this.#chats.append(id, { role: "user", content: DEMO_REQUEST, mode: "build" });
+    this.#chats.append(id, { role: "build", runId: run, project: "demo (scripted model)" });
+    return jsonReply({ run });
+  }
+
+  // The one-click fixes for a failed run's project, and whether what was built can be previewed.
+  async #runExtras(run: Json): Promise<Json> {
+    if (this.#loaded === null) return {};
+    const [repo, tree] = [String(run["repo"] ?? ""), String(run["worktree"] ?? "")];
+    const setup = run["status"] === "failed" && isDir(repo) ? { setupFixes: (await this.#runFixes(repo, run)).map(fixView) } : {};
+    return { ...setup, canPreview: tree !== "" && isDir(tree) && (this.#loaded.projects.stackFor(repo)?.preview ?? null) !== null };
+  }
+
+  // When the project's only uncommitted changes are dependency files, committing them is the fix: a build cannot start
+  // until the project is clean.
+  async #runFixes(repo: string, run: Json): Promise<Fix[]> {
+    const { projects } = this.#ready();
+    const packages = isObject(run["setupNeeds"]) ? stringsOf(run["setupNeeds"]["packages"]) : [];
+    try {
+      const fixes = await projects.fixesFor(repo);
+      if (fixes.some((f) => f.id === "commit-deps" || f.id === CHECKS_FIX)) return fixes;
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error;
+    }
+    const stack = projects.stackFor(repo);
+    return stack === null ? [] : setupFixes(stack, repo, packages);
+  }
+
+  async #runFix(id: string, data: Json): Promise<Reply> {
+    const run = this.#buildsOf(id).info(id);
+    const repo = String(run["repo"] ?? "");
+    if (!isDir(repo)) throw new ConfigError("this run has no project folder to fix");
+    return this.#applyFix(await this.#runFixes(repo, run), repo, data);
+  }
+
+  async #diff(id: string): Promise<Json> {
+    const run = this.#buildsOf(id).info(id);
+    const files = await this.#changes(id).diff();
+    const { edits, editChecks, branch } = run;
+    return { files, branch, edits: Array.isArray(edits) ? edits.length : 0, checks: isObject(editChecks) ? editChecks["gates"] : null };
+  }
+
+  #changes(id: string, writing = false): Changes {
+    const builds = this.#buildsOf(id);
+    if (writing && builds.isRunning(id)) throw new ConfigError("the build is still going: wait for it, or stop it first");
+    const home = builds === this.#demos ? this.#demoDir : this.#home;
+    const config = builds === this.#demos ? loadConfig(join(home, "config.json"), this.#o.env) : this.#ready().config;
+    return new Changes(reattach({ config, store: builds.store(id), env: builds === this.#demos ? demoEnv(this.#o.env) : this.#o.env, cacheDir: join(home, ".cache") }));
+  }
+
+  // {"project": name} serves a copy of the project's last commit, {"run": id} what a build made.
+  async #preview(data: Json): Promise<Reply> {
+    const { projects, config } = this.#ready();
+    const env = gateEnv(this.#o.env, config.gateEnvAllow);
+    if (data["run"] !== undefined) {
+      const id = String(data["run"]);
+      const run = this.#buildsOf(id).info(id);
+      const cwd = String(run["worktree"] ?? "");
+      if (!isDir(cwd)) throw new ConfigError("this build's copy was removed: preview the project instead");
+      const argv = projects.stackFor(String(run["repo"]))?.preview;
+      if (!argv) throw new ConfigError(NO_PREVIEW);
+      return jsonReply(await this.#previews.start(`run:${id}`, { argv, cwd, env, label: `build ${id}` }));
+    }
+    const { name, path } = projects.find(String(data["project"] ?? ""));
+    const stack = projects.stackFor(path);
+    if (!stack?.preview) throw new ConfigError(NO_PREVIEW);
+    await this.#previews.stop(`project:${name}`);
+    const cwd = await this.#previewCopy(name, path, stack, env);
+    return jsonReply(await this.#previews.start(`project:${name}`, { argv: stack.preview, cwd, env, label: `${name} (its last commit)` }));
+  }
+
+  // The last commit of a project in a folder of its own, for an assistant to read: files git does not track are never
+  // there, and those that look like secrets are taken out. Kept until the project has a new commit.
+  async #readingCopy(name: string): Promise<string> {
+    const { projects, config } = this.#ready();
+    const { path } = projects.find(name);
+    const git = new Git({ env: gateEnv(this.#o.env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
+    const top = await topLevel(path, git);
+    if (realpath(top) !== realpath(path)) throw new ConfigError(`${name}: not the top folder of a git repository`);
+    const dir = join(this.#home, "workspaces", `reading-${name}`);
+    const head = async (at: string): Promise<string> => (await git.run(["rev-parse", "HEAD"], at)).trim();
+    if (isDir(dir)) {
+      if (await head(dir).catch(() => "") === await head(top)) return dir;
+      await git.run(["worktree", "remove", "--force", dir], top).catch(() => fs.rmSync(dir, { recursive: true, force: true }));
+    }
+    fs.mkdirSync(dirname(dir), { recursive: true });
+    await git.run(["worktree", "add", "--detach", dir, "HEAD"], top);
+    for (const file of (await git.run(["ls-files", "-z", "--cached"], dir)).split("\0")) if (file !== "" && isProtected(file, SECRETS)) fs.rmSync(join(dir, file), { force: true });
+    return dir;
+  }
+
+  // A fresh detached copy of the project, with its dependency folders linked in as runs do: a dev server writes caches,
+  // and the user's checkout must stay as it is (I11). Copies nobody previews any more are removed.
+  async #previewCopy(name: string, path: string, stack: Stack, env: Env): Promise<string> {
+    const git = new Git({ env, cacheDir: join(this.#home, ".cache") });
+    const top = await topLevel(path, git);
+    const parent = join(this.#home, "workspaces");
+    fs.mkdirSync(parent, { recursive: true });
+    const used = [name, ...(await this.#previews.list()).flatMap((p) => (p.key.startsWith("project:") ? [p.key.slice(8)] : []))];
+    for (const old of fs.readdirSync(parent).filter((d) => d.startsWith("preview-") && !used.includes(d.slice(8)))) fs.rmSync(join(parent, old), { recursive: true, force: true });
+    const dir = join(parent, `preview-${name}`);
+    if (isDir(dir)) {
+      try {
+        await git.run(["worktree", "remove", "--force", dir], top);
+      } catch (error) {
+        if (!(error instanceof GitError)) throw error;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    await git.run(["worktree", "add", "--detach", dir, "HEAD"], top);
+    await Promise.all(stack.dependencyDirs.map((d) => mirror(join(top, d), join(dir, d))));
+    return dir;
+  }
+
+  // --- projects ---
+
+  // Clone and create download code, and fixes run commands: they need "confirm": true, which the page sends after the
+  // user accepted a dialog showing the exact command. Without it the answer is that command (409).
+  async #projectAction(action: string | undefined, data: Json): Promise<Reply> {
+    if (action === "pick") return jsonReply({ path: await pickFolder(this.#o.env) });
+    const { projects } = this.#ready();
+    const [name, path] = [String(data["name"] ?? ""), String(data["path"] ?? "")];
+    const confirmed = data["confirm"] === true;
+    const show = async (p: { name: string; path: string; linked: boolean }): Promise<Reply> => jsonReply({ ...(await this.#ready().projects.status(p.path, p.name)), linked: p.linked });
+    switch (action) {
+      case "validate": return jsonReply(await projects.status(path));
+      case "init-git": return confirmed ? jsonReply(await projects.initGit(path)) : askFirst(projects.initGitPlan(path));
+      case "fix": {
+        const project = projects.find(name);
+        return this.#applyFix(await projects.fixesFor(project.path), project.path, data);
+      }
+      case "link": {
+        const project = projects.link(path, data["addChecks"] === true);
+        this.#load();
+        return show(project);
+      }
+      case "unlink":
+        projects.unlink(name);
+        this.#load();
+        return jsonReply({ ok: true });
+      case "clone": {
+        const url = String(data["url"] ?? "");
+        if (!confirmed) return askFirst(projects.clonePlan(url, name));
+        const project = await projects.clone(url, name);
+        this.#load();
+        return show(project);
+      }
+      default: {
+        const template = String(data["template"] || "astro");
+        if (!confirmed) return askFirst(projects.createPlan(name, template));
+        const project = await projects.create(name, template);
+        this.#load();
+        return show(project);
+      }
+    }
+  }
+
+  // The command runs in the project folder with the gates' scrubbed environment.
+  async #applyFix(fixes: readonly Fix[], path: string, data: Json): Promise<Reply> {
+    const fix = fixes.find((f) => f.id === data["fix"]);
+    if (fix === undefined) throw new ParseError("that fix is not needed any more");
+    const { projects, config } = this.#ready();
+    const isChecks = fix.id === CHECKS_FIX;
+    if (data["confirm"] !== true) {
+      const plan = { action: fix.label, command: isChecks ? fix.steps.map((argv) => fixCommand({ ...fix, steps: [argv] })).join("\n") : fixCommand(fix), target: projects.display(path) };
+      return askFirst(plan, isChecks ? "These commands will decide whether each change is kept. They run in a copy of the project on every build. This only adds them to your config; nothing runs now." : null);
+    }
+    if (isChecks) {
+      const added = projects.addChecks(path);
+      this.#load();
+      return jsonReply({ ok: true, label: fix.label, output: added.join("\n") });
+    }
+    return jsonReply({ ...(await runFix(fix, path, gateEnv(this.#o.env, config.gateEnvAllow))), label: fix.label });
+  }
+
+  // --- models and settings ---
+
+  #providers(): Promise<Provider[]> { return detectLocal({ http: this.#http, env: this.#o.env, ...this.#o.detect }); }
+
+  #custom(data: Json): Promise<Provider> {
+    const url = String(data["baseUrl"] ?? "").trim();
+    if (!/^https?:\/\/[\w.:[\]-]+(?:\/[\w./-]*)?$/.test(url)) throw new ParseError("an http(s) URL such as http://127.0.0.1:8080/v1");
+    const key = keyName(data["keyEnv"]);
+    return detectCustom(this.#http, url, key === null ? null : this.#o.env[key]);
+  }
+
+  async #providerAction(data: Json): Promise<Json> {
+    const [kind, action, model] = [String(data["kind"]), String(data["action"]), data["model"] ?? null];
+    actionArgv(kind, action, model); // refuses anything not on the list, before looking for the tool
+    const cli = (await this.#providers()).find((p) => p.kind === kind)?.cli;
+    if (!cli) throw new ParseError(`${kind.slice(0, 20)} was not found on this machine`);
+    const outcome = await runAction({ cli, kind, action, model, env: this.#o.env, cwd: this.#home });
+    return { ...outcome, ...(kind === "lmstudio" && action === "ls" ? { models: lmStudioModels(outcome.output) } : {}) };
+  }
+
+  // Write the chosen model into the config, then find out what it can do. With "async": true the page asks for progress.
+  async #useProvider(data: Json): Promise<Json> {
+    const kind = ["lmstudio", "ollama"].find((k) => k === data["kind"]) ?? "custom";
+    const model = String(data["model"] ?? "");
+    if (!MODEL_ID.test(model)) throw new ParseError("choose a model");
+    const second = data["as"] === "second";
+    const baseUrl = kind === "custom" ? stripSlash(String(data["baseUrl"] ?? "")) : (await this.#providers()).find((p) => p.kind === kind)?.baseUrl ?? "";
+    if (!/^https?:\/\//.test(baseUrl)) throw new ParseError("an http(s) URL");
+    useModel(this.#file, { name: kind, baseUrl, model, keyEnv: keyName(data["keyEnv"]), second });
+    this.#load();
+    const { config, probe } = this.#ready();
+    const name = second ? SECOND_PROFILE : kind;
+    const profile = config.profiles.get(name);
+    if (profile === undefined) throw new ConfigError(`profile ${name} was not saved`);
+    const started: Json = { status: "probing", profile: name, model, second };
+    this.#probing = started;
+    const finish = (end: Json): Json => {
+      if (this.#probing === started) this.#probing = end; // unless another model was chosen meanwhile
+      return end;
+    };
+    const work = probe.call(profile, true).then((caps) => finish({ status: "done", profile: name, model: caps.modelId, summary: describeCapabilities(caps), second }));
+    const fail = (error: unknown): Json => finish({ status: "error", profile: name, model, error: messageOf(error).slice(0, 200), second });
+    if (data["async"] === true) {
+      void work.catch(fail);
+      return started;
+    }
+    return work.catch((error: unknown) => {
+      fail(error);
+      throw error;
+    });
+  }
+
+  // --- assistants, limits, tool servers, skills, progress ---
+
+  /** Profiles that are assistants, by profile name. */
+  #connected(): { profile: string; id: string; label: string; model: string; models: readonly { id: string; label: string }[] }[] {
+    return [...(this.#loaded?.config.profiles.values() ?? [])].flatMap((p) => {
+      const id = toolOf(p.baseUrl);
+      const a = id === null ? undefined : this.#assistants.all.get(id);
+      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, models: a.models }];
+    });
+  }
+
+  #nameOf(choice: ModelChoice): string {
+    const a = this.#connected().find((c) => c.profile === choice.profile);
+    const model = a?.models.find((m) => m.id === choice.model)?.label ?? choice.model;
+    return a === undefined ? model.split("/").at(-1) ?? model : choice.model === "default" ? a.label : `${a.label} ${model}`;
+  }
+
+  async #assistantList(): Promise<Json[]> {
+    const [states, connected] = [await this.#assistants.states(), this.#connected()];
+    const { config } = this.#loaded ?? {};
+    return states.map((s) => {
+      const mine = connected.find((c) => c.profile === s.id && c.id === s.id);
+      return { ...s, connected: mine !== undefined, model: mine?.model ?? "default", helper: config?.helpers.includes(s.id) ?? false, builds: config?.roles.implementer === s.id };
+    });
+  }
+
+  async #connect(action: string | undefined, data: Json): Promise<Json[]> {
+    const { id } = this.#assistants.get(String(data["id"] ?? ""));
+    if (action === "disconnect") disconnectAssistant(this.#file, id);
+    else {
+      if (!this.#assistants.installed(id)) throw new ParseError("install it first, then look again");
+      const model = data["model"] === undefined ? undefined : String(data["model"]).trim() || "default";
+      if (model !== undefined && !ASSISTANT_MODEL.test(model)) throw new ParseError("that is not a model name");
+      connectAssistant(this.#file, id, { model, helper: typeof data["helper"] === "boolean" ? data["helper"] : undefined, everything: data["everything"] === true });
+    }
+    this.#load();
+    return this.#assistantList();
+  }
+
+  // One entry per tool, however many profiles use it. Asking costs nothing: no model is involved.
+  async #limits(refresh: boolean): Promise<Json[]> {
+    const tools = new Map(this.#connected().map((c) => [c.id, c.label]));
+    return Promise.all([...tools].map(async ([id, label]) => {
+      const limits: Limits | null = await this.#assistants.limits(id, refresh);
+      return { id, label, windows: limits?.windows ?? [], at: limits?.at ?? null, why: limits === null ? this.#assistants.get(id).noLimits ?? "It did not say. Is it signed in?" : null };
+    }));
+  }
+
+  #connections(): Json {
+    const { config } = this.#ready();
+    return { chat: config.chat, helpers: config.helpers, profiles: [...config.profiles.values()].map((p) => ({ name: p.name, model: this.#nameOf({ profile: p.name, model: p.model }), assistant: toolOf(p.baseUrl) !== null })),
+      skills: skillStates(this.#skills, config.skills), skillsFolder: join(this.#home, "skills"),
+      servers: [...config.mcp.values()].map((s) => ({ ...s, keySet: s.keyEnv === null ? null : Boolean(this.#o.env[s.keyEnv]) })) };
+  }
+
+  #saveConnections(data: Json): Json {
+    const part = (key: string): Json | undefined => (isObject(data[key]) ? data[key] : undefined);
+    const [skill, server] = [part("skill"), part("server")];
+    updateExtras(this.#file, { chat: part("chat"), rewards: part("rewards"), helpers: Array.isArray(data["helpers"]) ? data["helpers"].map(String) : undefined,
+      skill: skill === undefined ? undefined : { name: String(skill["name"]), on: skill["on"] === true },
+      server: server === undefined ? undefined : { name: String(server["name"]), value: isObject(server["value"]) ? server["value"] : null } });
+    this.#load();
+    return this.#connections();
+  }
+
+  async #testServer(name: string): Promise<Json> {
+    const server = this.#ready().config.mcp.get(name);
+    if (server === undefined) throw new ParseError("no such server");
+    if (server.url === null) throw new ParseError("a program is started by an assistant, so it cannot be tried here");
+    return { tools: (await new McpClient(server, this.#http, this.#o.env).tools()).map(({ name: tool, description, readOnly }) => ({ name: tool, description, readOnly })) };
+  }
+
+  #progressNow(): Json {
+    const rewards = this.#loaded?.config.rewards ?? { on: true, goal: 3, sound: false };
+    return { ...rewards, ...this.#progress.read(rewards.goal) };
+  }
+
+  // Nothing secret is in it: a profile's key variable is left out, even though it is only a name (I12).
+  #settings(): Json {
+    if (!isFile(this.#file)) return { configured: false };
+    const cfg = this.#rawConfig();
+    if (cfg === null) return { configured: false, error: "config.json is not valid JSON" };
+    const profiles = isObject(cfg["profiles"]) ? cfg["profiles"] : {};
+    const figma = typeof cfg["figmaTokenEnv"] === "string" ? cfg["figmaTokenEnv"] : "FIGMA_TOKEN";
+    return { configured: true, mode: currentMode(cfg), review: cfg["review"] ?? "full", modes: modeList(), first: primaryProfile(cfg), second: secondProfile(cfg), secondRoles: SECOND_ROLES,
+      runMode: cfg["mode"] ?? "pipeline", figma: { env: figma, set: Boolean(this.#o.env[figma]) },
+      profiles: Object.entries(profiles).map(([profile, p]) => ({ profile, model: isObject(p) ? p["model"] : null, baseUrl: isObject(p) ? p["baseUrl"] : null })) };
+  }
+
+  #saveSettings(data: Json): Reply {
+    const text = (key: string): string | undefined => (data[key] == null ? undefined : String(data[key]));
+    updateSettings(this.#file, { mode: text("mode"), runMode: text("runMode"), second: "second" in data ? text("second") || null : undefined });
+    this.#load();
+    return jsonReply(this.#settings());
+  }
+
+  async #doctor(project = ""): Promise<Json> {
+    const repo = project === "" || this.#loaded === null ? null : this.#loaded.projects.find(project).path;
+    const checks = await checkSetup({ configPath: this.#file, env: this.#o.env, repo, http: this.#http });
+    return { ready: isReady(checks), project: repo === null ? null : project, checks };
+  }
+
+  #rawConfig(): Json | null {
+    try {
+      return readConfigJson(this.#file);
+    } catch {
+      return null;
+    }
+  }
+
+  #load(): void {
+    if (!isFile(this.#file)) {
+      this.#loaded = null;
+      return;
+    }
+    const { env } = this.#o;
+    const config = loadConfig(this.#file, env);
+    const probe = new Probe({ http: this.#http, cacheDir: join(this.#home, ".cache"), env });
+    const projects = new Projects({ home: this.#home, configPath: this.#file, config, env });
+    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
+      const { path } = projects.find(name);
+      const git = new Git({ env: gateEnv(env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
+      const root = realpath(path);
+      if (realpath(await topLevel(path, git)) !== root) throw new ConfigError(`${name}: not the top folder of a git repository`);
+      return ChatTools.open({ root, stack: projects.stackFor(path), settings: config.agent, git, room });
+    } });
+    this.#loaded = { config, probe, projects, conversation };
+  }
+
+  #ready(): Loaded {
+    if (this.#loaded === null) throw new ConfigError(NO_MODEL);
+    return this.#loaded;
+  }
+}
+
+function modeList(): Json[] { return [...MODES].map(([id, { label, text }]) => ({ id, label, text })); }
+
+function askFirst(plan: ProjectPlan, note: string | null = null): Reply { return jsonReply({ confirm: { ...plan, ...(note === null ? {} : { note }) } }, 409); }
+
+function listOf(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
+
+function keyName(given: unknown): string | null {
+  const name = String(given ?? "");
+  if (name !== "" && !ENV_NAME.test(name)) throw new ParseError("give the name of an env var, not a key");
+  return name === "" ? null : name;
+}

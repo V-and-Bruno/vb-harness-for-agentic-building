@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.0 -->
+<!-- Copyright 2026 V and Bruno LLC -->
+<html lang="en" data-mode="{{MODE}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VB Harness · pair this device</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/theme.css">
+  <script src="/pair.js" defer></script>
+</head>
+<body>
+  <main class="pair">
+    <div class="brand"><img src="/logo.svg" alt="" width="66" height="28">VB Harness</div>
+    <h1>Pair this device</h1>
+    <p>Type the 6-digit code shown at the top of the app on the computer that runs the harness.</p>
+    <form id="pair-form" class="row">
+      <input id="code" class="input code" inputmode="numeric" autocomplete="one-time-code" maxlength="16" placeholder="123456" aria-label="Pairing code" required>
+      <button class="btn primary" type="submit">Pair</button>
+    </form>
+    <p id="msg" class="note" aria-live="polite"></p>
+    <p class="note">Only on a network you trust: traffic on this address is not encrypted.</p>
+  </main>
+</body>
+</html>

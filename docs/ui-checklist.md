@@ -3,73 +3,85 @@
 The automated tests cover the server, the API and the I15 rules. These checks need a browser and a person. Run them
 before a release, with a model server running, and note the browser and date.
 
-## Start and onboarding
+## Start
 
-- [ ] With no `config.json`, `ruby exe/harness` prints the URL and opens the browser on `127.0.0.1`.
-- [ ] Settings lists LM Studio and Ollama with their state. Nothing runs until a button is clicked.
-- [ ] LM Studio with the server stopped: "Start LM Studio's server" starts it; "List downloaded models" lists them;
-      "Load" loads one.
-- [ ] Ollama: "Pull" with a typed name pulls it (the download size shows in the output).
-- [ ] Custom: an OpenAI-compatible URL lists its models; typing a key instead of an env var name is refused.
-- [ ] "Use" a model: the summary reads like "16K context, JSON mode: yes, tools: no, thinking can be turned off".
-- [ ] With nothing installed, the page shows the LM Studio and Ollama links and the custom form.
+- [ ] Double-clicking the start file opens the app in its own window. With Node.js or Git missing, it says what the tool is for and asks
+      before installing it.
+- [ ] With no `config.json`, the app opens on "Welcome to VB Harness" and lists the models running on this computer.
+- [ ] LM Studio with the server stopped: **Start** starts it; **Load a downloaded model** loads one; **Free the memory**
+      unloads all.
+- [ ] Ollama: **Download** with a typed name pulls it.
+- [ ] **Another server**: an OpenAI-compatible address lists its models; typing a key instead of a variable name is refused.
+- [ ] **Use** on a model: what it can do shows in one line.
+- [ ] **Watch a demo** runs without a model and ends with changes to look at.
+- [ ] With a model and no project, the page offers to add one when you switch to **Build**.
 
 ## Chat
 
-- [ ] "New chat" creates a chat; the first message becomes its title (the top bar updates too); newest chats are on top, grouped Today and Earlier.
-- [ ] The ⋯ menu renames (in the app's own dialog) and deletes (asks first, in the app's own dialog).
-- [ ] The model picker lists "provider · model id" for every configured provider; switching mid-chat adds a note.
-- [ ] Enter adds a newline; Ctrl+Enter (⌘+Enter on macOS) sends. The box shows 6 lines and grows to 40% of the
-      window.
+- [ ] A new chat takes its first message as its title. The menu on a chat renames and deletes it, after asking.
+- [ ] Enter sends and Shift+Enter adds a line; **Settings → Building** swaps this.
 - [ ] A draft survives switching chats and reloading the page.
-- [ ] Replies stream with a pulsing cursor; Stop ends them. A thinking model shows "Thinking… Ns" with its latest line
-  of thought while it works, then folds to "Thought for Ns"; opening it shows the whole thought process, scrolling
-  inside its own panel. Reopening the chat still says how long it thought.
-- [ ] Markdown: headings, lists, emphasis and code blocks render; Copy copies a code block; links show as text.
+- [ ] Replies stream; **Stop** ends them. Thoughts fold away and can be opened, also after a reload.
+- [ ] Headings, lists, tables and code blocks render; code can be copied.
 - [ ] A reply containing `<img src=x onerror=alert(1)>` or `<script>` shows the text literally and runs nothing.
-- [ ] A long chat keeps working past the model's context (older messages are summarised).
+- [ ] A picture, a `.csv`, an `.xlsx` and a `.pdf` can be added; a text-only model says it cannot see pictures.
+- [ ] **Build this** fills the text box and starts nothing.
+- [ ] `/compact` and `/clear` work; `/clear` asks first.
 
 ## Build
 
-- [ ] Build mode shows the repo box; Send starts a run and a card appears.
-- [ ] The card shows the progress bar, the Now line ("updated … ago"), task rows with ✓ ● ○ ✕ ↷ marks, the steps of the active task, and the
-      counters. Marks are readable without colour.
-- [ ] "Why?" shows the reasons; clicking a reason lists its items as plain text.
-- [ ] A blocking question turns the card amber and asks it in the card, one field per question; "Answer and continue" continues the run.
-- [ ] A blocked task shows its reason and patch path.
-- [ ] Reloading the page during a run replays the card without gaps or duplicates.
-- [ ] A finished run shows a summary, the branch with "Copy branch", "View report" (the report opens beside the chat, tables as tables) and "Show details". A stopped or failed run has "Resume".
+- [ ] The card says in plain words what is happening and ticks off each part. **Details** is folded.
+- [ ] A question from the planner or the agent is asked in the card, and answering it continues the build.
+- [ ] A failed build says why in one sentence and offers **Try again** or **Continue**.
+- [ ] Reloading the page during a build shows it without gaps or duplicates. Closing the app mid-build and opening it
+      again shows it as stopped, with **Continue**.
+- [ ] A project without its dependencies says so above the text box; the fix shows its command and runs only after a yes.
+- [ ] **Preview** opens the project's site and can be stopped; the project's own folder has no new files afterwards.
+
+## Changes and files
+
+- [ ] A build whose every part passed gets the stamp; a click opens the picture, and copying and saving it work.
+- [ ] **Review changes** lists every changed file with added and removed lines, new and deleted files included.
+- [ ] **Files** opens any text file of the build. An edit is saved with **Save** and Ctrl+S, and shows up in **Changes**.
+- [ ] Leaving a file with unsaved edits asks first.
+- [ ] After an edit, the panel suggests running the checks again; **Run checks** shows which pass and which fail.
+- [ ] **Keep changes** shows the command and copies it. The project's own folder is unchanged until it is run.
+- [ ] Protected files (`.git`, `node_modules`) cannot be opened for editing.
+
+## Assistants, skills and tools
+
+- [ ] **Settings → Assistants** says for each tool whether it is installed, signed in and connected. The sign-in command copies.
+- [ ] Handing a chat over keeps the whole conversation, both ways, and a line says from whom to whom.
+- [ ] A model that asks another shows a row per question, with the answer inside, also after a reload.
+- [ ] The bars at the bottom left match what the tool itself reports, and follow after a reply.
+- [ ] A tool at its limit gives an error in words, with buttons to hand the chat over.
+- [ ] A skill can be turned on, picked from **+** and used by its name. A tool server that is down does not stop a chat.
+
+## Progress
+
+- [ ] Each part of a build shows its points once it passes, and the finished build adds them up. A demo shows none.
+- [ ] A new level and a milestone are announced once. With "reduce motion" on, nothing moves.
+- [ ] Turned off in **Settings → Progress**, nothing of it is left on the other pages.
 
 ## Look
 
-- [ ] Inter is used everywhere (DevTools: computed font); code uses the monospace stack at 13.5px.
-- [ ] Colours match docs/decisions.md ("A calmer app"); body text is readable (WCAG AA); the focus ring is visible on every control.
-- [ ] With "reduce motion" on, nothing pulses.
-- [ ] DevTools console: no CSP violations, no errors.
+- [ ] Light and dark follow the computer, and a fixed choice sticks after a reload with no flash of the other.
+- [ ] A colour set or a picked colour applies at once and is still there after a reload. Hard-to-read text is flagged.
+- [ ] Everything works with the keyboard, and the focus ring is visible. With "reduce motion" on, nothing moves.
+- [ ] At phone width (375 px) nothing scrolls sideways; the chat list opens over the page; the panel fills the screen.
+- [ ] The browser console shows no errors.
 
-## Appearance and phones
+## Desktop window
 
-- [ ] Settings → Appearance: System follows the computer's setting; Dark and Light stick after a reload, with no flash
-      of the other look on load.
-- [ ] A preset or a colour picker changes the page at once and is saved as you go: it is still there after leaving
-      Settings and after a reload. The dark look's colours never show in the light look.
-- [ ] Text that is hard to read (below 4.5:1) is flagged under the colour pickers.
-- [ ] The browser tab reads "VB Harness" with the VB icon, on the app and on the pairing page.
-- [ ] Each chat in the sidebar has a delete button (on hover, or always on a touch screen); a chat whose build is
-      still going is not deleted. The Settings tabs show no scrollbar.
-- [ ] The sidebar shows Building, Needs you, Failed, Stopped or ✓ for a chat's latest build, and the top bar stops
-      saying "working" when a run ends.
-- [ ] At phone width (375px): the menu button opens the chat list over the page and choosing a chat closes it; no
-      sideways scrolling anywhere; the build card, Settings and the dialogs fit; typing does not zoom the page.
+- [ ] A second start brings the open window to the front instead of opening another.
+- [ ] Closing the window during a build asks first; closing it otherwise leaves no process behind.
+- [ ] Leaving with an unsaved edit asks first. The window opens again where it was.
+- [ ] Links to other sites open in the browser. Copy and paste work, also from the right-click menu.
+- [ ] A build that finishes while the window is in the background shows a notification.
+- [ ] The installer (`npm run dist --prefix desktop`) installs, starts, finishes the demo and uninstalls.
 
-## Setup fixes, Preview and LAN mode
+## Phone
 
-- [ ] A project without `node_modules` says so in a card in the chat, above the text box, with a Fix button; Fix shows
-      the exact command in that card, runs it only after "Run it", shows its output there, and the project becomes
-      ready (a fresh project stays clean).
-- [ ] A build that stops at intake keeps its reason after a reload, with the fixes it can offer and Build again.
-- [ ] Closing the app mid-build, then opening it again, shows that build as Stopped with Resume, not Building.
-- [ ] Preview starts the project's dev server, shows Open preview when it answers, and Stop preview ends it; the
-      project's checkout has no new files afterwards.
-- [ ] `harness ui --lan`: the banner shows the address and code; a phone pairs with the code and can chat and
-      build; Settings, Add project, Fix and Preview are not offered there; Stop sharing signs the phone out.
+- [ ] **Settings → Phone → Share on this Wi-Fi**: the line at the top shows the address and code; a phone pairs with the
+      code and can chat, build and read the summary. Changes, files, adding projects, fixes, Preview and Settings are not offered
+      there. **Stop sharing** signs it out.

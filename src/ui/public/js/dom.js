@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import { ICONS } from "./icons.js";
+
+// Building blocks of the page. Text goes in with textContent only: nothing here can turn a string into markup (I15).
+
+const SVG = "http://www.w3.org/2000/svg";
+
+export function icon(name, cls = "") {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", `icon ${cls}`.trim());
+  svg.setAttribute("aria-hidden", "true");
+  for (const part of ICONS[name]) {
+    const [tag, attrs] = typeof part === "string" ? ["path", { d: part }] : part;
+    const node = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    svg.append(node);
+  }
+  return svg;
+}
+
+/** el("div", {class, text, title, onclick, ...}, children); null and false are left out. */
+export function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "value") node.value = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+export const $ = (id) => document.getElementById(id);
+
+/** Show why something failed next to what the user clicked, instead of the last message there. */
+function failAt(b, text) {
+  const row = b.closest(".row") ?? b;
+  if (row.nextElementSibling?.matches(".problem")) row.nextElementSibling.remove();
+  if (text) row.after(problem(text));
+}
+
+/** A button that is off while its action runs, and says why it failed. attrs.icon names an icon. */
+export function button(label, action, { icon: name, primary, quiet, keep, ...attrs } = {}, before = []) {
+  const b = el("button", { type: "button", class: `btn${primary ? " primary" : ""}${quiet ? " quiet" : ""}${keep ? " keep-btn" : ""}`, ...attrs }, name && icon(name), before, label);
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    failAt(b);
+    try {
+      await action(b);
+    } catch (e) {
+      failAt(b, e.message);
+    } finally {
+      b.disabled = false;
+    }
+  });
+  return b;
+}
+
+/** Copy text and say so on the button. */
+export async function copy(text, b) {
+  const { textContent } = b;
+  try {
+    await navigator.clipboard.writeText(text);
+    b.lastChild.textContent = "Copied";
+  } catch {
+    b.lastChild.textContent = "Select and copy it";
+  }
+  setTimeout(() => { b.lastChild.textContent = textContent; }, 1500);
+}
+export const copyButton = (text, label = "Copy") => button(label, (b) => copy(text, b), { icon: "copy", quiet: true });
+
+/** Say something to screen readers. */
+export function announce(text) { $("status").textContent = text; }
+
+export const working = (text) => el("p", { class: "working" }, el("span", { class: "spin" }), alive(text));
+/** Text that shimmers while something goes on. */
+export const alive = (text) => el("span", { class: "alive", text });
+export const problem = (text) => el("p", { class: "problem", role: "alert", text });
+
+/** A menu below or above an element. items: {label, detail, icon, action, checked, danger} or {heading, extra} */
+export function menu(anchor, items, { right = false } = {}) {
+  const open = document.querySelector(".menu");
+  if (open) {
+    open.shut();
+    if (open.anchor === anchor) return; // a second click closes it
+  }
+  const box = el("div", { class: "menu", role: "menu" }, items.filter(Boolean).map((i) => i.heading ? el("div", { class: "heading" }, i.heading, i.extra) : i.line ? el("hr") :
+    el("button", { type: "button", role: i.checked === undefined ? "menuitem" : "menuitemradio", "aria-checked": i.checked, class: i.danger ? "danger" : null, onclick: () => {
+      close();
+      i.action();
+    } }, i.icon && icon(i.icon), el("span", { class: "grow" }, el("span", { class: "path", text: i.label }), i.detail && el("small", { text: i.detail })), i.checked && icon("check"))));
+  const close = () => {
+    box.remove();
+    anchor.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", key, true);
+  };
+  Object.assign(box, { anchor, shut: close });
+  anchor.setAttribute("aria-expanded", "true");
+  const outside = (ev) => { if (!box.contains(ev.target) && !anchor.contains(ev.target)) close(); };
+  const key = (ev) => {
+    const all = [...box.querySelectorAll("button")];
+    const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+    if (step) {
+      ev.preventDefault();
+      all[(all.indexOf(document.activeElement) + step + all.length) % all.length]?.focus();
+    } else if (ev.key === "Escape") {
+      ev.stopPropagation();
+      close();
+      anchor.focus();
+    }
+  };
+  document.body.append(box);
+  const at = anchor.getBoundingClientRect();
+  box.style.left = `${Math.max(8, Math.min(right ? at.right - box.offsetWidth : at.left, innerWidth - box.offsetWidth - 8))}px`;
+  box.style.top = `${at.bottom + box.offsetHeight + 8 > innerHeight ? Math.max(8, at.top - box.offsetHeight - 6) : at.bottom + 6}px`;
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("keydown", key, true);
+  (box.querySelector('[aria-checked="true"]') ?? box.querySelector("button"))?.focus({ focusVisible: false });
+}
+
+/** A dialog. @returns {close}; actions are drawn at the bottom */
+export function dialog(title, body, actions = [], onclose = () => {}) {
+  const box = el("dialog", { "aria-label": title }, el("div", { class: "row head" }, el("h2", { text: title }), el("span", { class: "grow" }),
+    el("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: () => box.close() }, icon("x"))), body, el("div", { class: "row actions" }, actions));
+  box.addEventListener("close", () => {
+    box.remove();
+    onclose();
+  });
+  document.body.append(box);
+  box.showModal();
+  return { close: () => box.close(), actions: box.lastChild };
+}
+
+/** @returns whether the user said yes */
+export function confirmed(title, text, yes, danger = false) {
+  return new Promise((done) => {
+    let answer = false;
+    const box = dialog(title, el("p", { text }), [button("Cancel", () => box.close()), button(yes, () => {
+      answer = true;
+      box.close();
+    }, danger ? { class: "btn danger" } : { primary: true })], () => done(answer));
+  });
+}
+
+/** Redraw part of the page only when what it shows has changed, so a text box in it keeps what was typed. */
+export function redraw(node, key, draw) {
+  const now = JSON.stringify(key);
+  if (node.shown === now) return;
+  node.shown = now;
+  node.replaceChildren(...[draw()].flat().filter(Boolean));
+}
+
+/** A button that opens a list and shows the chosen one. options: [value, name] */
+export function dropdown(label, options, current, choose) {
+  const b = el("button", { type: "button", class: "btn", "aria-label": label, "aria-haspopup": "menu", onclick: () => menu(b, options.map(([value, name]) => ({ label: name, checked: value === current, action: () => choose(value) }))) },
+    el("span", { class: "path", text: options.find(([value]) => value === current)?.[1] ?? options[0]?.[1] ?? "" }), icon("updown"));
+  return b;
+}
+
+/** Remembered in this browser; storage may be off. */
+export const remember = (key, value) => { try { localStorage.setItem(`harness.${key}`, value); } catch { /* not remembered then */ } };
+export const remembered = (key) => { try { return localStorage.getItem(`harness.${key}`) ?? ""; } catch { return ""; } };
+
+/** One of a few choices, as cards with an explanation. options: [value, name, text, icon] */
+export function choices(label, options, current, choose) {
+  return el("div", { class: "choices", role: "radiogroup", "aria-label": label }, options.map(([value, name, text, sign]) =>
+    el("button", { type: "button", role: "radio", "aria-checked": String(value === current), onclick: () => choose(value) }, sign && icon(sign), el("strong", { text: name }), el("span", { text }))));
+}

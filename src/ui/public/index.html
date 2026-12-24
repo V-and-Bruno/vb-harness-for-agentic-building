@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.0 -->
+<!-- Copyright 2026 V and Bruno LLC -->
+<html lang="en" data-mode="{{MODE}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="harness-token" content="{{TOKEN}}">
+  <title>VB Harness</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/theme.css" id="theme">
+  <script src="/js/app.js" type="module"></script>
+</head>
+<body>
+  <aside class="side" id="side" aria-label="Chats">
+    <div class="bar-top">
+      <img class="logo" src="/logo.svg" alt="" width="57" height="24"><strong>VB Harness</strong><span class="grow"></span>
+      <button class="icon-btn side-toggle" type="button" data-icon="sidebar" title="Hide the sidebar (Ctrl+B)" aria-label="Hide the sidebar" aria-controls="side"></button>
+    </div>
+    <div id="side-app" class="side-part">
+      <button id="new-chat" class="row-btn" type="button" data-icon="compose"><span class="path">New chat</span><kbd data-key="Alt+N"></kbd></button>
+      <button id="find" class="row-btn" type="button" data-icon="search"><span class="path">Search</span><kbd data-key="Ctrl+K"></kbd></button>
+      <nav id="chat-list" class="chats" aria-label="Chat list"></nav>
+      <div id="limits" class="limits" aria-label="Limits of your assistants" hidden></div>
+      <button id="level" class="row-btn level" type="button" aria-label="Your progress" hidden></button>
+      <button id="open-settings" class="row-btn" type="button" data-icon="gear"><span class="path">Settings</span></button>
+    </div>
+    <div id="side-settings" class="side-part" hidden></div>
+  </aside>
+  <main class="main">
+    <header class="top bar-top">
+      <button class="icon-btn side-toggle" type="button" data-icon="sidebar" title="Show the sidebar (Ctrl+B)" aria-label="Show the sidebar" aria-controls="side"></button>
+      <span id="crumb" class="crumb" hidden></span>
+      <h1 id="title"></h1>
+      <button id="chat-menu" class="icon-btn" type="button" data-icon="more" aria-label="Chat actions" aria-haspopup="menu" hidden></button>
+      <span class="grow"></span>
+      <button id="context" class="text-btn" type="button" hidden></button>
+      <button id="open-panel" class="btn quiet" type="button" hidden></button>
+    </header>
+    <div id="banner" class="banner" role="status" hidden></div>
+    <section id="view" class="view"></section>
+    <footer id="composer" class="composer">
+      <div class="box">
+        <div id="attached" class="attached" hidden></div>
+        <textarea id="input" rows="1" aria-label="Message"></textarea>
+        <div class="bar">
+          <button id="add" class="icon-btn" type="button" data-icon="plus" title="Add" aria-label="Add a file or a project" aria-haspopup="menu"></button>
+          <div class="switch" role="radiogroup" aria-label="What to do">
+            <button id="mode-chat" type="button" role="radio" title="Ask questions and plan. Nothing is changed.">Chat</button>
+            <button id="mode-build" type="button" role="radio" title="Write code, in a separate copy.">Build</button>
+          </div>
+          <button id="project" class="pick" type="button" aria-label="Project" aria-haspopup="menu"></button>
+          <button id="care" class="pick" type="button" aria-label="How careful" aria-haspopup="menu"></button>
+          <span class="grow"></span>
+          <button id="model" class="pick" type="button" aria-label="Model" aria-haspopup="menu"></button>
+          <button id="stop" class="send" type="button" data-icon="stop" title="Stop" aria-label="Stop" hidden></button>
+          <button id="send" class="send" type="button" data-icon="send" title="Send" aria-label="Send"></button>
+        </div>
+      </div>
+      <p id="note" class="note" aria-live="polite"></p>
+      <div id="starters" class="starters" hidden></div>
+      <input id="file" type="file" multiple hidden>
+    </footer>
+  </main>
+  <aside id="panel" class="panel" aria-label="Code" hidden></aside>
+  <div id="toasts" class="toasts"></div>
+  <div id="status" class="sr-only" role="status" aria-live="polite"></div>
+</body>
+</html>

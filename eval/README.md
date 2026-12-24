@@ -40,7 +40,7 @@ run's worktree gets it as hard links.
 ## Run
 
 ```bash
-ruby eval/run_eval.rb --config config.json --profile-map eval/profile-map.example.json
+node src/cli/main.ts eval --config config.json --profile-map eval/profile-map.example.json
 ```
 
 Options: `--tasks 'eval/tasks/0[1-3]*'` picks tasks, `--keep` keeps the worktrees, `--json` prints the scores as

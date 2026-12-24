@@ -1232,3 +1232,96 @@ Fixes for three issues found in a real run (pipeline mode, `review: light`, `--f
   `thinking.budgetTokens: 0` in a profile now turns thinking off from the first request regardless of which thinking
   control the server uses. `README.md` documents that `dependencyDirs` accepts plain folder names at the repository
   root only.
+
+## The harness moves to TypeScript (1.0.0)
+
+People who tried the harness reported the same thing: installing Ruby was the hard part, above all on Windows. The
+harness is now TypeScript, run by Node.js as it is. This replaces every entry above about Ruby itself (gems, `Data.define`,
+`bin/check`, `Harness::Ascii`); the entries about behaviour still hold, and names such as `Plan::Checks` now mean the
+module `src/plan/checks.ts`.
+
+- **Why TypeScript and not Go or Rust.** Node.js is already on the computer of anyone who builds websites. Electron
+  contains it too, so the desktop window runs the same files. The harness waits for a model and for checks, so a faster language would not make a build faster, and it would leave fewer people able to help.
+- **No build in the repository.** Node.js 22.18 strips types by itself, so `npm start` runs `src/`. Only syntax that can
+  be stripped is allowed (`erasableSyntaxOnly`). Node.js does not strip types inside `node_modules`, so the package
+  carries compiled files in `dist/`.
+- **I14 now says:** no npm dependencies at run time; only Node's modules on an allowlist and files of this repository.
+  Every other invariant is unchanged and has the same tests. Processes start only in `src/exec.ts`.
+- **Files stay compatible.** `config.json`, chats, runs and their events keep their format. The version is 1.0.0 because the
+  way to start the harness, and what it needs, changed.
+- **Small differences.** `doctor` checks Node.js instead of Ruby. JSON repair also escapes raw line breaks inside strings.
+  Stopping a build closes its open model request at once. The report starts with a plain summary, and the technical part
+  follows under "Technical details". `harness eval` replaces `eval/run_eval.rb`. `cleanup` and `push`, which only said they
+  did not exist yet, are gone.
+
+## Fewer things on screen, and a familiar look (1.0.0)
+
+The app showed everything it knew. Most people who use it do not write code for a living, so each screen now shows one
+thing to do, in everyday words, and keeps the rest one click away.
+
+- **Three parts:** chats, the conversation, and the code when you ask for it.
+- **The build card** says what is happening in a sentence. Checks, rejected answers, tokens and agent steps are under
+  **Details**. Failures are explained in a sentence with the button that helps.
+- **Colours and shapes come from the logo**, three slanted letters. Greys carry the app. A solid slab marks where you are,
+  and the blend of the logo (pink, violet, blue) marks what to do next. Buttons, tabs and titles lean at the logo's angle; text to
+  read stays upright. Green is proven, amber is "needs you", red is a problem. This replaces "A calmer app, colours of your
+  own" and the Newsreader headings of 0.1.83; Inter stays, and people can still pick their own colours.
+- **Learned from other tools.** T3 Code: the centred text box with the model in it, and the plain list of chats. Conductor:
+  files with their added and removed lines, and a status bar over the changes that names the next step. Linear: a quiet
+  sidebar and soft borders. The Codex app: one question on an empty page, and one box to find anything. The logo, words and
+  colours are our own.
+- **A stamp on a build that passed.** The logo lands on a build when every part of it passed the checks, and a click makes a
+  picture to share. The picture is made in the page, nothing is sent anywhere, and the request is on it only when the user
+  ticks a box.
+- **Icons** are drawn for the app at the size they are shown, with the logo's cut corners. Nothing is loaded from the internet.
+
+## A desktop app (1.0.0)
+
+- **A window around the same app.** `desktop/` starts the harness's own server in a second process and shows its page. There
+  is no second user interface, and no private channel between page and window, so every rule of the page (I15) still holds:
+  loopback only, the per-start token, model output as text. The page runs sandboxed.
+- **Electron, and only there.** It contains a Node.js that runs our TypeScript as it is, and the same browser on every
+  system. Tauri is much smaller, but needs a Rust toolchain and a separate Node.js beside it. Electron is a development
+  dependency of `desktop/`, never of the harness, which stays without npm dependencies (I14); `test/desktop.test.ts` checks this.
+- **The browser way stays,** for the command line, phones and computers without the window.
+- **Not signed yet.** Signing needs a certificate in the company's name. Until then the start file is the main way in, and
+  installers are made with `npm run dist --prefix desktop`.
+
+## Read and edit the code, but merging stays yours (1.0.0)
+
+- The panel shows a build's changes against the commit it started from, and lets you edit any text file of the build.
+- **Edits go to the build's copy,** through the same path guard as the model's edits, and each save is a commit on the
+  build's branch. Your checkout is not touched (I11). Editing is refused while the build is still running.
+- **Checks can be run again** after an edit. They are the project's own gates, started by a click, never by a model (I15).
+- **The harness does not merge** (I4). **Keep changes** shows `git merge harness/<runId>` to copy. A button that
+  merges would be easier, but it would be the first time the harness writes to your own checkout, so it needs a decision
+  of its own.
+- A paired phone sees the summary only: it cannot read the code, edit files or run the checks.
+
+## Assistants, helpers and limits (1.0.0)
+
+- **An eighth place that starts processes** (I4), approved by the owner on 2026-12-24: `src/providers/assistants.ts` starts the
+  assistants the user connected. The approval covers those tools only. They run with fixed arguments that let them read, and
+  what they answer is text; `test/guardrails.test.ts` checks both the place and the arguments.
+- **Their own tools instead of keys.** The user signs in with each tool, so the harness never sees a password or token (I12),
+  and a plan the user already pays for is enough. The harness asks only whether the user is signed in, not who they are.
+- **Vendors are data.** `assistants.json` holds commands, arguments and how to read the answers; `src/` knows no vendor (I1). A
+  new tool needs no code when it answers in lines of JSON.
+- **An assistant is a profile** with a `tool:` address. The model picker, roles, builds and helpers need no special case.
+- **Reading a project** happens in a copy of the last commit, without files that look like secrets, so uncommitted and
+  ignored files never reach a provider.
+- **Models ask each other through the harness.** A model that calls tools gets `ask_model`; any other writes `<ask>` in its
+  text, which is taken out before the user sees it. The helper gets the question only, its answer is fenced (I9), and there are
+  at most four questions in a reply or a task.
+- **Limits are asked for without a model,** so looking costs nothing. A tool that does not report them is shown as such,
+  never estimated.
+- **Tool servers over HTTP only.** The harness does not start MCP server programs: that would be a ninth place, running
+  programs we know nothing about. An assistant that supports them starts them.
+
+## Rewards (1.0.0)
+
+- **Only proven work earns points:** parts that passed the project's gates, read from the event log. Chatting, starting builds or
+  time spent earn nothing, so the way to more points is work that is really done.
+- **No tricks.** No chance, no timers, no loss: a day off does not end a streak, points never go down, and there are no reminders.
+  All of it can be turned off.
+- **What was reached stays,** in `progress.json`, also when a run's folder is deleted. Demos do not count.

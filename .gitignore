@@ -6,7 +6,7 @@ logs/
 .cache/
 harness.lock
 *.log
-*.gem
+*.tgz
 *.tmp
 demo/
 
@@ -27,3 +27,10 @@ projects/
 
 # The app's look (Settings · Appearance)
 appearance.json
+
+# Progress and the user's own skills
+progress.json
+skills/
+node_modules/
+dist/
+desktop/out/

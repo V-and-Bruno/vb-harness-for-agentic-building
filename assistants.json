@@ -1,0 +1,117 @@
+{
+  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask' and 'limits' are fixed arguments; only {model}, {file} and {tools} are filled in, and what a tool is asked goes to its standard input.",
+  "_skills": [".agents/skills", ".claude/skills"],
+  "claude": {
+    "label": "Claude",
+    "command": "claude",
+    "places": [".local/bin"],
+    "site": "https://code.claude.com/docs/en/setup",
+    "signIn": "claude auth login",
+    "env": ["CLAUDE_CONFIG_DIR"],
+    "contextTokens": 200000,
+    "models": [{ "id": "default", "label": "Your plan's default" }, { "id": "opus", "label": "Opus" }, { "id": "sonnet", "label": "Sonnet" }, { "id": "haiku", "label": "Haiku" }],
+    "status": { "argv": ["auth", "status"], "is": { "loggedIn": true } },
+    "ask": {
+      "argv": ["-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--restricted", "--strict-mcp-config", "--no-session-persistence"],
+      "model": ["--model", "{model}"],
+      "read": ["--tools", "Read,Grep,Glob"],
+      "noRead": ["--tools", ""],
+      "mcp": ["--mcp-config", "{file}", "--allowedTools", "{tools}"]
+    },
+    "events": [
+      { "is": { "type": "stream_event", "event.delta.type": "text_delta" }, "text": "event.delta.text" },
+      { "is": { "type": "stream_event", "event.delta.type": "thinking_delta" }, "thinking": "event.delta.thinking" },
+      { "is": { "type": "assistant" }, "each": "message.content", "eachIs": { "type": "tool_use" }, "read": "name", "target": ["input.file_path", "input.pattern", "input.path"] },
+      { "is": { "type": "rate_limit_event" }, "limits": [
+        { "minutes": 300, "used": "rate_limit_info.unifiedWindows.five_hour.utilization", "resets": "rate_limit_info.unifiedWindows.five_hour.resetsAt", "whole": 1 },
+        { "minutes": 10080, "used": "rate_limit_info.unifiedWindows.seven_day.utilization", "resets": "rate_limit_info.unifiedWindows.seven_day.resetsAt", "whole": 1 }
+      ] },
+      { "is": { "type": "result", "is_error": true }, "error": "result" }
+    ],
+    "limits": {
+      "argv": ["-p", "/usage", "--restricted", "--strict-mcp-config", "--no-session-persistence"],
+      "lines": [
+        { "minutes": 300, "match": "^Current session: (\\d+)% used.*?(?:resets (.+?))?(?: \\(.*)?$" },
+        { "minutes": 10080, "match": "^Current week \\(all models\\): (\\d+)% used.*?(?:resets (.+?))?(?: \\(.*)?$" }
+      ]
+    }
+  },
+  "codex": {
+    "label": "GPT",
+    "command": "codex",
+    "places": [".local/bin", ".codex/bin"],
+    "site": "https://developers.openai.com/codex/cli",
+    "signIn": "codex login",
+    "env": ["CODEX_HOME"],
+    "contextTokens": 128000,
+    "models": [{ "id": "default", "label": "The tool's own choice" }],
+    "status": { "argv": ["login", "status"] },
+    "ask": {
+      "argv": ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"],
+      "model": ["--model", "{model}"],
+      "end": ["-"]
+    },
+    "events": [
+      { "is": { "type": "item.completed", "item.type": "agent_message" }, "text": "item.text", "block": true },
+      { "is": { "type": "item.completed", "item.type": "reasoning" }, "thinking": "item.text", "block": true },
+      { "is": { "type": "item.started", "item.type": "command_execution" }, "read": "item.type", "target": ["item.command"] },
+      { "is": { "type": "turn.failed" }, "error": "error.message" },
+      { "is": { "type": "error" }, "error": "message" }
+    ],
+    "limits": {
+      "argv": ["app-server"],
+      "send": [
+        { "method": "initialize", "id": 0, "params": { "clientInfo": { "name": "vb_harness", "title": "VB Harness", "version": "1.0.0" } } },
+        { "method": "initialized", "params": {} },
+        { "method": "account/rateLimits/read", "id": 1 }
+      ],
+      "answer": { "id": 1 },
+      "windows": [
+        { "minutes": "result.rateLimits.primary.windowDurationMins", "used": "result.rateLimits.primary.usedPercent", "resets": "result.rateLimits.primary.resetsAt" },
+        { "minutes": "result.rateLimits.secondary.windowDurationMins", "used": "result.rateLimits.secondary.usedPercent", "resets": "result.rateLimits.secondary.resetsAt" }
+      ]
+    }
+  },
+  "gemini": {
+    "label": "Gemini",
+    "command": "gemini",
+    "places": [".local/bin"],
+    "site": "https://geminicli.com/docs/get-started/installation/",
+    "signIn": "gemini",
+    "env": ["GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT"],
+    "contextTokens": 200000,
+    "models": [{ "id": "default", "label": "Automatic" }, { "id": "pro", "label": "Pro" }, { "id": "flash", "label": "Flash" }],
+    "ask": {
+      "argv": ["--output-format", "stream-json", "--approval-mode", "plan", "--skip-trust"],
+      "model": ["--model", "{model}"],
+      "end": ["--prompt", "Answer the last message above."]
+    },
+    "events": [
+      { "is": { "type": "message", "role": "assistant" }, "text": "content" },
+      { "is": { "type": "tool_use" }, "read": "tool_name", "target": ["parameters.file_path", "parameters.absolute_path", "parameters.path", "parameters.pattern"] },
+      { "is": { "type": "error", "severity": "error" }, "error": "message" },
+      { "is": { "type": "result", "status": "error" }, "error": "error.message" }
+    ],
+    "noLimits": "This tool does not report how much of its limit is left."
+  },
+  "opencode": {
+    "label": "OpenCode",
+    "command": "opencode",
+    "places": [".opencode/bin", ".local/bin"],
+    "site": "https://opencode.ai/docs/",
+    "signIn": "opencode auth login",
+    "env": ["OPENCODE_CONFIG_DIR"],
+    "contextTokens": 128000,
+    "models": [{ "id": "default", "label": "The tool's own choice" }],
+    "ask": {
+      "argv": ["run", "--format", "json", "--agent", "plan"],
+      "model": ["--model", "{model}"]
+    },
+    "events": [
+      { "is": { "type": "text" }, "text": "part.text", "block": true },
+      { "is": { "type": "tool_use" }, "read": "part.tool", "target": ["part.state.input.filePath", "part.state.input.path", "part.state.input.pattern"] },
+      { "is": { "type": "error" }, "error": "error.data.message" }
+    ],
+    "noLimits": "OpenCode shows its limits only on its website."
+  }
+}

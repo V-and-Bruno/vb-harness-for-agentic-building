@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import { $, button, el } from "./dom.js";
+
+const TOKEN = document.querySelector('meta[name="harness-token"]')?.content ?? "";
+/** A phone in LAN mode: models, projects, code and settings stay on the computer. */
+export const REMOTE = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+
+export class ApiError extends Error {
+  constructor(message, status, data) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
+
+async function call(path, options) {
+  let res;
+  try {
+    res = await fetch(path, options);
+  } catch {
+    throw new ApiError("The harness is not running any more. Start it again, then reload this page.", 0);
+  }
+  if (res.status === 401) location.replace("/"); // this device is not paired any more
+  const isJson = (res.headers.get("content-type") ?? "").includes("json");
+  const data = isJson ? await res.json() : await res.text();
+  if (res.ok) return data;
+  if (res.status === 403 && String(data?.error).includes("token")) banner("The harness was started again. Reload the page to go on.", button("Reload", () => location.reload(), { primary: true }));
+  throw new ApiError(data?.error ?? `The harness answered ${res.status}`, res.status, data);
+}
+
+export const get = (path) => call(path);
+export const post = (path, body = {}) => call(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Harness-Token": TOKEN }, body: JSON.stringify(body) });
+
+/** For actions that first show the exact command: @returns {confirm: plan} or {done: result} */
+export async function ask(path, body) {
+  try {
+    return { done: await post(path, body) };
+  } catch (e) {
+    if (e.status === 409 && e.data?.confirm) return { confirm: e.data.confirm };
+    throw e;
+  }
+}
+
+/** One line above everything; no text takes it away. */
+export function banner(text, ...more) {
+  $("banner").replaceChildren(...(text ? [el("span", { text }), ...more] : []));
+  $("banner").hidden = !text;
+}
+
+/** What the whole page shares. views is filled by app.js, so the parts need not import each other. */
+export const app = { state: { chats: [], models: [], efforts: [], configured: false }, projects: [], chat: null, views: {} };
+/** "A, B or C": every assistant that can be connected. */
+export const assistantNames = (type = "disjunction") => new Intl.ListFormat("en-GB", { type }).format(app.state.assistantNames ?? []);
+export const go = (view, ...args) => app.views[view](...args);
+
+export async function loadState() {
+  app.state = await get("/api/state");
+  if (app.state.configured) app.projects = await get("/api/projects").catch(() => []);
+}
+
+/** Wait until the check of a newly chosen model ended. */
+export async function probed() {
+  for (;;) {
+    const p = await get("/api/probe");
+    if (p.status !== "probing") return p;
+    await new Promise((r) => setTimeout(r, 700));
+  }
+}

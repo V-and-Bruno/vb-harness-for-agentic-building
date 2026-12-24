@@ -8,9 +8,7 @@ make the model smarter: it breaks your request into small tasks, has the model w
 and keeps a change only when your type check, lint, build and tests pass and an independent review can't prove it
 wrong.
 
-[![VB Harness intro video: make free local models ship verified web code, connect LM Studio in one click, choose Quick/Balanced/Careful built-in eval modes, watch isolated worktree checks catch and auto-fix a type error while the evidence gate drops unproven claims, and preview the finished Astro site alongside Phone LAN mode](docs/media/intro-preview.webp)](docs/media/intro.mp4)
-
-*36-second overview (1080p, 120 fps) — click for full-resolution MP4. Also see the [28-second proof-first build walkthrough](docs/media/recording.mp4).*
+![VB Harness: a finished build in the chat, and beside it the changed lines of each file, with buttons to edit the files, run the checks again and keep the result](docs/media/app-changes.png)
 
 - **Your checks decide, not the model.** Every change runs your type check, lint, build and tests. A change that
   breaks one goes back to the model with the exact errors, and only a green change is committed.
@@ -24,9 +22,14 @@ wrong.
   will be proved; the plan is checked before any code is written.
 - **You see what it cost.** Every model call is counted by role (planner, implementer, fixer, reviewer), so you know
   where the time and tokens went.
-- **Nothing to install but Ruby.** Zero gem dependencies; the harness is plain Ruby and git.
-- **A calm app for all of it.** Plan in Chat and watch the model think, start a build, steer it with a note, preview
-  the result, even from your phone.
+- **Your other AI plans, in the same chat.** Connect Claude, GPT, Gemini or OpenCode through their own tools, hand a chat
+  over from one model to another, let models ask each other, and see how much of each plan is left.
+- **Progress you can feel.** Every part that passes your checks earns points toward levels, a daily goal and milestones.
+  Only proven work counts.
+- **A desktop app.** It opens in its own window, like any program. The harness itself has no npm dependencies; only the
+  window needs one, [Electron](https://www.electronjs.org/).
+- **An app you can read at a glance.** Plan in Chat, start a build, see every changed line, edit the code yourself,
+  preview the result, even from your phone.
 
 Get real coding work out of the model on your own machine. The harness plans a feature as small tasks, has your
 local model implement them one at a time, proves every change with your project's own type check, lint, build and
@@ -39,16 +42,16 @@ vLLM, or a hosted API.
 **Documentation: [vb-harness.vandbruno.net](https://vb-harness.vandbruno.net)**, with the guides, the cookbook and the design
 decisions.
 
+**New in 1.0:** the harness is now a desktop app, written in TypeScript; Ruby is gone. The app has a new, calmer look and
+a panel to read and edit what a build changed. Your `config.json`, chats and runs stay where they are.
+[What changed, and why TypeScript](#why-typescript).
+
 **Status: early development.** Everything below works and is tested, but expect rough edges and changes.
 
 ## Never coded? Build your own website
 
 You don't need to write code: you describe the website in plain words, a model on your own computer builds it, and
 one click shows it in your browser. Setup takes about 30 minutes, once.
-
-[![First-run walkthrough: connect LM Studio in one click, pick Astro/Next.js/Vite/Blank or Browse for a folder with auto-detected checks, describe your page, start a verified build, and open live preview](docs/media/first-run-preview.webp)](docs/media/first-run.mp4)
-
-*Zero to first verified build in 24 seconds (1080p, 120 fps) — click for full-resolution MP4.*
 
 1. **Install LM Studio** from [lmstudio.ai](https://lmstudio.ai/). It runs AI models on your computer.
    Pick a video for the next two steps: a [quick LM Studio setup](https://www.youtube.com/watch?v=396Xg5ZSL80), or
@@ -60,26 +63,25 @@ one click shows it in your browser. Setup takes about 30 minutes, once.
 4. **Download VB Harness:** on GitHub, **Code → Download ZIP**, and unzip it (on Windows, right-click the ZIP →
    **Extract All…**; on a Mac, double-click it).
 5. **Double-click Start VB Harness** in the unzipped folder: `Start VB Harness.bat` on Windows,
-   `Start VB Harness.command` on a Mac. A small window checks for the three free tools VB Harness needs (Ruby,
-   Git, and Node.js for the website itself). For each one that is missing it says what it is for and asks before
-   installing it, from the official source: winget on Windows, Apple's Command Line Tools and
-   [Homebrew](https://brew.sh/) on a Mac. If it can't install one, it opens the official download page. Then the
-   app opens in your browser. Keep that small window open while you use the app; closing it stops VB Harness.
-6. **In the app:** **Models** finds LM Studio, choose **Use** (or the one-click **Use <model>** on the start page).
-   Then **Add project → New project → Astro**, switch the text
-   box to **Build**, describe your website ("a page for my bakery with opening hours and a menu…") and choose
-   **Start build**. When it's done, **Preview** shows your site.
+   `Start VB Harness.command` on a Mac. A small window checks for the two free tools VB Harness needs, Node.js and
+   Git. If one is missing it says what it is for and asks before installing it, from the official source: winget on
+   Windows, Apple's Command Line Tools and [Homebrew](https://brew.sh/) on a Mac. If it can't install one, it opens
+   the official download page. The first start also downloads the app window (about 120 MB, once). Then VB Harness opens
+   in a window of its own. Closing that window stops it; if a build is running, it asks first.
+6. **In the app:** choose **Use** next to your model. Switch the text box to **Build**, then **Add a project → New project →
+   Astro**, and describe your website ("a page for my bakery with opening hours and a
+   menu…"). When it's done, **Preview** shows your site, and **Review changes** shows the code.
 
-If something is missing, the app says what and usually offers a **Fix** button. Local models make mistakes, so look
-over the result before you publish it.
+If something is missing, the app says what and usually offers a button that fixes it. Local models make mistakes, so
+look over the result before you publish it.
 
 **If your computer warns you about the start file.** It came from the internet, so your computer asks before
 running it. That is normal; the steps below are the system's own way to say yes, and nothing is switched off.
 
 - **Windows:** if a blue box says *Windows protected your PC*, choose **More info → Run anyway**. When an installer
   asks *Do you want to allow this app to make changes to your device?*, choose **Yes**. If Smart App Control blocks
-  the file and offers no way to run it, use the manual steps below instead; Smart App Control can also block Ruby
-  itself on some computers.
+  the file and offers no way to run it, start VB Harness from a terminal instead, as described below: Node.js and Git
+  are signed programs, so nothing unsigned has to run.
 - **Mac:** if it says it can't verify the file is free of malware, choose **Done**, then open **System Settings →
   Privacy & Security**, scroll down and choose **Open Anyway** next to "Start VB Harness.command" (on older macOS,
   right-click the file and choose **Open**). If Terminal asks to access your Downloads or Desktop folder, choose
@@ -87,46 +89,45 @@ running it. That is normal; the steps below are the system's own way to say yes,
 - **After installing a tool,** the window may ask you to close it and double-click Start VB Harness again, so the
   computer picks up the new tool.
 
-**Prefer a terminal, or on Linux?** Install [Ruby 3.3+](https://www.ruby-lang.org/en/documentation/installation/)
-(on Windows, [RubyInstaller](https://rubyinstaller.org/)), [Git](https://git-scm.com/downloads) and
-[Node.js](https://nodejs.org/) yourself, open a terminal in the unzipped folder and type `ruby exe/harness`.
+**Prefer a terminal, or on Linux?** Install [Node.js](https://nodejs.org/) 22.18 or newer and
+[Git](https://git-scm.com/downloads) yourself, open a terminal in the unzipped folder and type `npm start`.
 
 ## Fastest path
 
-You need [Ruby 3.3+](#requirements), git, and a model server; [LM Studio](https://lmstudio.ai/) or
+You need [Node.js 22.18+](#requirements), git, and a model server; [LM Studio](https://lmstudio.ai/) or
 [Ollama](https://ollama.com/) is the easiest. Then:
 
 ```bash
 git clone https://github.com/Viktotovich/vb-harness-for-agentic-building.git
 cd vb-harness-for-agentic-building
-ruby exe/harness
+npm start
 ```
 
-The app opens in your browser on a start page with three steps: connect a model, add a project, describe what to
-build. To see a whole build before setting anything up, choose **Try the demo** there (or run
-`ruby exe/harness demo`): a scripted model builds a tiny sample project, with a failed check, its fix and a review,
-in under a minute. If LM Studio or Ollama is already running with a model loaded, the start page offers
-**Use <model>**: one click and the text box is ready, while the harness measures the model in the background. With
-LM Studio installed but stopped, **Start LM Studio & load** starts it, loads your first downloaded chat model and
-connects. A `llama-server` (or any OpenAI-compatible server) on port 8080 is one click on **Check localhost:8080**;
-no other port is ever scanned unless you ask. Otherwise **Connect** opens **Settings → Models**, where you choose
-**Use** on a model. Switch the text box to **Build**, pick your project, describe the feature, and choose **Start build**. If the project is not set up
-yet (dependencies not installed, a generated folder missing, a package its checks need), a card in the chat, just
-above the text box, says so and offers a **Fix** button: it shows the exact command in the card, runs it after you
-confirm, shows its output there, and you build. The one
-thing it leaves to you is uncommitted changes: commit or stash them. **Preview** next to the project runs its dev
-server (for Astro, `astro dev`) on `127.0.0.1` and opens it; a finished build has a Preview of what it made.
+There is no install step: `npm start` opens the app in your browser. For the app in its own window, double-click
+**Start VB Harness** or run:
 
-> **📱 Use the harness from your phone.** **Settings → How runs work → Phone (LAN mode)** (or
-> `ruby exe/harness ui --lan`) lets a phone on your home network chat,
-> start builds, answer the planner and watch progress, while your computer does the work. Read
+```bash
+npm ci --prefix desktop    # once: the app window (Electron)
+npm run desktop
+```
+
+The app walks you through the rest: choose a model, add a project, say what you want. Models that LM Studio or Ollama
+already have running are listed with a **Use** button. Any other OpenAI-compatible server goes under **Another server**
+in **Settings → Models**.
+
+**Just looking?** **Watch a demo** (or `npm start -- demo`) builds a tiny sample project with a scripted model, with a
+failed check, its fix and a review, in under a minute. It needs no model and touches none of your files.
+
+If a project is not ready yet (dependencies not installed, a generated folder missing), the app says so above the text
+box and offers a button that shows the exact command and runs it once you agree. The one thing it leaves to you is
+uncommitted changes: commit or stash them.
+
+> **📱 Use the harness from your phone.** **Settings → Phone** (or `npm start -- ui --lan`) lets a phone on your home
+> network chat, start builds and watch progress, while your computer does the work. Read
 > [Use it from your phone (LAN mode)](#use-it-from-your-phone-lan-mode) first: it is off by default, needs a pairing
 > code, and is for trusted networks only.
 
-On the command line instead, `ruby exe/harness init` asks a few questions (Enter accepts each default), and
-`ruby exe/harness run --repo ../my-site --request request.md` builds what `request.md` describes.
-
-Stuck? `ruby exe/harness doctor --repo ../my-site` (or **Settings → Check setup**) lists every reason a
+Stuck? **Settings → Check and help → Check my setup** (or `harness doctor --repo ../my-site`) lists every reason a
 build would not start, each with what to do, without changing anything or asking a model to write.
 
 ## Contents
@@ -137,6 +138,9 @@ build would not start, each with what to do, without changing anything or asking
 - [Requirements](#requirements)
 - [Install](#install)
 - [Quick start: the app](#quick-start-the-app)
+- [Assistants: Claude, GPT, Gemini and OpenCode](#assistants-claude-gpt-gemini-and-opencode)
+- [Skills, tool servers and long chats](#skills-tool-servers-and-long-chats)
+- [Points, levels and milestones](#points-levels-and-milestones)
 - [Help, settings and shortcuts](#help-settings-and-shortcuts)
 - [Use it from your phone (LAN mode)](#use-it-from-your-phone-lan-mode)
 - [Quick start: the command line](#quick-start-the-command-line)
@@ -151,14 +155,14 @@ build would not start, each with what to do, without changing anything or asking
 - [Evaluation](#evaluation)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
-- [Why Ruby](#why-ruby)
+- [Why TypeScript](#why-typescript)
 - [Development](#development)
 - [License](#license)
 - [Disclaimer](#disclaimer)
 
 ## How it works
 
-![How a run works: a request is planned into small tasks; each task is gathered, implemented as exact edits, applied, checked by your gates with fix rounds, reviewed and committed; then integration gates, a final review and a report. Model steps are filled in lavender, steps decided by code are outlined in green.](docs/media/how-it-works.svg)
+![How a run works: a request is planned into small tasks; each task is gathered, implemented as exact edits, applied, checked by your gates with fix rounds, reviewed and committed; then integration gates, a final review and a report. Model steps are filled in blue, steps decided by code are outlined in green.](docs/media/how-it-works.svg)
 
 1. **Intake.** The harness checks your repository is clean, creates a git worktree on a new branch
    `harness/<runId>`, detects the stack, and runs your checks once to record a **baseline**. Anything already
@@ -185,187 +189,278 @@ Your checkout is never changed. The work stays on the `harness/<runId>` branch u
 
 ## Requirements
 
-- **Ruby 3.3 or newer.** No gems. On Windows, use [RubyInstaller](https://rubyinstaller.org/) (with the Devkit).
-  The harness is not affected by ruby2shell on any of these versions ([see Safety model](#safety-model)), but we
-  recommend 3.3.14, 3.4.13, 4.0.10 or newer for the rest of your machine.
+- **Node.js 22.18 or newer.** It runs the harness as it is, without a build step or any package to install.
 - **git.**
 - **A model server** with an OpenAI-compatible API, such as `http://127.0.0.1:8080/v1`. A model with at least a
   16K context works; more is better.
-- **Your project's own toolchain.** For Astro that is Node.js, with the project's dependencies installed
-  (`npm install`) in the repository you build in.
+- **Your project's own toolchain.** For a website that is usually just its dependencies,
+  installed (`npm install`) in the repository you build in.
 
 ## Install
 
 ```bash
 git clone https://github.com/Viktotovich/vb-harness-for-agentic-building.git
 cd vb-harness-for-agentic-building
-ruby exe/harness --version
+npm start -- --version
 ```
 
-That is all: there is nothing to install with `gem` or `bundle`. To put `harness` on your PATH, either alias
-`ruby /path/to/vb-harness-for-agentic-building/exe/harness`, or build and install the gem locally:
+That is all: the harness has no dependencies, so there is no `npm install`.
+
+### The desktop app
+
+**Start VB Harness** (or `npm run desktop`) opens the app in its own window. It is the same app, server and page as in
+the browser, with the same rules: it listens on `127.0.0.1` only, and the page is sandboxed as it would be in a browser.
+Links to other sites open in your browser. Started from this folder, it uses this folder's `config.json`.
+
+You can also make an installer, for yourself or your team:
 
 ```bash
-gem build vb-harness.gemspec
-gem install ./vb-harness-*.gem
+npm ci --prefix desktop
+npm run dist --prefix desktop    # the result is in desktop/out/
 ```
 
+This makes a `.exe` installer on Windows, a `.dmg` on a Mac and an AppImage on Linux. The installed app carries its own
+Node.js, so it needs only git, and keeps its files in `VB Harness` in your home folder. Installers you make are not signed, so Windows
+and macOS warn before opening them. The Mac and Linux versions have not been tested yet.
+
+### The command line
+
+To get the `harness` command used in the
+rest of this page, link the folder once:
+
+```bash
+npm install
+npm run build
+npm link
+```
+
+`npm install` fetches TypeScript, which `npm run build` needs; nothing it fetches is used at run time.
+Without the link, write `node /path/to/vb-harness-for-agentic-building/src/cli/main.ts` wherever this page says
+`harness`.
+
 The folder that holds `config.json` is the harness's **home**: `chats/`, `runs/`, `logs/`, `.cache/`, `projects/`
-and `workspaces/` are created next to it. All of them are git-ignored.
+and `workspaces/` are created next to it. All of them are git-ignored. By default it is the folder you start the
+harness in, so start it in the same one each time, or name it with `--config`.
+
+**Coming from a Ruby version (0.x)?** Pull the new version and run `npm start` in the same folder. The config, chats,
+projects and finished runs are read as before. A run that was still going when you updated asks for `--accept-changes`
+before it continues. You can uninstall Ruby if nothing else needs it.
 
 ## Quick start: the app
 
-```bash
-ruby exe/harness
-```
+Double-click **Start VB Harness**, or run `harness` to use it in the browser at `http://127.0.0.1:4567/`. The app opens on
+the text box. The first time, it asks you to choose a model.
 
-This starts the local app on `http://127.0.0.1:4567/` and, on first start, opens your browser on the start page.
-The sidebar lists your chats, newest first; a chat that started a build shows its state there (**Building**,
-**Needs you**, **Failed**, **Stopped** or ✓), so a waiting build is easy to spot. The model in use and whether it is
-working sit at the bottom of the sidebar, next to **Settings**. The sidebar folds away with its toggle (the app
-remembers your choice), and on a phone the layout stacks.
+![The start page: "What should we build?", your progress, and the text box with Chat and Build, and the model](docs/media/app-home.png)
 
-Once a model is connected, the home screen puts the text box first, with starter chips (**Try 20s demo**, **New
-project**, **Link a folder**). The bar under the text box holds the **model picker** and the **Build Speed** control
-(**Quick**, **Balanced** or **Careful**: drag or click; it is the same [mode](#configuration) as in Settings, set per
-build). The top bar shows how full the chat's context is, as `used / total ctx`.
+**The screen has three parts.** On the left, your chats, with a mark on
+one that is building, waits for you or stopped (Ctrl+B hides this part). In
+the middle, the conversation. On the right, once a build has changed something, the code. Drag its edge to make
+it wider; **×** closes it.
 
-![The start page: connect a model (done), add a project (done) and describe what to build, plus a card to watch a 20-second demo build](docs/media/app-home.png)
+### 1. Connect a model
 
-1. **Connect a model (Settings → Models).** The app looks for LM Studio and Ollama on this machine. You can start
-   LM Studio's server, load a downloaded model, or pull an Ollama model, each with one click. For any other server,
-   enter its OpenAI-compatible URL under **Another server** and, if it needs a key, the *name* of the environment
-   variable that holds the key (never the key itself). Choose **Use** on a model: the harness probes it and shows
-   what it found as plain labels, for example "48K context · JSON mode: yes · tools: yes · thinking can be turned
-   off". The text box unlocks as soon as you choose **Use**; the measuring finishes in the background.
-   **Scan again** looks for local servers again without reloading the page, and **Check localhost:8080** looks for a
-   server on that one port. Embedding models are left out of the list, since they cannot chat.
+**Settings → Models** lists what runs on this computer. **Use** picks a model; the harness then finds out what it can
+do and shows it in one line, for example "48K context · JSON mode: yes · tools: yes · thinking can be turned off".
 
-   **LM Studio and your RAM:** loading a model in LM Studio first unloads the ones already loaded, so two models never
-   fill your memory at once, and **Unload all (free RAM)** frees it in one click.
+- **LM Studio:** **Start** starts its server, **Load a downloaded model** loads one (after unloading the others, so
+  two models never fill your memory at once), and **Free the memory** unloads everything.
+- **Ollama:** type a model's name and choose **Download**.
+- **Another server:** enter its OpenAI-compatible address and, if it needs a key, the *name* of the environment
+  variable that holds the key, never the key itself.
+- **Plan with it** next to a second model lets that one plan and review, while the first writes the code.
 
-   **Plan & review** on any model makes it the model the planner, reviewer and verifier use, even on the same
-   server as the first. **Settings → How runs work** picks the [mode](#configuration) (Careful, Balanced or Quick)
-   and the way of working (Pipeline or Agent).
+![Settings, Models: the model in use and what it can do, then the servers found on this computer](docs/media/app-connect-a-model.png)
 
-   ![Settings → Models: the model in use with its probed abilities as labels and the planning-and-review picker; below, LM Studio and Ollama (not installed on this machine) with links to get one](docs/media/app-connect-a-model.png)
-2. **Chat.** Chat mode is a planning conversation: work out what to build, compare approaches, sketch the steps.
-   Enter sends and Shift+Enter adds a line; Ctrl+Enter (⌘+Enter on macOS) always sends too. If you would rather Enter
-   add a line, choose **Ctrl+Enter sends** in **Settings → How runs work**. Replies stream. When the model thinks first, you see
-   **Thinking… 4s** with its latest line of thought as it works; afterwards it folds into **Thought for 12s** above
-   the reply, and a click opens the whole thought process so you can judge how it got there. Chat changes no files. **Use as build request** under a reply copies it into the text box in
-   Build mode, for you to edit and send: nothing starts until you do.
+### 2. Chat
 
-   With a model that calls tools, pick **Reads …** under the text box to let Chat look through one project: it can list,
-   read and search the files git tracks, and nothing else. Untracked files and files that look like secrets stay out of
-   its reach, it changes nothing, and what it looked at is listed above the reply. What it reads goes to your model
-   server, so it starts at **Reads no project**. A Figma link you type is opened for you with your `FIGMA_TOKEN`. With a
-   model that sees images, **Picture** (or paste) adds a screenshot to your message. The harness measures both
-   abilities; with a text-only model, **Picture** stays visible but muted, and its tooltip says why.
+**Chat** is for questions and planning. It changes no files. Replies stream in; when the model thinks first, its
+thoughts fold away above the reply, and a click opens them. **Build this** under a reply puts it in the text box,
+switched to **Build**, for you to edit and send: nothing starts until you do.
 
-   **A long chat** fills the model's context; the `used / total ctx` meter in the top bar shows how much. To make room,
-   click the meter, choose **Compact chat** in the chat's **…** menu, or type `/compact`: the earlier turns are
-   summed up in a short summary, which the model gets instead of them, and the chat goes on.
+- With a model that calls tools, the chat can look through one project: it can list, read and search the files git
+  tracks, and nothing else. Files that look like secrets stay out of its reach, and what it looked at is listed above
+  the reply. What it reads goes to your model server, so you choose the project; by default there is none.
+- The **+** button adds a picture (for models that see them), a table (`.csv`, `.xlsx`) or a PDF.
+- A Figma link you type is opened for you, with [your `FIGMA_TOKEN`](#building-from-a-figma-design).
+- A long chat fills the model's context. The earlier turns are summed up by themselves when it is
+  [80% full](#skills-tool-servers-and-long-chats); `/compact` does it at once, and `/clear` empties the chat.
+- Click the model's name to [hand the chat over](#assistants-claude-gpt-gemini-and-opencode) to another one.
 
-   **When a local model fails** (not reachable, too slow, or out of context or thinking room), the error offers
-   **Open Models** and **Retry in Quick mode**, in Chat and on a failed build card.
+![A planning chat: a question about a component, the model's folded thoughts, and its reply with a sketch of the code](docs/media/app-chat.png)
 
-   ![A planning chat: asked about a Badge component for an Astro site, the local model thought for 7 seconds (folded under "Thought for 7s") and replies with an approach and a sketch of the component; under the reply, Use as build request](docs/media/app-chat.png)
-3. **Build.** Switch the text box to **Build**, pick a project (or **Add project**), describe the feature, and choose
-   **Start build**. The line under the text box says what will happen; if something stops the build (uncommitted
-   changes, a project with a problem), a card in the chat above the text box says what and offers its fixes. A live card in the chat shows the run:
-   - a progress bar, **Plan → Tasks → Final checks → Review → Report**;
-   - a **Now** line in plain words ("T1 Double the price: running your checks") with how long ago it last moved, so a
-     model that is still writing a long answer is not mistaken for a hang;
-   - every task with its state, its commit, and for the active one its steps (Read, Write, Apply, Check, Fix, Review,
-     Commit);
-   - how many model answers were kept and how many the harness's checks caught. **Why?** lists the reasons in plain
-     words; catching bad output is the harness doing its job, and none of it reaches your code;
-   - in agent mode, a box to send the agent a note, and **Stop after this task**.
+### 3. Build
 
-   If the planner has blocking questions, the card turns amber and asks them in the card itself, one field per
-   question, with **Answer and continue**. When the run ends, the card shows a short summary, the branch with
-   **Copy branch**, and **View report**, which opens the report beside the chat. A stopped or failed run has
-   **Resume**, which continues where it left off and keeps what was committed.
+Switch the text box to **Build**, pick a project, and say what you want. The card in the chat then says, in plain
+words, what is happening ("Writing code", "Running your checks", "Fixing what the checks found") and ticks off each
+part as it is done. If something needs your answer, the card asks it.
 
-   ![A build in progress: the request as the card's title, the progress bar at Tasks, the Now line, task T1 committed and T2 at its Check step, and the kept and caught model answers](docs/media/app-build.png)
+**Details** on the card holds the rest: which checks ran, how many answers were rejected and why, and, in agent mode,
+what the agent did, with a box to send it a note. Catching bad output is the harness doing its job; none of it
+reaches your code.
+
+A stopped or failed build says why in one sentence, keeps what was finished, and offers **Continue** or **Try again**.
+
+![A finished build in the chat: its parts ticked off, the files it changed, the button to review them, and the points it earned](docs/media/app-build.png)
+
+### 4. Look at the changes, and edit them
+
+**A build whose every part passed the checks gets the VBH stamp.** Click it to copy or save the build as a picture. The
+picture shows numbers only, unless you choose to add what you asked for.
+
+**Review changes** opens the panel on the right. The bar at its top says whether the result passed its checks, with the
+button for the next step:
+
+- **Changes** shows every changed file, line by line: what was added in green, what was removed in red, and the part of a line
+  that differs is marked.
+- **Files** shows the whole project as the build left it. Open a file and type: **Save** (or Ctrl+S) records your edit
+  on the build's own branch, as its own commit.
+- **Run checks** runs your project's checks again, over everything, including what you edited.
+- **Summary** is the [report](#understanding-a-run).
+
+All of this happens in the build's separate copy. Your project has none of it until you add it: **Keep changes**
+shows the one command that does (`git merge harness/RUN_ID`), ready to copy. The harness never merges for you. If you
+don't want the result, there is nothing to undo.
+
+![The Files tab: the project's files, and one of them open in the editor](docs/media/app-editor.png)
 
 The app only listens on `127.0.0.1`, refuses other host names, and needs a per-start token for every change.
 
 ### Appearance
 
-**Settings → Appearance** chooses the look: **System** (follows your computer's light or dark setting), **Dark** or
-**Light**. Each look has a few colour presets, and you can pick your own colours for the background, cards, text,
-accent and the three status colours. The app shows the text contrast as you go and warns when it gets hard to read.
-Only colours change; the fonts and layout stay the same. The fonts (Inter for text, Newsreader for headings) ship
-with the harness, so the app loads nothing from the internet. The choice is saved in `appearance.json` next to
-`config.json`.
+**Settings → Look** follows your computer's light or dark setting, or stays on one. Each has four ready-made colour
+sets (Original, Black, Midnight and Ember; Original, Paper, Sky and Clay), and you can pick your own; the app warns you when text gets hard to read. The fonts ship with the
+harness, so the app loads nothing from the internet. The choice is saved in `appearance.json` next to `config.json`.
 
-![Settings → Appearance: System, Dark or Light, colour presets for the dark look, and a colour picker for each of the seven colours with a text contrast check](docs/media/app-appearance.png)
+![The same build in the light look](docs/media/app-light.png)
 
-![The same finished build in the light look](docs/media/app-light.png)
+![Settings, Look: automatic, light or dark, and the four dark colour sets as small pictures](docs/media/app-appearance.png)
+
+## Assistants: Claude, GPT, Gemini and OpenCode
+
+If you already pay for an AI plan, you can use it here next to your own models. **Settings → Assistants** lists the four
+tools, says which are installed and signed in, and connects one with a click.
+
+| Assistant | The tool it uses | Sign in with | Shows its limits |
+| --- | --- | --- | --- |
+| Claude | [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` | 5 hours and 7 days |
+| GPT | [Codex CLI](https://developers.openai.com/codex/cli) | `codex login` | 5 hours and 7 days |
+| Gemini | [Gemini CLI](https://geminicli.com/docs/get-started/installation/) | `gemini` | no: the tool does not report them |
+| OpenCode | [OpenCode](https://opencode.ai/docs/) | `opencode auth login` | no: only on its website |
+
+![Settings, Assistants: how much of the 5-hour and 7-day limits is used, the model, and who may ask it](docs/media/app-assistants.png)
+
+- **Hand a chat over.** Click the model's name and pick another one: it takes over the whole conversation. When a model fails
+  or reaches its limit, buttons under the message hand the chat to one that can go on.
+- **Models can ask each other.** Turn on **Other models may ask it**, and any model in a chat can send a question to that
+  assistant, up to four in one reply, all at the same time. It works between all of them, your own models too. In Build,
+  models do this with **Agent** on. Every question and answer is shown above the reply.
+- **See your limits.** Slanted bars at the bottom of the left side show how much of the 5-hour and the 7-day limit is used.
+  They turn amber at 70% and red at 90%. Looking them up uses no tokens. A dashed bar means the tool does not say.
+- **Build with one.** Builds keep using your own model until you choose **Use for builds**. An assistant then plans, writes
+  and reviews; your checks still decide.
+
+You sign in with each tool itself, so the harness never sees a password or key. The tools are started with fixed arguments
+that let them read and answer, not write. If you pick a project, an assistant reads a copy of its last commit, without
+files that look like secrets. What you send goes to that tool's company, under your plan with them.
+
+Everything the harness knows about a tool is in [`assistants.json`](assistants.json). Claude has been tested with the real tool.
+GPT, Gemini and OpenCode follow their makers' documentation and were tested with stand-ins only, so please
+[tell us](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/issues) if one does not answer.
+
+## Skills, tool servers and long chats
+
+**Settings → Skills and tools** has what your chats can use:
+
+- **Skills** are instructions for one kind of work: a folder with a `SKILL.md`. The harness finds them in its own `skills/`
+  folder and in `~/.agents/skills` and `~/.claude/skills`. Turn one on and a model reads it when your request fits. To use one
+  yourself, start a message with its name, such as `/review`, or pick it from the **+** menu.
+- **Tool servers (MCP)** connect a chat to other services. Give the server's address, and the name of the environment
+  variable that holds its key. **Read only** offers just the tools the server marks as safe to read with. A server that is a program
+  on your computer is started by an assistant that supports it (Claude), never by the harness. GPT, Gemini and OpenCode use the
+  servers set up in their own tool.
+- **Long chats** are shortened by themselves: when the model's memory is 80% full, the older part becomes a summary. You
+  choose how full, or turn it off.
+
+Skills and tool servers work in Chat, not in Build.
+
+## Points, levels and milestones
+
+A part that passes your project's own checks earns 100 points, and 50 more when it passed at the first try. A build with
+nothing left out earns 200, and reaching your daily goal 100. Points add up to levels. **Settings → Progress** shows
+your last 14 days, your streak and the milestones ahead.
+
+![Settings, Progress: level, daily goal, streak and next milestone, the last 14 days, and the milestones with their badges](docs/media/app-progress.png)
+
+It is meant to pull you forward, not to trap you: nothing is random, nothing runs out, a day off does not end a streak, and
+demos do not count. Choose your daily goal, add a sound, or turn all of it off in the same place.
 
 ## Help, settings and shortcuts
 
-**Settings** (bottom of the sidebar) has six tabs: **Models**, **How runs work**, **Check setup**, **Appearance**,
-**Demo** and **Help**. On a paired phone the settings stay on the computer; see
-[Use it from your phone](#use-it-from-your-phone-lan-mode).
+**Settings** is at the bottom of the left side:
 
-### Help
+| Tab | What is in it |
+| --- | --- |
+| **Models** | The model in use, the ones on this computer, and any other server. |
+| **Assistants** | Claude, GPT, Gemini and OpenCode: connect them, see their limits, and choose who may ask them. |
+| **Skills and tools** | Skills, tool servers (MCP), and when a long chat is shortened. |
+| **Projects** | Your projects: add, preview, or take one off the list. |
+| **Building** | How careful a build is, step by step or agent, and which key sends a message. |
+| **Progress** | Your level, daily goal, streak and milestones, and the switch to turn them off. |
+| **Look** | Light, dark or your computer's setting, and the colours. |
+| **Phone** | [LAN mode](#use-it-from-your-phone-lan-mode). |
+| **Check and help** | **Check my setup**, how it works, and the keys. |
+| **Advanced** | The whole `config.json`, for everything the other tabs leave out. |
 
-**Settings → Help** lists the keyboard shortcuts and links to the [documentation site](https://vb-harness.vandbruno.net),
-which opens in a new tab: building your first website, using the app, how a run works, LAN mode, Figma designs,
-troubleshooting and configuration.
+On a paired phone, the settings stay on the computer.
 
 ### Advanced configuration
 
-**Settings → How runs work** ends with **Advanced configuration**, folded until you open it. It shows the whole
-`config.json` in a text box, for the settings the other tabs do not cover: model profiles and their limits, roles,
-stacks and their checks, review, commits and more. **Save configuration** checks the text with the harness's own
-configuration rules and writes it only when it is valid; otherwise it says **Not saved:** and why, and the file stays
-as it was. A saved configuration applies from the next chat or build. **Undo changes** puts back the text as it was
-when you opened the tab. [Configuration](#configuration) explains every setting. Never paste a key there: like
-everywhere else, a profile names the environment variable that holds its key.
+**Settings → Advanced** shows `config.json` in a text box: model profiles and their limits, roles, stacks and their
+checks, review, commits and more. **Save** checks the text with the harness's own rules and writes it only when it is
+valid; otherwise it says why, and the file stays as it was. A saved configuration applies from the next chat or build.
+[Configuration](#configuration) explains every setting. Never paste a key there: a profile names the environment
+variable that holds its key.
 
 ### Keyboard shortcuts
 
 | Keys | What it does |
 | --- | --- |
-| Ctrl+Shift+Space | Switch to another chat: type to filter the list, Enter opens the first match |
+| Ctrl+K | Find a chat, or something to do |
+| Ctrl+B | Hide or show the left side |
 | Alt+N | New chat |
-| Alt+M | Switch the text box between Chat and Build |
-| Alt+S | Open Settings, or go back from Settings |
-| / | Go to the text box (when you are not already typing) |
-| Enter | Send (Shift+Enter adds a line); with **Ctrl+Enter sends** chosen in Settings, Enter adds a line |
-| Ctrl+Enter | Send, always |
-| `/compact` + Enter | In Chat: sum up the earlier turns to free context |
-| `/clear` + Enter | In Chat: clear the conversation (after confirmation) |
-| Esc | Close the top dialog, the chat menu or the report |
+| Alt+M | Switch between Chat and Build |
+| Alt+S | Settings |
+| / | Go to the text box |
+| Enter | Send (Shift+Enter adds a line). **Settings → Building** can swap this with Ctrl+Enter |
+| Ctrl+S | Save the open file |
+| `/compact` | Shorten a long chat |
+| `/clear` | Empty the chat, after asking |
+| Esc | Close the open dialog or menu |
 
-On macOS, Alt is the Option key, and ⌘+Enter also sends. New chat is Alt+N because Ctrl+Shift+N belongs to the
-browser (it opens a private window).
+On macOS, Ctrl is ⌘ and Alt is Option.
 
 ## Use it from your phone (LAN mode)
 
 > **Off by default. Only on a network you trust.** LAN mode opens the app to other devices on your local network.
 > Read the precautions below before you turn it on.
 
-Turn it on in the app: **Settings → How runs work → Phone (LAN mode)**, **Use from your phone**. Or start the app
+Turn it on in the app: **Settings → Phone**, **Share on this Wi-Fi**. Or start the app
 with it:
 
 ```bash
-ruby exe/harness ui --lan                # your computer's private address, found for you
-ruby exe/harness ui --lan 192.168.1.20   # or name it
+harness ui --lan                # your computer's private address, found for you
+harness ui --lan 192.168.1.20   # or name it
 ```
 
-The card in Settings (and the terminal, with `--lan`) shows an address such as `http://192.168.1.20:4567/` and a
+The Phone tab (and the terminal, with `--lan`) shows an address such as `http://192.168.1.20:4567/` and a
 6-digit code, with **New code** and **Stop sharing**; the app on the computer also shows them in a banner at the top. Open the address on your phone, type the code, and the phone gets the full app: chat,
-start builds, answer the planner's questions, send the agent notes, stop and resume, read reports. The app is laid out
-for phones.
+start builds, answer questions, send the agent notes, stop and continue, read the summary. The code itself stays on the
+computer. The app is laid out for phones.
 
 What protects it:
 
-- **Off unless you ask, every time.** Only the Settings card or `--lan` turns it on, for that run of the app. It is
+- **Off unless you ask, every time.** Only that button or `--lan` turns it on, for that run of the app. It is
   never saved, and only the computer itself (`127.0.0.1`) can turn it on or off: a phone cannot.
 - **Private addresses only.** It listens on a `10.x`, `172.16–31.x` or `192.168.x` address, never on every interface
   (`0.0.0.0`) and never on a public address. The app on `127.0.0.1` stays as it is.
@@ -373,7 +468,8 @@ What protects it:
   after 10 minutes, and five wrong tries lock pairing until you make a new code on the computer. A paired device holds
   a random session cookie that ends when the app stops or you choose **Stop sharing**.
 - **The phone cannot change your machine.** From the LAN there is no way to run model-server commands (LM Studio,
-  Ollama), add, clone or create projects, run setup fixes, start a Preview, or change settings, models or the look.
+  Ollama), add, clone or create projects, run setup fixes, start a Preview, edit files, run the checks, or change settings,
+  models or the look.
   Those stay on the computer.
 - **Same checks as the computer.** Every change from the phone also needs the app's per-start token and its own
   origin; foreign host names are refused.
@@ -386,7 +482,7 @@ Precautions:
   messages, the code the model writes and the session cookie. That is why trusted networks only.
 - **Never forward the port** on your router or expose it to the internet, and do not put it behind a public tunnel.
 - **Allow it on private networks only** if your firewall asks (on Windows: Private, not Public).
-- **Stop sharing when you are done**: **Stop sharing** in the banner or the Settings card, or Ctrl+C in the terminal.
+- **Stop sharing when you are done**: **Stop sharing** in the banner or in Settings, or Ctrl+C in the terminal.
 - **A paired phone can start builds**, and builds run your project's own checks (its commands) on your computer.
   Pair only devices you own.
 
@@ -396,17 +492,17 @@ On Windows with WSL: WSL's own address (`172.x`) cannot be reached from a phone.
 ## Quick start: the command line
 
 ```bash
-ruby exe/harness demo                                   # a whole run on a sample project, no model needed
-ruby exe/harness init                                   # write config.json, asking a few questions
-ruby exe/harness doctor --repo /path/to/repo            # check everything a run needs, in one list
-ruby exe/harness run --repo /path/to/repo --request request.md
-ruby exe/harness status                                 # the newest run: tasks, current step, rejections
-ruby exe/harness status RUN_ID --watch                  # refresh every second until it stops
-ruby exe/harness answer RUN_ID                          # answer the planner's blocking questions
-ruby exe/harness steer RUN_ID "a note"                  # steer a running agent-mode run, or answer its question
-ruby exe/harness resume RUN_ID                          # continue after a stop, a crash or new answers
-ruby exe/harness report RUN_ID                          # (re)write runs/RUN_ID/report.md and print its path
-ruby exe/harness eval --config config.json              # score the eval tasks under one or more profile mappings
+harness demo                                   # a whole run on a sample project, no model needed
+harness init                                   # write config.json, asking a few questions
+harness doctor --repo /path/to/repo            # check everything a run needs, in one list
+harness run --repo /path/to/repo --request request.md
+harness status                                 # the newest run: tasks, current step, rejections
+harness status RUN_ID --watch                  # refresh every second until it stops
+harness answer RUN_ID                          # answer the planner's blocking questions
+harness steer RUN_ID "a note"                  # steer a running agent-mode run, or answer its question
+harness resume RUN_ID                          # continue after a stop, a crash or new answers
+harness report RUN_ID                          # (re)write runs/RUN_ID/report.md and print its path
+harness eval --config config.json              # score the eval tasks under one or more profile mappings
 ```
 
 `request.md` is plain text, as you would write it to a colleague:
@@ -463,19 +559,17 @@ your answers.
 
 ## Projects and workspaces
 
-In the app, Build mode works on **projects**. **Add project** (next to the project picker under the text box, or on
-the start page) offers three ways:
+In the app, you build in **projects**. **Add a project** (in the project picker, or **Settings → Projects**) offers
+three ways:
 
-- **Link an existing folder.** Choose **Browse…** to pick it in your computer's own folder dialog, or paste its full
-  path. The harness checks it is the top folder of a git repository and shows its branch, whether it is clean, and
-  the detected stack and version, or exactly what is wrong. If it finds checks the project already has, it says
-  "checks detected (will be enabled automatically)" and turns them on when you link. A folder that is not a git
-  repository yet gets **Initialize Git & link**: it shows the command, and runs `git init` only after you confirm.
-  Linked folders are stored by name in your `config.json`.
-- **Clone from a git URL.** A shallow clone of an `https://` URL into `projects/<name>`.
-- **New project.** Pick a starter: **Astro**, **Next.js**, **Vite + React**, or **Blank HTML / JS**. The first three
+- **Folder on this computer.** Choose **Browse…** to pick it in your computer's own folder dialog, or paste its path.
+  The harness looks at it and says what it found: the kind of project, its branch and its checks, or exactly what is
+  wrong. A folder without version history (git) gets it when you add it; the dialog says so first. Linked folders are
+  stored by name in your `config.json`.
+- **From the internet.** A shallow clone of an `https://` URL into `projects/<name>`.
+- **New project.** Pick a starter: **Astro**, **Next.js**, **Vite + React**, or **Plain HTML**. The first three
   run their official `create` command (`npm create astro@latest`, `npx create-next-app@latest`,
-  `npm create vite@latest`) into `projects/<name>`. **Blank HTML / JS** downloads nothing: it writes `index.html`,
+  `npm create vite@latest`) into `projects/<name>`. **Plain HTML** downloads nothing: it writes `index.html`,
   `style.css`, `app.js` and `package.json`, ready in under a second. Each ends with `git init` and a first commit.
 
 **Built-in stacks.** Astro, Next.js and Vite each come with their checks, notes for the reviewer, and a **Preview**
@@ -483,17 +577,17 @@ command, so they work as soon as you link or create one. A Node project of any o
 `package.json` gets that script as its **Preview**. The Next.js and Vite stacks are in `config.example.json`, which a
 new `config.json` starts from; an older `config.json` can copy the `nextjs` and `vite` entries from it.
 
-**Not an Astro project?** The app finds the checks the project already has and offers **Set up checks**: `package.json`
+**Another kind of project?** The app finds the checks the project already has and offers to add them: `package.json`
 scripts, a Ruby `bin/check`, Rake or RSpec, Python tests, `go vet` and `go test`, `cargo check` and `cargo test`, or a
 Makefile's `check` or `test`. You see the exact commands first; **Add these checks** saves them in your `config.json` for
 that project only, and nothing runs until you build. They decide which changes are kept, so a project with no checks
 needs at least one first.
 
-Clone and New project (except Blank) download code, so the dialog first shows you the exact command and runs it only
-after you choose **Clone project** or **Create project**. The app never lists folders on your disk: **Browse…** opens
-your system's own dialog, and only the folder you choose comes back. A paired phone cannot add projects.
+Copying a project and creating one (except Plain HTML) download code, so the dialog first shows you the exact command
+and runs it only after you agree. The app never lists folders on your disk: **Browse…** opens your system's own dialog,
+and only the folder you choose comes back. A paired phone cannot add projects.
 
-![The Add a project dialog: Link a folder, Clone from Git (selected) and New Astro site; for the clone, the exact git command it would run, and Cancel or Clone project](docs/media/app-projects.png)
+![The Add a project dialog: a folder on this computer, from the internet, or a new project from a template](docs/media/app-projects.png)
 
 Every run works in its own worktree under `workspaces/<runId>` in the harness's home, on branch `harness/<runId>`.
 Folders listed in the stack's `dependencyDirs` (for Astro, `node_modules`) are mirrored into the worktree with hard
@@ -512,14 +606,14 @@ Everything about a run is in `runs/<runId>/`:
 
 | File | What it holds |
 | --- | --- |
-| `report.md` | The summary to read first. |
+| `report.md` | The summary to read first: what was built and what needs your attention, then the technical details. |
 | `events.jsonl` | Every stage and every rejected output, with a reason code. `status` and the app are built from it. |
 | `plan.json`, `run.json` | The plan as run, and the run's state, including the harness version, prompts and config it started with. |
 | `tasks/<id>/` | Per task: `state.json`, gate results per round, `review.json`, and `blocked.patch` if it was blocked. |
 | `records/` | One file per model request: role, profile, model id, tokens, time, outcome, and for a failed request the HTTP status and the server's error text (redacted). Never a key. |
 | `final_review.json` | The review of the whole run. |
 
-**Read this first**, at the top of the report when it applies, says what the numbers below do not show: a gate
+**Read this first**, near the top when it applies, says what the numbers below do not show: a gate
 that could not run, review that was off or light, a run that failed or stopped early, a dry run, and anything that
 changed while the run was paused. Each line says what to do about it.
 
@@ -528,7 +622,7 @@ changed while the run was paused. Each line says what to do about it.
 Replies that were discarded and retried with thinking off count too. Rejections show where a model struggles, and
 they are how you compare models.
 
-![A report in the app, open beside the chat and scrolled past its plain-words summary: Read this first, the tasks table with both tasks done and their commits, gates compared with the baseline, and empty Findings and Questions](docs/media/app-report.png)
+![The Summary tab beside the chat: what was built in plain words, then the technical details](docs/media/app-report.png)
 
 **Findings** in the report are only claims confirmed by a failing test. Everything else the review raised is under
 **Questions**, clearly marked as unconfirmed.
@@ -584,8 +678,8 @@ writing the code yourself:
 
 1. Write the request to `.harness/request.md`: exact file paths, exact values (colours, sizes, text), what each
    file imports, and what is out of scope. The harness keeps what the request says and nothing else.
-2. Run it in the background: `ruby <harness>/exe/harness run --repo . --request .harness/request.md --json`.
-3. Check on it with `ruby <harness>/exe/harness status RUN_ID --json` rather than polling often; runs take
+2. Run it in the background: `node <harness>/src/cli/main.ts run --repo . --request .harness/request.md --json`.
+3. Check on it with `node <harness>/src/cli/main.ts status RUN_ID --json` rather than polling often; runs take
    minutes to hours.
 4. Exit code 3 means the planner asked questions: answer with `harness answer RUN_ID --answers answers.json`.
 5. When it finishes, read `runs/RUN_ID/report.md` and `git diff main...harness/RUN_ID`. Gates prove the code
@@ -607,8 +701,8 @@ Add a pricing section to the home page, matching https://www.figma.com/design/FI
 1. In Figma, select the frame (or a component instance inside it) and use **Copy link**. A link to a whole file is
    refused, because it doesn't say what to build.
 2. Create a Figma personal access token with read access to file content, and put it in the `FIGMA_TOKEN` env var. To
-   use another variable, set `"figmaTokenEnv"` in `config.json`. **Settings → Models** shows whether that variable is
-   set, so you know before you build whether Figma links will work. It shows only connected or not, never the token.
+   use another variable, set `"figmaTokenEnv"` in `config.json`. **Settings → Models** says whether that variable is
+   set. It never shows the token.
 
 When the run starts, the harness reads each linked frame once and adds it to the run's `request.md` as a short outline:
 structure, sizes, spacing, colours, corner radii (each corner on its own when they differ), type and wording. Pipeline and agent modes both use it, so the model needs no image
@@ -652,6 +746,18 @@ Use two profiles to plan and review with a larger model and implement with a fas
 and `HARNESS_<PROFILE>_MODEL` override a profile from the environment. For slow local models that spend too long
 thinking before answering, set `"thinking": { "effort": "none" }` or `"budgetTokens": 0` to start with thinking off,
 or `"control": "budget"` with a positive `"budgetTokens"` cap when the server supports it.
+
+An assistant is a profile too: its `baseUrl` is `tool:` and the name in [`assistants.json`](assistants.json). These keys hold
+what **Settings → Skills and tools** and **Progress** change:
+
+```jsonc
+"profiles": { "claude": { "baseUrl": "tool:claude", "model": "default" } },
+"helpers": ["claude"],                          // profiles that other models may ask
+"skills": ["review"],                           // skills that are on
+"mcp": { "tickets": { "url": "https://example.com/mcp", "tools": "read", "keyEnv": "TICKETS_KEY" } },
+"chat": { "autoCompact": true, "compactAt": 80 },
+"rewards": { "on": true, "goal": 3, "sound": false }
+```
 
 **Stacks** say how to check a project. The Astro stack in the example (each command runs as
 `npx --offline --no -- <tool>`, so a tool that is not installed fails at once and npx never downloads one):
@@ -717,8 +823,8 @@ writes the matching settings, which you can still edit by hand:
 
 It also asks whether to use one model for everything, or a second model (often a larger one) for the planner,
 reviewer and verifier, with the implementer and fixer on the first. That writes a `planning` profile and points
-those `roles` at it. In the app, **Plan & review** on a model does the same, and Settings picks which configured
-model those roles use. A config the app creates starts Balanced, like one from `init`.
+those `roles` at it. In the app, **Plan with it** on a model does the same, and **Plans and reviews with** picks
+which configured model those roles use. A config the app creates starts Balanced, like one from `init`.
 
 **Agent mode** (`"mode": "agent"`, or `--mode agent`) trades speed for accuracy. Instead of one structured
 reply per step, each task is worked by an agent with tools: it reads, lists and searches the code, edits files
@@ -766,8 +872,9 @@ takes over. After that the task blocks, and the report says what was tried.
 component"` (or the note box on its card in the app) sends it a note, which the agent reads before its next step,
 as your words. An agent can also ask you a question with `ask_user` when the task is ambiguous: the question shows
 on the card, in the events and in `run.json`, and your next note is the answer. If none comes within
-`agent.askTimeoutSec`, the agent decides for itself and says in its summary what it assumed. In the app, Settings
-switches the way of working between Pipeline and Agent, and an agent-mode card's **Agent activity** lists each agent's steps.
+`agent.askTimeoutSec`, the agent decides for itself and says in its summary what it assumed. In the app,
+**Settings → Building** switches between step by step and agent, and **Details** on the build card lists what the agent
+did.
 
 Agent mode makes many more model calls than the pipeline; with a local model, expect a task to take several
 times longer. Models without native tool calls use a JSON reply protocol, one tool per reply.
@@ -821,11 +928,14 @@ your model server, not set in the harness, which probes the result like any othe
 
 The harness assumes the model can be wrong or manipulated, and limits what it can do:
 
+- **Assistants only read.** The tools you connect are started with fixed arguments, get your text on standard input, and work in
+  an empty folder or in a copy of your last commit. Only the harness changes files.
 - **Edits stay in the worktree.** Every path is resolved and checked before a read or write: no `..`, no absolute
   paths, no symlinks out, no protected paths, no Windows aliases such as `.git.` or `GIT~1`.
 - **No commands from the model.** Only your configured gates and a fixed list of git subcommands run, as argv arrays.
   Git hooks are disabled for every git command the harness runs.
-- **No remote writes.** Nothing is pushed, fetched or merged. The only download is a clone you confirm in the app.
+- **No remote writes, no merges.** Nothing is pushed, fetched or merged. Adding a build to your project is a command
+  you run. The only download is a clone you confirm in the app.
 - **Scrubbed environment.** Gates run without your tokens and secrets unless you list them in `gateEnvAllow`.
 - **Tools decide.** A task is done only when its blocking gates pass or fail exactly as they did at baseline.
 - **Untrusted text is fenced.** Repository content, docs, gate output and model output reach a model only inside a
@@ -836,7 +946,7 @@ The harness assumes the model can be wrong or manipulated, and limits what it ca
 - **Findings need proof.** A review claim is presented as fact only when a test confirmed it.
 - **No installs without you.** A run never installs anything. The app's **Fix** buttons can install a project's
   dependencies or a package its checks ask for, but only after showing you the exact command and only when you
-  confirm; installs use `--ignore-scripts`, and commands come from the harness and your config, never from a model.
+  agree; installs use `--ignore-scripts`, and commands come from the harness and your config, never from a model.
 - **Your checkout is untouched.** All work happens on a branch in a separate worktree.
 - **Keys.** Read only from the environment variable you name; never logged, recorded or shown.
 - **The app is local.** It binds to `127.0.0.1`, refuses foreign hosts, needs a per-start token and its own origin
@@ -844,16 +954,8 @@ The harness assumes the model can be wrong or manipulated, and limits what it ca
   (`--lan`, off by default and never saved) adds your computer's private network address only, behind a pairing
   code, and a phone there can never run model-server commands, add projects or change settings.
 
-Each of these has a test in [`test/guardrails_test.rb`](test/guardrails_test.rb). See [SECURITY.md](SECURITY.md)
+Each of these has a test in [`test/guardrails.test.ts`](test/guardrails.test.ts). See [SECURITY.md](SECURITY.md)
 to report a vulnerability.
-
-**Not vulnerable to ruby2shell.** [ruby2shell](https://verialabs.com/ruby2shell/) (GHSA-34m4-m9fh-gqp5) is a heap
-overflow in Ruby itself, reached by `upcase`, `swapcase`, `downcase(:fold)` or `casecmp?` on text in a legacy
-single-byte encoding (ISO-8859, Windows-125x). The harness changes the case of text only through
-[`Harness::Ascii`](lib/harness/ascii.rb), which works on raw bytes and never enters that code path, and
-[`test/ascii_test.rb`](test/ascii_test.rb) fails the build if any other such call appears in `lib/`. The app's
-server reads requests as raw bytes and matches header names with a plain `downcase`, which the bug does not touch.
-`harness doctor` still tells you when your Ruby itself has the bug, so you can upgrade it for other software.
 
 ## Evaluation
 
@@ -861,7 +963,7 @@ server reads requests as raw bytes and matches header names with a plain `downca
 an island, i18n routes, a blog) with hidden acceptance tests the harness never sees while it works.
 
 ```bash
-ruby eval/run_eval.rb --config config.json --profile-map eval/profile-map.example.json
+harness eval --config config.json --profile-map eval/profile-map.example.json
 ```
 
 It prints one table per profile mapping: solved, solved without fix rounds, regressions, findings confirmed, fix
@@ -872,14 +974,15 @@ rounds, tokens and time, plus tokens and time per role. Preparing the starting r
 
 | Symptom | What to do |
 | --- | --- |
-| Not sure what is wrong | `harness doctor --repo PATH` checks Ruby, git, the config, each model server and the repository in one pass, and says what to do for each problem. |
+| Not sure what is wrong | `harness doctor --repo PATH` checks Node.js, git, the config, each model server and the repository in one pass, and says what to do for each problem. |
 | "the repository has uncommitted changes" | Commit or stash first. Runs always start from a clean `HEAD`. |
-| "node_modules is missing … the project's dependencies are not installed" | In the app, choose the fix in the card above the text box (it shows the install command first). On the command line, run the install command it names (`npm install`, `pnpm install`, …) in your repository, then start the run again. A run never installs anything itself. |
-| "typecheck cannot run yet: the project needs … installed" | The check's own tool asked for packages (Astro's checker needs `@astrojs/check` and `typescript`). Choose **Fix** on the build card, then **Build again**. |
-| "Your project's own checks already fail before any change" | Careful mode stops on a red baseline. The card lists each failing check and its first problem: fix those in the project, or choose **Build anyway (Balanced)**, which judges tasks only on new problems. A project with no tests yet does not count as failing. |
+| "node_modules is missing … the project's dependencies are not installed" | In the app, use the button above the text box (it shows the install command first). On the command line, run the install command it names (`npm install`, `pnpm install`, …) in your repository, then start the run again. A run never installs anything itself. |
+| "typecheck cannot run yet: the project needs … installed" | The check's own tool asked for packages (Astro's checker needs `@astrojs/check` and `typescript`). Use the button on the build card, then **Try again**. |
+| "Your project's own checks already fail before any change" | Careful mode stops on a red baseline. The card lists each failing check and its first problem: fix those in the project, or choose **Build anyway**, which judges tasks only on new problems. A project with no tests yet does not count as failing. |
 | A gate is **skipped**: "the tool has no configuration in this project" | The tool is installed but its config file is missing (for example ESLint 9+ without `eslint.config.js`). Add the config to your project, or remove the gate from `alwaysGates`. Intake finds this before planning, so tasks are not blocked by it. |
 | A gate is **skipped**: "tool not installed" | Install the project's dependencies in your repository (`npm install`), and keep `node_modules` in `dependencyDirs`. |
 | "model server unavailable" | Check the server is running and `baseUrl` ends in `/v1`. `curl <baseUrl>/models` should list a model. |
+| An assistant is "not signed in" or does not answer | Run its sign-in command from **Settings → Assistants** in a terminal, then **Look again**. If it answers in the terminal but not here, its options may have changed: update the tool, or correct `assistants.json`. |
 | Tasks blocked with "plan too large for context" | Use a model with a larger context, or ask for a smaller change. |
 | Many "edit search text not found" | The model is not copying code exactly. A larger or less quantized model usually helps. |
 | The planner keeps asking | Answer with `harness answer RUN_ID` (or in the app); the run continues. |
@@ -894,44 +997,43 @@ rounds, tokens and time, plus tokens and time per role. Preparing the starting r
   context map and local docs support). Other projects use [their own checks](#projects-and-workspaces). A project with no checks at all cannot be built in.
 - Review evidence uses a local docs checkout only; online docs are not fetched.
 - Gates run your tools on your machine: a gate is as trustworthy as the command you configure.
-- `harness cleanup` and `push` are not implemented yet; use `git` directly to push a branch.
+- The harness never pushes or merges a branch; use `git` for that.
 
-## Why Ruby
+## Why TypeScript
 
-![Average tokens per Rosetta Code task by language: Ruby is third at about 116, next to Clojure and Julia at 109, and well ahead of JavaScript at 181, Java at 187 and C at 285](docs/media/token-efficiency.svg)
+Versions 0.x were written in Ruby. Ruby is short and pleasant to read, but for most people who wanted to try the
+harness, installing it was the hardest step, above all on Windows. 1.0 is a complete rewrite in TypeScript:
 
-*Chart redrawn from the data in Martin Alderson's
-[Which programming languages are most token-efficient?](https://martinalderson.com/posts/which-programming-languages-are-most-token-efficient/)
-(values read off the published chart). The study counted tokens for the same Rosetta Code tasks in each language
-using a GPT-4 tokenizer. Its author calls it an illustrative comparison, not a rigorous study. TypeScript was left
-out for lack of tasks.*
+- **You probably have it already.** Anyone who builds websites has Node.js, and everyone else needs it for the website
+  anyway. One tool fewer, from a signed installer.
+- **No build, no dependencies.** Node.js runs TypeScript files as they are. `npm start` runs exactly the code you see in
+  `src/`, and nothing else is downloaded.
+- **The desktop window fits in.** Electron contains Node.js, so the window runs the same files, unchanged.
+- **One language.** The engine, the server and the app share it, and types catch mistakes in between.
+- **More people can help.** Many more developers read TypeScript than Ruby.
 
-- **Fewer tokens.** Ruby is one of the most token-efficient mainstream languages. In the chart above it needs about
-  a third fewer tokens than JavaScript for the same task. A harness built for small context windows benefits twice:
-  models read and write less code, and contributors' agents spend less context on the harness itself.
-- **Contributing with local models.** Fewer tokens and zero dependencies mean a local model on modest hardware can
-  read, change and test this codebase. Contributing doesn't require a large hosted model.
-- **Easy to read.** Human contributors can catch up quickly without much effort. TypeScript and its types would have
-  been the stronger choice for people alone. This is an agent-first harness, though, so it is written in a language
-  that is friendlier to agents and still easy for people.
-- **Easy to review.** Ruby is easy to skim when you approve a pull request, read code or leave review comments. That
-  matters for a project that expects many outside contributions.
+**Why not Go or Rust?** They would make a smaller download. Speed would not improve: the harness spends its time waiting for the model and for your project's checks.
+
+What stayed the same: the way a run works, every safety rule and its tests, `config.json`, and the command line. What
+changed: the desktop window, the app's screens and colours, the panel for changes and files, and the order of the report (plain summary
+first). `harness eval` replaces the separate evaluation script.
 
 ## Development
 
 ```bash
-ruby bin/check   # syntax and warnings, guardrail scans, all tests
-ruby bin/test    # tests only (or: ruby bin/test test/path_test.rb)
+npm install              # TypeScript and Node's types, for the checks only
+npm run check            # types, guardrail scans, all tests
+npm test config state/   # only the tests whose path contains one of these words
 ```
 
-Tests need no model server, network or GPU. There is no hosted CI: run `bin/check` before opening a pull request
+Tests need no model server, network or GPU. There is no hosted CI: run `npm run check` before opening a pull request
 and paste its summary, as described in [CONTRIBUTING.md](CONTRIBUTING.md). Design decisions are recorded in
 [docs/decisions.md](docs/decisions.md); a manual checklist for the app is in [docs/ui-checklist.md](docs/ui-checklist.md).
 
 ## License
 
 [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`), by [V and Bruno LLC](https://vandbruno.net/). See [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled
-Inter font is under the SIL Open Font License ([OFL.txt](lib/harness/ui/public/fonts/OFL.txt)).
+Inter font is under the SIL Open Font License ([OFL.txt](src/ui/public/fonts/OFL.txt)).
 
 ## Disclaimer
 

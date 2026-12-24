@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import { REMOTE, app, get, go, loadState, post } from "./api.js";
+import { alive, announce, button, choices, el, icon, redraw } from "./dom.js";
+import { earned, isOn, loadProgress, POINTS } from "./progress.js";
+import { applyFix, preview } from "./projects.js";
+import { share, stamp } from "./stamp.js";
+
+// A build in the chat: what is happening in plain words, the parts, what the user can do next. How it works inside stays
+// folded under "Details". The card follows the run's event stream, which replays from any number after a reload.
+
+const STAGES = {
+  intake: "Copying your project and running its checks", map: "Reading the project", plan: "Planning the work", "plan.check": "Checking the plan", "task.gather": "Reading files",
+  "task.implement": "Writing code", "task.apply": "Writing code", "task.gates": "Running your checks", "task.fix": "Fixing what the checks found", "task.commit": "Saving",
+  integration: "Running all checks together", final_review: "Reviewing everything", report: "Writing the summary",
+};
+const OVER = ["done", "failed", "stopped", "plan_rejected"];
+const TOOL = /^(read_file|list_dir|search|find_symbol|edit_file|write_file|append_file|view_diff|run_gate|run_command|ask_user|finish)\b|^note from the user|^agent question/;
+/** What the server calls the project of a demo. */
+export const DEMO = "demo (scripted model)";
+const cards = new Map();
+
+const stageWords = (stage) => stage?.startsWith("review.") ? "Reviewing" : STAGES[stage] ?? "Starting";
+const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function time(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+/** The card of a run; the same one each time, so an open answer is not lost when the chat is drawn again. */
+export function buildCard(runId, project, request) {
+  let card = cards.get(runId);
+  if (card === undefined) {
+    const part = (cls) => el("div", { class: cls });
+    card = { runId, project, request, run: {}, events: [], seq: 0, source: null, lost: false, demo: project === DEMO,
+      parts: { head: part("head row"), progress: el("div", { class: "progress" }, el("i")), tasks: part("tasks"), ask: part("ask"), results: part("results"), next: part("next"), earned: part("earned"), stamp: part("stamped"), more: el("details", { class: "more" }, el("summary", {}, icon("right"), "Details"), part("inside")) } };
+    card.node = el("section", { class: "build", "aria-label": "Build" }, Object.values(card.parts));
+    cards.set(runId, card);
+    follow(card);
+  }
+  card.request ||= request;
+  draw(card);
+  return card;
+}
+
+/** The latest build of the open chat. */
+export const latest = () => cards.get(app.chat?.messages.findLast((m) => m.role === "build")?.runId) ?? null;
+/** How many lines a finished build changed, once known: {files, plus, minus} */
+export const resultOf = (card) => card.result;
+
+async function loadResult(card) {
+  if (REMOTE || card.result !== undefined) return;
+  card.result = null;
+  const { files } = await get(`/api/runs/${card.runId}/changes`).catch(() => ({ files: [] }));
+  setResult(card, files);
+}
+
+/** Show what a build changed, also after the user edited it. */
+export function setResult(card, files) {
+  const [plus, minus] = ["added", "removed"].map((k) => files.reduce((n, f) => n + f[k], 0));
+  card.result = { files, plus, minus };
+  draw(card);
+  go("title");
+}
+
+export const isOver = (card) => OVER.includes(card.run.status);
+
+/** Say that a build ended or needs an answer: to screen readers, and in the desktop app as a notification when the user is elsewhere. */
+function tell(card, status) {
+  const text = status === "waiting" ? "The build has a question for you." : status === "done" ? "The build is finished." : status === "stopped" ? "The build was stopped." : "The build did not work out.";
+  announce(text);
+  if (document.hasFocus() || !document.documentElement.classList.contains("desktop")) return;
+  new Notification(text, { body: card.request?.slice(0, 120) ?? "" }).addEventListener("click", () => window.focus());
+}
+
+function follow(card) {
+  card.source?.close();
+  card.lost = false;
+  const source = new EventSource(`/api/runs/${card.runId}/events?after=${card.seq}`);
+  card.source = source;
+  let timer = null;
+  const later = () => { timer ??= setTimeout(() => { timer = null; draw(card); }, 150); };
+  const on = (name, use) => source.addEventListener(name, (ev) => {
+    if (ev.data !== undefined) use(JSON.parse(ev.data));
+    later();
+  });
+  const stop = () => {
+    source.close();
+    if (card.source === source) card.source = null;
+  };
+  on("event", (e) => {
+    if (e.seq <= card.seq) return; // the browser connected again and got it twice
+    card.seq = e.seq;
+    card.events.push(e);
+  });
+  on("run", (run) => {
+    const before = card.run.status;
+    card.run = run;
+    if (before === run.status) return;
+    if (!OVER.includes(run.status)) card.result = undefined;
+    go("title");
+    go("chats");
+    card.fresh = before !== undefined && run.status === "done"; // the user sees it end: the stamp lands on it, once
+    if (before !== undefined && OVER.includes(run.status) && !card.demo) setTimeout(() => loadProgress({ celebrate: true }).then(() => { card.counted = true; draw(card); }), card.fresh ? 900 : 0);
+    if (card.fresh) setTimeout(() => { card.fresh = false; card.node.classList.remove("landing"); }, 2500);
+    if (before !== undefined && (OVER.includes(run.status) || run.status === "waiting")) tell(card, run.status);
+  });
+  on("failed", ({ error }) => { card.run = { ...card.run, status: "failed", error }; });
+  on("end", stop);
+  source.addEventListener("error", () => {
+    if (source.readyState !== EventSource.CLOSED) return; // it tries again by itself
+    stop();
+    card.lost = !isOver(card);
+    later();
+  });
+}
+
+// What the events say about each part, and about what the model wrote.
+function read(card) {
+  const tasks = new Map();
+  const out = { tasks, stage: null, kept: 0, caught: [], tokens: 0, steps: [] };
+  for (const e of card.events) {
+    out.stage = e.stage;
+    out.tokens += (e.tokens?.in ?? 0) + (e.tokens?.out ?? 0);
+    if (e.stage !== "intake" && e.kind === "accepted") out.kept += 1;
+    if (e.stage !== "intake" && e.kind === "rejected") out.caught.push(e);
+    if (TOOL.test(e.subject ?? "")) out.steps.push(e);
+    if (!e.task) continue;
+    const t = tasks.get(e.task) ?? { state: "running" };
+    t.stage = e.stage;
+    if (e.stage === "task.fix") t.fixed = true;
+    if (e.subject === "task" && ["done", "blocked", "skipped"].includes(e.kind)) Object.assign(t, { state: e.kind, why: e.reasonText ?? e.detail });
+    tasks.set(e.task, t);
+  }
+  return out;
+}
+
+function draw(card) {
+  const { run, parts } = card;
+  const facts = read(card);
+  const status = run.status ?? "starting";
+  const all = run.tasks ?? [];
+  const done = all.filter((t) => facts.tasks.get(t.id)?.state === "done").length;
+  const over = isOver(card);
+  const waiting = status === "waiting";
+  const running = !over && !waiting && status !== "planned";
+  const [first, last] = [card.events[0], card.events.at(-1)].map((e) => Date.parse(e?.at ?? ""));
+  const took = time((over ? last : Date.now()) - first || 0);
+  const title = waiting ? "I need an answer first" : status === "done" ? (done === all.length ? "Finished" : `Finished, but ${count(all.length - done, "part")} left out`) : status === "stopped" ? "Stopped" :
+    status === "plan_rejected" ? "No usable plan came out" : over ? "This did not work" : run.stopping ? "Stopping after this part…" : stageWords(facts.stage);
+  card.node.dataset.state = waiting ? "waiting" : status === "done" ? "done" : status === "stopped" ? "stopped" : over ? "failed" : "running";
+
+  redraw(parts.head, [title, took, done, all.length, running, run.stopping], () => [
+    running ? el("span", { class: "spin" }) : icon(waiting ? "question" : status === "done" ? "done" : status === "stopped" ? "circle" : "failed"), el("h3", {}, running ? alive(title) : title), el("span", { class: "grow" }),
+    el("span", { class: "faint", text: [all.length > 0 && running ? `${done} of ${all.length}` : "", first ? took : ""].filter(Boolean).join(" · ") }), running && !run.stopping && stopButton(card)]);
+
+  parts.progress.hidden = !running || all.length === 0;
+  parts.progress.firstChild.style.width = `${all.length === 0 ? 0 : Math.max(3, (100 * done) / all.length)}%`;
+
+  redraw(parts.tasks, [all, [...facts.tasks], running], () => all.map((task) => {
+    const t = facts.tasks.get(task.id);
+    const now = t?.state === "running" && running;
+    return el("div", { class: "task", "data-state": now ? "now" : t?.state === "running" ? "waiting" : t?.state ?? "waiting" },
+      signOf(t?.state, now),
+      el("span", { class: "words" }, task.title, ["blocked", "skipped"].includes(t?.state) && el("span", { class: "why", text: t.why ?? (t.state === "blocked" ? "could not be finished" : "skipped") })),
+      t?.state === "done" && !card.demo && isOn() && el("span", { class: "got", title: t.fixed ? "Passed your checks" : "Passed your checks at the first try", text: `+${POINTS.part + (t.fixed ? 0 : POINTS.firstTry)}` }));
+  }));
+
+  const question = running ? run.agentQuestion : null;
+  redraw(parts.ask, [waiting ? run.questions : null, question, running && run.mode === "agent"], () =>
+    waiting ? questions(card, run.questions ?? []) : running && run.mode === "agent" ? noteBox(card, question) : null);
+  if (over) void loadResult(card);
+  const changed = over ? card.result?.files ?? [] : [];
+  redraw(parts.results, changed.map((f) => [f.path, f.added, f.removed]), () => results(card, changed));
+  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.stopping, card.lost, running, all.length], () => next(card, { running, done, all, facts }));
+  redraw(parts.more.lastChild, [card.seq, over, run.error], () => details(card, facts));
+  const passed = status === "done" && all.length > 0 && done === all.length;
+  card.node.classList.toggle("landing", passed && card.fresh === true);
+  const clean = [...facts.tasks.values()].filter((t) => t.state === "done" && !t.fixed).length;
+  redraw(parts.earned, [over, card.demo, isOn(), done, clean, passed, card.counted], () => over && !card.demo ? earned({ done, first: clean, complete: passed }) : null);
+  redraw(parts.stamp, [passed], () => passed && stamp(() => shareBuild(card, done)));
+  parts.more.hidden = card.events.length === 0;
+  if (running) setTimeout(() => card.node.isConnected && !isOver(card) && draw(card), 15_000);
+}
+
+function shareBuild(card, done) {
+  const { files, plus, minus } = card.result ?? { files: [] };
+  share({ request: card.request, demo: card.demo, facts: [`${count(done, "part")} finished`, files.length > 0 && `${count(files.length, "file")} changed, +${plus} −${minus}`].filter(Boolean) });
+}
+
+const signOf = (state, now) => now ? el("span", { class: "spin" }) : icon({ done: "done", blocked: "failed" }[state] ?? "circle");
+
+const SHOWN = 5;
+function results(card, files) {
+  const row = (name, sign, more, action) => el("button", { type: "button", class: "result", onclick: action }, icon(sign), el("span", { class: "path", text: name }), more);
+  return [...files.slice(0, SHOWN).map((f) => row(f.path, "code", [f.kind === "added" && el("span", { class: "tag", text: "new" }), el("span", { class: "grow" }), f.added > 0 && el("span", { class: "plus", text: `+${f.added}` }), f.removed > 0 && el("span", { class: "minus", text: `−${f.removed}` })], () => go("panel", card, "changes", f.path))),
+    files.length > SHOWN && row(`${files.length - SHOWN} more`, "more", null, () => go("panel", card, "changes"))];
+}
+
+function questions(card, list) {
+  const inputs = list.map((q) => el("input", { class: "input", "aria-label": q }));
+  const answer = button("Continue", async () => {
+    const answers = inputs.map((i) => i.value.trim());
+    if (answers.includes("")) throw new Error("Please answer every question. A few words are enough.");
+    await post(`/api/runs/${card.runId}/answer`, { answers });
+    card.run = { ...card.run, status: "planning", questions: [] };
+    follow(card);
+    draw(card);
+  }, { primary: true });
+  inputs.at(-1)?.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) answer.click(); });
+  return [...list.map((q, i) => el("label", {}, q, inputs[i])), el("div", { class: "row" }, answer)];
+}
+
+// Agent mode: a note to the agent, or the answer to its question.
+function noteBox(card, question) {
+  const input = el("input", { class: "input grow", placeholder: question ? "Your answer" : "Tell the agent something…", "aria-label": question ? "Your answer" : "Note to the agent" });
+  const send = button(question ? "Answer" : "Send", async () => {
+    if (input.value.trim() === "") return;
+    await post(`/api/runs/${card.runId}/note`, { text: input.value });
+    input.value = "";
+    announce("Sent. The agent reads it before its next step.");
+  }, { primary: Boolean(question) });
+  input.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) send.click(); });
+  return [question && el("p", {}, el("strong", { text: "The agent asks: " }), question.text), el("div", { class: "row" }, input, send)];
+}
+
+/** What an error means for the user; the exact words follow it, smaller. */
+const PLAIN = [
+  [/^planning failed/, "The model could not turn this into a plan. Try a smaller or clearer request, or a stronger model."],
+  [/refused|unreachable|cannot (?:connect|reach)|ECONN|timed out/i, "The model did not answer. Is its program still running?"],
+  [/requireGreenBaseline/, "Your project's own checks already fail, so the result could not be judged."],
+  [/context|overflow|allowance/i, "This was too much for the model at once. Try a smaller request, or give the model a larger context."],
+];
+
+const stopButton = (card) => button("Stop", async () => {
+  await post(`/api/runs/${card.runId}/stop`);
+  card.run = { ...card.run, stopping: true };
+  draw(card);
+}, { icon: "stop", title: "What is finished stays saved" });
+
+function next(card, { running, done, all }) {
+  const { run } = card;
+  const path = `/api/runs/${card.runId}`;
+  const row = (...buttons) => el("div", { class: "row" }, buttons);
+  if (card.lost) return [el("p", { text: "The connection to this build was lost." }), row(button("Connect again", () => follow(card), { primary: true }))];
+  if (running || !isOver(card)) return null;
+
+  const resume = () => button("Continue", async () => {
+    await post(`${path}/resume`);
+    card.run = { ...card.run, status: "running", error: null };
+    follow(card);
+    draw(card);
+  }, { icon: "play", primary: run.status === "stopped" });
+  const see = done > 0 && button(REMOTE ? "Read the summary" : "Review changes", () => go("panel", card, REMOTE ? "summary" : "changes"), { primary: run.status === "done" });
+  const show = run.canPreview && !REMOTE && done > 0 && button("Preview", () => preview({ run: card.runId }), { icon: "play" });
+  const report = !see && card.events.length > 0 && button("What happened", () => go("panel", card, "summary"));
+  if (run.status === "done") return [el("p", { text: "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(see, show, report)];
+  if (run.status === "stopped") return [el("p", { text: "What was finished is saved. You can continue any time." }), row(resume(), see, show)];
+  if (run.status === "plan_rejected") return [el("p", { text: "The model's plan did not pass the checks. A smaller or clearer request often helps." }), row(button("Try again", () => again(card), { primary: true }), report)];
+
+  // Failed. Before the first part there is nothing to continue: the same request is sent again, after its fix if there is one.
+  const why = run.error ?? (all.length > done ? `${count(all.length - done, "part")} of ${all.length} could not be finished.` : "The final checks did not pass.");
+  const fixes = REMOTE ? [] : (run.setupFixes ?? []).map((fix) => button(all.length > 0 ? fix.label : `${fix.label}, then try again`, () => applyFix(`${path}/fix`, { fix: fix.id }, () => all.length === 0 && again(card)), { primary: true, title: fix.command }));
+  const with_ = (mode, label) => button(label, async () => {
+    await post("/api/settings", { mode });
+    await loadState();
+    await again(card);
+  });
+  const plain = PLAIN.find(([re]) => re.test(why))?.[1];
+  return [el("p", { text: plain ?? why }), row(fixes, all.length > 0 ? resume() : card.demo ? null : button("Try again", () => again(card), { primary: fixes.length === 0 }),
+    !REMOTE && all.length === 0 && /requireGreenBaseline/.test(run.error ?? "") && with_("balanced", "Build anyway"),
+    !REMOTE && /connect|refused|unreachable|not listed|no model/i.test(run.error ?? "") && button("Open Models", () => go("settings", "models")), see, show, report)];
+}
+
+/** The same request in the same chat, as a new build. */
+async function again(card) {
+  const { chat } = app;
+  await post(`/api/chats/${chat.id}/send`, { text: card.request, mode: "build", project: card.project });
+  await go("chat", chat.id);
+}
+
+// For whoever wants to know: what the checks caught, and what an agent did.
+function details(card, facts) {
+  const reasons = Map.groupBy(facts.caught, (e) => e.reasonText ?? e.reason ?? "refused");
+  return [
+    card.run.error && el("p", { text: card.run.error }),
+    el("p", { class: "faint", text: [`${facts.kept} answers of the model were used, ${facts.caught.length} were caught by the checks`, facts.tokens > 0 ? `${facts.tokens.toLocaleString()} tokens` : "", card.run.branch].filter(Boolean).join(" · ") }),
+    ...[...reasons].sort((a, b) => b[1].length - a[1].length).map(([text, items]) => el("details", {}, el("summary", {}, icon("right"), `${text} (${items.length})`),
+      items.slice(-20).map((e) => el("pre", { text: [e.task, e.subject, e.detail].filter(Boolean).join(" · ") })))),
+    facts.steps.length > 0 && el("details", {}, el("summary", {}, icon("right"), `What the agent did (${facts.steps.length})`),
+      facts.steps.slice(-40).map((e) => el("pre", { text: [e.task, e.subject, e.kind === "rejected" ? e.detail ?? e.reasonText : ""].filter(Boolean).join(" · ") }))),
+  ];
+}
+
+/** The three levels of care, as choices that are saved at once. */
+export function careChoices(changed) {
+  return choices("How careful", app.state.efforts.map((m) => [m.id, m.label, `${m.text[0].toUpperCase()}${m.text.slice(1)}.`]), app.state.mode, async (mode) => {
+    await post("/api/settings", { mode });
+    app.state = await get("/api/state");
+    changed();
+  });
+}

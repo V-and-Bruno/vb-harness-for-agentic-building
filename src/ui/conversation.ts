@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright 2026 V and Bruno LLC
+
+import { randomBytes } from "node:crypto";
+import { type Config, profileFor } from "../config.ts";
+import { ConfigError, GitError, ModelUnavailableError, ParseError, messageOf } from "../errors.ts";
+import type { Env } from "../exec.ts";
+import { Designs } from "../figma/designs.ts";
+import { type HttpLike, isOk } from "../model/http.ts";
+import { type Capabilities, authHeaders } from "../model/probe.ts";
+import type { Profile } from "../model/profiles.ts";
+import type { AssistantExtras } from "../model/gateway.ts";
+import type { StreamRequest, StreamResult, StreamedCall } from "../model/stream.ts";
+import { MESSAGE_OVERHEAD, estimate } from "../model/tokens.ts";
+import type { ChatMessage, ThinkingControl } from "../model/wire.ts";
+import { isObject } from "../parse.ts";
+import { McpClient, mcpForAssistant, mcpName } from "../mcp.ts";
+import { renderPrompt } from "../prompts.ts";
+import { toolOf } from "../providers/assistants.ts";
+import { type Skills, skillLines } from "../skills.ts";
+import { count } from "../text.ts";
+import { fence } from "../untrusted.ts";
+import { type ChatTools, MAX_LOOKUPS } from "./chat-tools.ts";
+import type { Chat, Chats, Message, ModelChoice, ReadStep } from "./chats.ts";
+import type { EventSink } from "./http.ts";
+import { RequestFilter } from "./requests.ts";
+import { type Helper, MAX_ASKS, Workbench } from "./workbench.ts";
+
+const SUMMARY_TOKENS = 600;
+const SUMMARY_CHARS = SUMMARY_TOKENS * 20;
+const LIST_TIMEOUT_SEC = 2;
+const JOB_TTL_MS = 5 * 60 * 1000;
+/** Room kept for one picture. Servers count pictures differently; this only decides how many old messages are kept. */
+const IMAGE_TOKENS = 1500;
+const MAX_IMAGES = 3;
+const MAX_IMAGE_CHARS = 900_000;
+const IMAGE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
+/** What a picture's first bytes must be. */
+const MAGIC: Record<string, Buffer> = { png: Buffer.from("89504e470d0a1a0a", "hex"), jpeg: Buffer.from("ffd8ff", "hex"), webp: Buffer.from("RIFF") };
+/** The part of the context kept free for what the tools return, and characters per token when counting it. */
+const TOOL_SHARE = 0.35;
+const CHARS_PER_TOKEN = 3;
+export const UNSEEN = "[A picture was attached here, but this model cannot see pictures.]";
+const RETRY_NOTICE = "The model ran out of room while thinking; asking again with thinking off.";
+
+/** @param raw the pictures of a message, as the page sent them. @returns the same data URLs, checked. @throws ParseError */
+export function checkImages(raw: unknown): string[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_IMAGES || !raw.every((u) => typeof u === "string")) throw new ParseError(`up to ${MAX_IMAGES} pictures`);
+  if (raw.reduce((n, u) => n + u.length, 0) > MAX_IMAGE_CHARS) throw new ParseError("the pictures are too large");
+  for (const url of raw) {
+    const [, type = "", data = ""] = IMAGE.exec(url) ?? [];
+    const magic = MAGIC[type];
+    if (magic === undefined || !Buffer.from(data.slice(0, 16), "base64").subarray(0, magic.length).equals(magic)) throw new ParseError("a picture must be a PNG, JPEG or WebP");
+  }
+  return raw;
+}
+
+/** An entry of the model picker; error when the server could not be asked. */
+export interface ModelEntry extends ModelChoice { label: string; error?: string }
+
+export interface ConversationOptions {
+  config: Config;
+  chats: Chats;
+  probe: { call(profile: Profile): Promise<Capabilities> };
+  stream: { call(request: StreamRequest & { assistant?: AssistantExtras }): Promise<StreamResult> };
+  http: HttpLike;
+  env: Env;
+  /** opens a project the user picked, for reading */
+  tools?: (project: string, room: number) => Promise<ChatTools>;
+  /** makes a copy of a project's last commit, for an assistant to read */
+  folder?: (project: string) => Promise<string>;
+  skills?: Skills;
+  /** monotonic milliseconds */
+  clock?: () => number;
+}
+
+interface Job { chat: string; abort: AbortController; started: boolean; created: number }
+type Turn = [message: Message, index: number];
+
+/**
+ * Chat mode (DESIGN.md 11.3): the conversation goes to the chosen model and streams back. It is fitted to the context: the
+ * newest messages are kept, and the oldest become a summary.
+ */
+export class Conversation {
+  readonly #o: ConversationOptions;
+  readonly #clock: () => number;
+  readonly #jobs = new Map<string, Job>();
+
+  constructor(options: ConversationOptions) {
+    this.#o = options;
+    this.#clock = options.clock ?? (() => performance.now());
+  }
+
+  /** @returns every model of every configured profile */
+  async models(): Promise<ModelEntry[]> {
+    return (await Promise.all([...this.#o.config.profiles.values()].map((p) => this.#modelsOf(p)))).flat();
+  }
+
+  /** What the chosen model can do: measured by the probe, never assumed (I1). */
+  async abilities(choice: ModelChoice | null): Promise<{ images: boolean; tools: boolean }> {
+    const caps = await this.#capabilities(choice);
+    return { images: caps?.images === "native", tools: caps?.toolCalls === "native" || (caps !== null && toolOf(this.#choice(choice).profile.baseUrl) !== null) };
+  }
+
+  /** @returns estimated tokens the open chat uses, and the model's whole context (null when it cannot be asked) */
+  async usage(chat: Chat | null, choice: ModelChoice | null): Promise<{ used: number; total: number | null }> {
+    const caps = await this.#capabilities(choice);
+    if (chat === null) return { used: 0, total: caps?.contextTokens ?? null };
+    const summary = chat.summary === null ? 0 : estimate(chat.summary.text) + MESSAGE_OVERHEAD;
+    return { used: turnsOf(chat).reduce((n, [m]) => n + costOf(m), summary), total: caps?.contextTokens ?? null };
+  }
+
+  /** Summarize every message so far, on demand. @throws ParseError when there is nothing new, ModelUnavailableError */
+  async compact(chatId: string): Promise<Chat> {
+    const chat = this.#o.chats.get(chatId);
+    const turns = turnsOf(chat);
+    if (turns.length === 0) throw new ParseError("nothing new to compact yet");
+    const text = await this.#summarize(chat, turns);
+    if (text === "") throw new ModelUnavailableError("the model returned an empty summary");
+    return this.#o.chats.update(chatId, (now) => {
+      if (!saveSummary(now, chat, turns, text)) throw new ParseError("the chat changed while compacting; try again");
+      now.messages.push({ role: "note", content: "Compacted earlier messages into a summary to free context." });
+    });
+  }
+
+  /** @returns the design a message links to, read once and saved with it; or why it could not be read */
+  async design(text: string): Promise<Pick<Message, "design" | "designError">> {
+    try {
+      const design = await new Designs(this.#o.env, this.#o.config.figmaTokenEnv, this.#o.http).outline(text);
+      return design === null ? {} : { design };
+    } catch (error) {
+      if (error instanceof ConfigError) return { designError: error.message };
+      throw error;
+    }
+  }
+
+  /** Register a reply; it starts when the browser opens the stream. @returns the stream id */
+  prepare(chat: string): string {
+    const now = this.#clock();
+    for (const [id, job] of this.#jobs) if (!job.started && now - job.created > JOB_TTL_MS) this.#jobs.delete(id);
+    const id = randomBytes(8).toString("hex");
+    this.#jobs.set(id, { chat, abort: new AbortController(), started: false, created: now });
+    return id;
+  }
+
+  /** @returns whether there was such a stream */
+  stop(id: string): boolean {
+    this.#jobs.get(id)?.abort.abort();
+    return this.#jobs.has(id);
+  }
+
+  /** Generate the reply into the stream, then save it to the chat. */
+  async run(id: string, events: EventSink): Promise<void> {
+    const job = this.#jobs.get(id);
+    if (job === undefined || job.started) return events.event("error", { error: "no such stream" });
+    job.started = true;
+    // The browser went away: stop generating.
+    const watch = setInterval(() => events.closed && job.abort.abort(), 200);
+    try {
+      await this.#reply(this.#o.chats.get(job.chat), job.abort.signal, events);
+    } catch (error) {
+      if (!(error instanceof ModelUnavailableError || error instanceof ConfigError)) throw error;
+      events.event("error", { error: error.message, profile: this.#choice(this.#o.chats.get(job.chat).model).profile.name });
+    } finally {
+      clearInterval(watch);
+      this.#jobs.delete(id);
+    }
+  }
+
+  async #reply(chat: Chat, signal: AbortSignal, events: EventSink): Promise<void> {
+    const { profile, model } = this.#choice(chat.model);
+    const caps = await this.#o.probe.call({ ...profile, model });
+    const last = chat.messages.findLast((m) => m.role === "user");
+    if (last?.designError !== undefined) events.event("notice", { text: last.designError });
+    const reading = await this.#reading(last?.reads, caps);
+    const assistant = toolOf(profile.baseUrl) === null ? null : await this.#assistantExtras(last?.reads, events);
+    const bench = await this.#workbench(profile, caps, reading, assistant, events);
+    const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
+    const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
+    const messages = await this.#fit(chat, profile, caps, { reads: reading === null ? null : (last?.reads ?? null), more: this.#instructions(profile, last, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null) }, events);
+    const thinkingTime = new ThinkingTimer(this.#clock);
+    let [text, thinking] = ["", ""];
+    let filter: RequestFilter | null = null;
+    const show = (words: string): void => {
+      if (words === "") return;
+      text += words;
+      events.event("text", { text: words });
+    };
+    const ask = async (off: ThinkingControl | null): Promise<StreamResult> => {
+      filter = inText ? new RequestFilter() : null;
+      const answer = await this.#o.stream.call({
+        profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off, tools: tools?.definitions ?? null, toolChoice: tools !== null && !tools.more ? "none" : null,
+        ...(assistant === null ? {} : { assistant }),
+        onPiece: (piece) => {
+          thinkingTime.piece(piece.kind);
+          if (piece.kind === "text") return show(filter === null ? piece.text : filter.feed(piece.text));
+          thinking += piece.text;
+          events.event("thinking", { text: piece.text });
+        },
+      });
+      if (filter !== null) show((filter as RequestFilter).flush());
+      return answer;
+    };
+    let off: ThinkingControl | null = null;
+    let finish: string;
+    for (let round = 0; ; round += 1) {
+      const before = text.length;
+      let answer = await ask(off);
+      const spent = (): boolean => answer.finish === "length" && text.slice(before).trim() === "" && answer.calls.length === 0;
+      if (spent() && off === null && caps.thinkingControl !== "none") {
+        // Like the model client: a reply that spent its whole allowance thinking is asked again once, thinking off.
+        off = caps.thinkingControl;
+        events.event("notice", { text: RETRY_NOTICE });
+        answer = await ask(off);
+      }
+      ({ finish } = answer);
+      if (finish === "stopped") break;
+      const wanted = (filter as RequestFilter | null)?.found ?? [];
+      const said = text.slice(before);
+      if (tools !== null && answer.calls.length > 0 && tools.more) await lookUp(tools, answer.calls, said, messages);
+      else if (wanted.length > 0 && round < MAX_ASKS) {
+        const asked = wanted.map((w) => (w.kind === "ask" ? `<ask model="${w.name}">${w.text}</ask>` : `<skill>${w.name}</skill>`)).join("\n");
+        messages.push({ role: "assistant", content: `${said}\n${asked}`.trim() }, { role: "user", content: await bench.answer(wanted) });
+      } else break;
+      if (signal.aborted) {
+        finish = "stopped";
+        break;
+      }
+      if (text.length > before && !text.endsWith("\n\n")) show("\n\n");
+    }
+    if (finish === "length" && text.trim() === "") {
+      return events.event("error", { error: `The model used its whole output allowance (${profile.maxOutputTokens} tokens) on thinking and gave no answer` +
+        `${off === null ? "" : ", even with thinking off"}. Raise maxOutputTokens for this profile, or ask a narrower question.` });
+    }
+    const { ms } = thinkingTime;
+    const read = [...bench.steps, ...(assistant?.steps ?? [])];
+    if (finish !== "stopped" || text.trim() !== "" || thinking !== "") {
+      this.#o.chats.append(chat.id, { role: "assistant", content: text, model: `${profile.name} · ${model}`, finish, ...(thinking === "" ? {} : { thinking }),
+        ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),
+        ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }) });
+    }
+    events.event("done", { finish, ...(ms === null ? {} : { thinkingMs: ms }) });
+  }
+
+  // What the user turned on for every reply: tool servers, skills, and other models to ask.
+  async #workbench(profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, events: EventSink): Promise<Workbench> {
+    const { config, skills } = this.#o;
+    const servers = caps.toolCalls === "native" ? [...config.mcp.values()].filter((s) => s.on && s.url !== null) : [];
+    const mcp = (await Promise.all(servers.map((s) => this.#mcpTools(s.name, events)))).flatMap((m) => m ?? []);
+    const helpers = config.helpers.filter((name) => name !== profile.name).flatMap((name): Helper[] => {
+      const other = config.profiles.get(name);
+      return other === undefined ? [] : [{ name, ask: (question) => this.#askHelper(other, question, assistant?.readFrom ?? null) }];
+    });
+    const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
+    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events });
+  }
+
+  async #mcpTools(name: string, events: EventSink): Promise<{ client: McpClient; tools: Awaited<ReturnType<McpClient["tools"]>> } | null> {
+    const server = this.#o.config.mcp.get(name);
+    if (server === undefined) return null;
+    const client = new McpClient(server, this.#o.http, this.#o.env);
+    try {
+      return { client, tools: await client.tools() };
+    } catch (error) {
+      if (!(error instanceof ModelUnavailableError)) throw error;
+      events.event("notice", { text: `The tool server ${name} could not be used: ${error.message}` });
+      return null;
+    }
+  }
+
+  // One question to another profile's model, with nothing of the conversation but the question.
+  async #askHelper(profile: Profile, question: string, readFrom: string | null): Promise<string> {
+    const caps = await this.#o.probe.call(profile);
+    let text = "";
+    await this.#o.stream.call({ profile, model: caps.modelId, maxTokens: profile.maxOutputTokens, messages: [{ role: "system", content: renderPrompt("chat_helper") }, { role: "user", content: question }],
+      ...(toolOf(profile.baseUrl) === null ? {} : { assistant: { readFrom } }), onPiece: (piece) => { if (piece.kind === "text") text += piece.text; } });
+    if (text.trim() === "") throw new ModelUnavailableError(`${profile.name} gave an empty answer`);
+    return text;
+  }
+
+  // An assistant reads with its own tools, in a copy of the project, and starts the tool servers itself.
+  async #assistantExtras(project: string | undefined, events: EventSink): Promise<AssistantExtras & { steps: ReadStep[] }> {
+    const steps: ReadStep[] = [];
+    const servers = [...this.#o.config.mcp.values()].filter((s) => s.on && (s.url !== null || s.tools === "all"));
+    const tools = await Promise.all(servers.map(async (s) => (s.tools === "all" ? [`mcp__${s.name}`] : ((await this.#mcpTools(s.name, events))?.tools ?? []).map((t) => mcpName(s.name, t.name)))));
+    let readFrom: string | null = null;
+    if (project !== undefined && this.#o.folder !== undefined) {
+      try {
+        readFrom = await this.#o.folder(project);
+      } catch (error) {
+        if (error instanceof GitError) throw new ConfigError(`${project} could not be read: ${error.message}`);
+        throw error;
+      }
+    }
+    return { readFrom, steps, mcp: { servers: mcpForAssistant(servers), tools: tools.flat(), env: servers.flatMap((s) => s.keyEnv ?? []) },
+      onRead: (tool, target) => {
+        const step = { tool: /grep|search|glob/i.test(tool) ? "search" : tool, target: readFrom === null ? target : target.replaceAll("\\", "/").replace(`${readFrom}/`, ""), ok: true };
+        steps.push(step);
+        events.event("read", step);
+      } };
+  }
+
+  #instructions(profile: Profile, last: Message | undefined, tools: boolean, folder: string | null): string[] {
+    const { config, skills } = this.#o;
+    const helpers = config.helpers.filter((name) => name !== profile.name);
+    const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
+    const named = last?.skill === undefined ? null : skills?.read(last.skill) ?? null;
+    return [
+      ...(folder === null ? [] : [renderPrompt("chat_folder", { project: folder })]),
+      ...(helpers.length === 0 ? [] : [renderPrompt("chat_helpers", { helpers, tools, calls: MAX_ASKS })]),
+      ...(on.length === 0 ? [] : [renderPrompt("chat_skills", { skills: skillLines(on), tools })]),
+      ...(named === null ? [] : [`The user asked you to follow the skill ${last?.skill} for the last message:\n\n${named}`]),
+    ];
+  }
+
+  // The project's reading tools, when the user picked one for this message and the model can call tools.
+  async #reading(project: string | undefined, caps: Capabilities): Promise<ChatTools | null> {
+    if (project === undefined || this.#o.tools === undefined || caps.toolCalls !== "native") return null;
+    try {
+      return await this.#o.tools(project, Math.floor(caps.contextTokens * TOOL_SHARE * CHARS_PER_TOKEN));
+    } catch (error) {
+      if (error instanceof GitError) throw new ConfigError(`${project} could not be read: ${error.message}`);
+      throw error;
+    }
+  }
+
+  // The newest messages that fit, after a summary of the older ones. Settings say how full the model's memory may get
+  // first; when it is, half of that is freed, so the next message does not do it again.
+  async #fit(chat: Chat, profile: Profile, caps: Capabilities, { reads, more }: { reads: string | null; more: readonly string[] }, events: EventSink): Promise<ChatMessage[]> {
+    const system = [renderPrompt("chat_system"), ...(reads === null ? [] : [renderPrompt("chat_tools", { project: reads, calls: MAX_LOOKUPS })]), ...more].join("\n\n");
+    const { autoCompact, compactAt } = this.#o.config.chat;
+    const free = caps.contextTokens - profile.maxOutputTokens - estimate(system) - SUMMARY_TOKENS - (reads === null ? 0 : Math.floor(caps.contextTokens * TOOL_SHARE));
+    const turns = turnsOf(chat);
+    const total = turns.reduce((n, [m]) => n + costOf(m), 0);
+    const limit = autoCompact ? Math.min(free, Math.floor((caps.contextTokens * compactAt) / 100)) : free;
+    if (!autoCompact && total > free && turns.length > 1) throw new ModelUnavailableError("This chat is full, and shortening it by itself is turned off. Shorten it from the chat's menu, or hand it over to a model with a larger memory.");
+    const room = total > limit ? Math.floor(limit / 2) : limit;
+    let [from, used] = [turns.length, 0];
+    while (from > 0) {
+      const cost = costOf(turns[from - 1]![0]);
+      if (used + cost > room && from < turns.length) break;
+      used += cost;
+      from -= 1;
+    }
+    const [older, kept] = [turns.slice(0, from), turns.slice(from)];
+    if (older.length > 0) events.event("notice", { text: "The chat was getting long, so its older part was shortened to a summary." });
+    let summary = chat.summary?.text ?? "";
+    if (older.length > 0) {
+      const text = await this.#summarize(chat, older);
+      if (text !== "") {
+        summary = text;
+        this.#o.chats.update(chat.id, (now) => void saveSummary(now, chat, older, text));
+      }
+    }
+    return [{ role: "system", content: system }, ...(summary === "" ? [] : [{ role: "system", content: `Summary of the earlier conversation:\n${summary}` }]),
+      ...kept.map(([m]) => ({ role: m.role, content: contentOf(m, caps.images === "native") }))];
+  }
+
+  async #summarize(chat: Chat, turns: readonly Turn[]): Promise<string> {
+    const { profile, model } = this.#choice(chat.model);
+    const recent = turns.map(([m]) => transcriptLine(m)).join("\n\n").slice(-SUMMARY_CHARS);
+    const transcript = chat.summary === null ? recent : `Previous summary:\n${chat.summary.text.trim()}\n\n${recent}`;
+    let text = "";
+    await this.#o.stream.call({ profile, model, maxTokens: SUMMARY_TOKENS, messages: [{ role: "system", content: renderPrompt("chat_summary") }, { role: "user", content: fence(transcript) }],
+      onPiece: (piece) => { if (piece.kind === "text") text += piece.text; } });
+    return text.trim();
+  }
+
+  async #modelsOf(profile: Profile): Promise<ModelEntry[]> {
+    const entry = (model: string): ModelEntry => ({ profile: profile.name, model, label: `${profile.name} · ${model}` });
+    try {
+      const res = await this.#o.http.get(`${profile.baseUrl}/models`, { headers: authHeaders(profile, this.#o.env), timeoutSec: LIST_TIMEOUT_SEC });
+      const data = isOk(res) && isObject(res.json) && Array.isArray(res.json["data"]) ? res.json["data"] : [];
+      const ids = data.flatMap((m) => (isObject(m) && typeof m["id"] === "string" ? [m["id"]] : []));
+      const custom = toolOf(profile.baseUrl) !== null && profile.model !== "auto" && !ids.includes(profile.model) ? [profile.model] : [];
+      return (ids.length > 0 ? [...custom, ...ids] : [profile.model]).map(entry);
+    } catch (error) {
+      if (!(error instanceof ModelUnavailableError)) throw error;
+      return [{ ...entry(profile.model), error: messageOf(error) }];
+    }
+  }
+
+  async #capabilities(choice: ModelChoice | null): Promise<Capabilities | null> {
+    const { profile, model } = this.#choice(choice);
+    try {
+      return await this.#o.probe.call({ ...profile, model });
+    } catch (error) {
+      if (error instanceof ModelUnavailableError) return null;
+      throw error;
+    }
+  }
+
+  // A profile the chat names may be gone from the config; the implementer's takes over.
+  #choice(want: ModelChoice | null): { profile: Profile; model: string } {
+    const profile = this.#o.config.profiles.get(want?.profile ?? "");
+    if (profile !== undefined) return { profile, model: want?.model || profile.model };
+    const fallback = profileFor(this.#o.config, "implementer");
+    return { profile: fallback, model: want?.model || fallback.model };
+  }
+}
+
+/** How long a reply thought: from its first thinking piece to its first answer piece, or its last thinking piece. */
+export class ThinkingTimer {
+  readonly #clock: () => number;
+  #from: number | null = null;
+  #to = 0;
+  #answered = false;
+
+  constructor(clock: () => number) {
+    this.#clock = clock;
+  }
+
+  piece(kind: "text" | "thinking"): void {
+    if (this.#answered || (kind === "text" && this.#from === null)) return;
+    this.#to = this.#clock();
+    this.#from ??= this.#to;
+    this.#answered = kind === "text";
+  }
+
+  /** @returns null when the reply did not think */
+  get ms(): number | null { return this.#from === null ? null : Math.round(this.#to - this.#from); }
+}
+
+// Run the calls a reply made, and add them and their results to the conversation.
+async function lookUp(tools: Workbench, calls: readonly StreamedCall[], said: string, messages: ChatMessage[]): Promise<void> {
+  const named = calls.map((c, i) => ({ ...c, id: c.id || `call_${messages.length}_${i}` }));
+  messages.push({ role: "assistant", content: said, tool_calls: named.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments || "{}" } })) });
+  const results = await tools.run(named);
+  named.forEach((c, i) => messages.push({ role: "tool", tool_call_id: c.id, content: results[i] }));
+}
+
+/** @returns the messages the model sees that no summary covers yet, with their place in the chat */
+function turnsOf(chat: Chat): Turn[] {
+  const from = chat.summary?.upTo ?? -1;
+  return chat.messages.map((m, i): Turn => [m, i]).filter(([m, i]) => i > from && (m.role === "user" || m.role === "assistant"));
+}
+
+// Save a summary of turns made from the chat as it was, unless the chat has changed since.
+function saveSummary(now: Chat, was: Chat, turns: readonly Turn[], text: string): boolean {
+  const upTo = turns.at(-1)?.[1] ?? -1;
+  const same = now.summary?.upTo === was.summary?.upTo && now.messages[upTo]?.at === was.messages[upTo]?.at && now.messages[upTo]?.content === was.messages[upTo]?.content;
+  if (same) now.summary = { upTo, text };
+  return same;
+}
+
+function costOf(m: Message): number {
+  const text = [m.content ?? "", m.design ?? "", ...(m.files ?? []).map((f) => f.content)].join("\n");
+  return estimate(text) + MESSAGE_OVERHEAD + (m.images?.length ?? 0) * IMAGE_TOKENS;
+}
+
+// A line for the summary, naming what was attached.
+function transcriptLine(m: Message): string {
+  const extras = [
+    ...(m.files?.length ? [`files: ${m.files.map((f) => f.name).join(", ")}`] : []), ...(m.design === undefined ? [] : ["figma design attached"]),
+    ...(m.designError === undefined ? [] : [`design error: ${m.designError}`]), ...(m.images?.length ? [count(m.images.length, "image")] : []),
+  ];
+  return `${m.role}: ${[m.content?.trim() ?? "", ...(extras.length > 0 ? [`[${extras.join("; ")}]`] : [])].filter((s) => s !== "").join(" ")}`;
+}
+
+// Text, or text and pictures. A chat may have moved to a model that cannot see them.
+function contentOf(m: Message, sees: boolean): unknown {
+  const text = [m.content ?? "", ...(m.files ?? []).map((f) => f.content), ...(m.design === undefined ? [] : [m.design]),
+    ...(m.designError === undefined ? [] : [`[The design the user linked to could not be read: ${m.designError}]`])].join("\n\n");
+  if (!m.images?.length) return text;
+  if (!sees) return `${text}\n\n${UNSEEN}`.trim();
+  return [...(text.trim() === "" ? [] : [{ type: "text", text }]), ...m.images.map((url) => ({ type: "image_url", image_url: { url } }))];
+}
