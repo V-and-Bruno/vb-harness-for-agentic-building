@@ -3,13 +3,14 @@
 
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { Changes } from "../changes.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { DEMO_REQUEST, demoEnv, runDemo } from "../demo.ts";
 import { checkSetup, isReady } from "../doctor.ts";
 import { ConfigError, GitError, ModelUnavailableError, ParseError, PathError, messageOf } from "../errors.ts";
 import { type Env, envLookup, resolveExecutable } from "../exec.ts";
-import { absolute, dirname, isDir, isFile, join, realpath } from "../fsx.ts";
+import { absolute, dirname, isDir, isFile, join, realpath, slash } from "../fsx.ts";
 import { gateEnv } from "../gates/env.ts";
 import type { Stack } from "../gates/gate.ts";
 import { reattach } from "../intake.ts";
@@ -36,6 +37,7 @@ import { mirror } from "../repo/mirror.ts";
 import { isProtected } from "../repo/paths.ts";
 import { topLevel } from "../repo/worktree.ts";
 import { Skills, skillStates } from "../skills.ts";
+import { Notepad } from "../taskmaster.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
@@ -49,6 +51,8 @@ import { Previews } from "./previews.ts";
 import { PUBLIC_DIR, page } from "./server.ts";
 
 const SCRIPT = "text/javascript; charset=utf-8";
+// What other sessions start to reach Taskmaster.
+const PROGRAM = slash(fileURLToPath(new URL("../cli/main.ts", import.meta.url)));
 const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json", txt: "text/plain; charset=utf-8" };
 const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|png|webmanifest|txt)$/;
 const MODEL_ID = /^[\w.:/@-]{1,200}$/;
@@ -90,6 +94,7 @@ export class App {
   readonly #assistants: Assistants;
   readonly #skills: Skills;
   readonly #progress: ProgressBook;
+  readonly #notepad: Notepad;
   readonly #builds: Builds;
   /** the demo has its own folder and config, so the user's config and runs are never touched */
   readonly #demos: Builds;
@@ -153,6 +158,12 @@ export class App {
     ["GET", /^\/api\/connections$/, () => jsonReply(this.#connections())],
     ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
     ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
+    ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
+    ["POST", /^\/api\/taskmaster$/, (r) => jsonReply({ version: this.#notepad.save(bodyOf(r)["text"], bodyOf(r)["version"]) })],
+    ["POST", /^\/api\/taskmaster\/([0-9a-f]{12})\/(approve|decline)$/, (r, [id = "", answer]) => {
+      this.#notepad.answer(id, answer === "approve", String(bodyOf(r)["seen"] ?? ""));
+      return jsonReply({ ok: true });
+    }],
     ["GET", /^\/api\/progress$/, () => jsonReply(this.#progressNow())],
     ["GET", /^\/api\/settings$/, () => jsonReply(this.#settings())],
     ["POST", /^\/api\/settings$/, (r) => this.#saveSettings(bodyOf(r))],
@@ -180,6 +191,7 @@ export class App {
     this.#http = new Gateway(options.http ?? new Http(), this.#assistants);
     this.#skills = new Skills(this.#home, options.env);
     this.#progress = new ProgressBook(this.#home);
+    this.#notepad = new Notepad(this.#home);
     this.#chats = new Chats(join(this.#home, "chats"));
     const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
     this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });

@@ -95,6 +95,12 @@ test("I4: assistants are started with fixed arguments that only let them read", 
   for (const [id, tool] of tools) assert.ok((tool.ask?.["clear"] ?? []).length > 0, `${id}: a project's own settings for it are taken out`);
 });
 
+test("I4: only the app's page can change Taskmaster; other sessions can only ask", () => {
+  const users = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts") && /\bNotepad\b/.test(read(f)));
+  assert.deepEqual(users.sort(), ["src/taskmaster.ts", "src/ui/app.ts"]);
+  assert.doesNotMatch(read("src/cli/taskmaster-command.ts"), /approve\(|answer\(|writeJson|writeAtomic|node:fs/);
+});
+
 test("I4: the only clone is a shallow https clone into projects/", () => {
   const url = "https://example.com/r.git";
   assert.ok(gitAllowed(["clone", "--depth", "1", "--", "https://example.com/owner/repo.git", "projects/repo"]));

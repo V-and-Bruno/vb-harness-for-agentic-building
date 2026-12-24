@@ -107,6 +107,7 @@ build would not start, each with what to do, without changing anything or asking
 - [Install](#install)
 - [Quick start: the app](#quick-start-the-app)
 - [Assistants: Claude, GPT, Gemini and OpenCode](#assistants-claude-gpt-gemini-and-opencode)
+- [Taskmaster: a notepad you and your AI sessions share](#taskmaster-a-notepad-you-and-your-ai-sessions-share)
 - [Skills, tool servers and long chats](#skills-tool-servers-and-long-chats)
 - [Points, levels and milestones](#points-levels-and-milestones)
 - [Help, settings and shortcuts](#help-settings-and-shortcuts)
@@ -356,6 +357,24 @@ OpenCode 1.1, 1.14, 1.19 and 2.4 were run with a stand-in model that asked for c
 folder: all were refused. Older ones ignore the limits, so the harness does not use them. GPT and Gemini follow their makers' documentation and were tested with stand-ins only, so please
 [tell us](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/issues) if one does not answer.
 
+## Taskmaster: a notepad you and your AI sessions share
+
+**Taskmaster** in the sidebar is one page for what needs doing. Write on it as in any notepad; it saves itself. The buttons
+at the top make headings, bold and italic text, tickets to tick off, bullets and numbers. Typing `# `, `- `, `1. ` or
+`[] ` at the start of a line does the same.
+
+<img src="docs/media/taskmaster.png" alt="Taskmaster: requests of two other sessions with Approve and Decline, above the page they want to change" width="760">
+
+Other AI sessions can use the same page. Click **Let another session use this**, copy the text, and paste it into the other
+session. It can then read your page and ask for changes.
+
+**Nothing changes until you approve it.** Each request waits above the page, with who asks, why, and the exact lines that
+would go and come. A number in the sidebar says how many wait. There is no command that approves: only the app does, on the
+computer itself.
+
+This rule holds for what the harness offers. A program that may edit any file on your computer could also edit the page's
+file in the harness's `taskmaster/` folder, so give such rights only to sessions you trust.
+
 ## Skills, tool servers and long chats
 
 **Settings → Skills and tools** has what your chats can use:
@@ -552,6 +571,7 @@ harness status                                 # the newest run: tasks, current 
 harness status RUN_ID --watch                  # refresh every second until it stops
 harness answer RUN_ID                          # answer the planner's blocking questions
 harness steer RUN_ID "a note"                  # steer a running agent-mode run, or answer its question
+harness taskmaster                             # your Taskmaster page for other AI sessions: read it, ask for changes
 harness resume RUN_ID                          # continue after a stop, a crash or new answers
 harness report RUN_ID                          # (re)write runs/RUN_ID/report.md and print its path
 harness eval --config config.json              # score the eval tasks under one or more profile mappings

@@ -6,6 +6,7 @@ import { demoCommand, evalCommand } from "./demo-commands.ts";
 import { initCommand } from "./init.ts";
 import { EXIT_CONFIG, type Io, failed } from "./io.ts";
 import { runCommand } from "./run-commands.ts";
+import { taskmasterCommand } from "./taskmaster-command.ts";
 import { uiCommand } from "./ui-command.ts";
 import { doctorCommand, reportCommand, statusCommand, steerCommand } from "./view-commands.ts";
 
@@ -28,13 +29,15 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map([
   ["resume", { text: "continue a stopped run", usage: `RUN_ID [--accept-changes] ${RUN_OPTIONS}`, run: (args, io) => runCommand("resume", args, io) }],
   ["steer", { text: "send a note to a running agent-mode run", usage: `RUN_ID TEXT... ${CONFIG}`, run: steerCommand }],
   ["report", { text: "write a run's report.md", usage: `RUN_ID ${CONFIG} [--json]`, run: reportCommand }],
+  ["taskmaster", { text: "your page for other sessions: read it, ask for changes",
+    usage: `[read | add TEXT [--under HEADING] | change OLD NEW | remove TEXT | check REQUEST] [--from WHO] [--why TEXT] ${CONFIG} [--json]`, run: taskmasterCommand }],
   ["eval", { text: "run the evaluation tasks", usage: `[--profile-map FILE] [--tasks GLOB] [--out DIR] [--keep] ${CONFIG} [--json]`, run: (args, io) => evalCommand(args, io) }],
 ] satisfies [string, Command][]);
 
 const HELP = `Usage: harness [--version] [--help] <command> [options]
 
 Commands:
-${[...COMMANDS].map(([name, { text }]) => `    ${name.padEnd(8)} ${text}`).join("\n")}
+${[...COMMANDS].map(([name, { text }]) => `    ${name.padEnd(10)} ${text}`).join("\n")}
 
 "harness <command> --help" shows a command's options.
 Documentation: ${DOCS_URL}`;
