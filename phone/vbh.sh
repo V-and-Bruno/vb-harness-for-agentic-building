@@ -46,9 +46,9 @@ choose_model() {
     mapfile -t files < <(model_files)
     if ((${#files[@]} == 0)); then
       say "No model file (.gguf) was found." \
-        "If it is in the phone's downloads, run  termux-setup-storage  and allow access, then  vbh model" \
-        "If it is somewhere else, run  vbh model /path/to/the/file.gguf" \
-        "If another app runs your model, that app must offer it as a server at 127.0.0.1."
+        "- In the phone's downloads? Run  termux-setup-storage  and tap Allow, then run  vbh model" \
+        "- Somewhere else? Run  vbh model /path/to/the/file.gguf" \
+        "- Running in another app? That app must offer it as a server at 127.0.0.1"
       return 1
     fi
     file=${files[0]}
@@ -83,7 +83,11 @@ start_model() {
   [[ -r $file ]] || { say "The model file is gone: $file" "Choose another one with  vbh model"; return 1; }
   if ! command -v llama-server >/dev/null; then
     say "Installing llama.cpp, which runs the model."
-    apt-get -y install llama-cpp </dev/null || return 1
+    if ! apt-get -y install llama-cpp >"$log" 2>&1 </dev/null; then
+      tail -n 10 "$log"
+      say "Installing llama.cpp failed; the reason is above. Run the setup again, then try once more."
+      return 1
+    fi
   fi
   say "Starting ${file##*/}. This can take a minute."
   # Its name in the app: the file's name, in characters every part of the harness accepts.

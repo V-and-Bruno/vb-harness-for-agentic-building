@@ -12,27 +12,42 @@ set -u
 main() {
   local home="$HOME/vb-harness" repo="${VBH_REPO:-https://github.com/V-and-Bruno/vb-harness-for-agentic-building.git}"
 
+  local log="$HOME/.vbh-setup.log"
+
   say() { printf '  %s\n' "$@"; }
   fail() { echo; say "$@"; exit 1; }
+  # Runs a step quietly, with a dot now and then; what it printed is shown only when it fails.
+  quietly() {
+    local pid
+    "$@" >>"$log" 2>&1 </dev/null &
+    pid=$!
+    printf '  '
+    while kill -0 "$pid" 2>/dev/null; do printf '.'; sleep 2; done
+    echo
+    wait "$pid" && return 0
+    echo; tail -n 15 "$log"
+    return 1
+  }
+  # Termux's main server first: "pkg" tries every mirror in the world before it starts.
+  lists() { apt-get update || pkg update -y; }
+  # A new package next to old ones often does not start in Termux, so everything is brought up to date first.
+  packages() { DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold full-upgrade && apt-get -y install git nodejs-lts curl; }
 
   echo; say "VB Harness for Android" "======================"; echo
   [[ ${PREFIX:-} == *com.termux* ]] || fail "This script is for Termux on Android. On a computer, see the README."
+  : >"$log"
 
-  say "Getting Termux up to date, with Git and Node.js. This can take a few minutes."
-  # Termux's main server first: "pkg" tries every mirror in the world before it starts.
-  apt-get update </dev/null || pkg update -y </dev/null || fail "Termux could not reach its package server. Check the internet connection and run this again."
-  # A new package next to old ones often does not start in Termux, so everything is brought up to date first.
-  DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confold full-upgrade </dev/null &&
-    apt-get -y install git nodejs-lts curl </dev/null || fail "Installing Git and Node.js failed; the message is above."
+  say "1 of 3  Updating Termux and installing Git and Node.js. This takes a few minutes."
+  quietly lists || fail "Termux could not reach its package server. Check the internet connection and run this again."
+  quietly packages || fail "Installing Git and Node.js failed; the end of the log is above. All of it is in $log"
 
-  echo
   if [[ -d $home/.git ]]; then
-    say "Updating VB Harness."
-    git -C "$home" pull --ff-only || fail "The update failed; the message is above. Your chats and settings are untouched."
+    say "2 of 3  Updating VB Harness"
+    quietly git -C "$home" pull --ff-only || fail "The update failed; the reason is above. Your chats and settings are untouched."
   else
     [[ ! -e $home ]] || fail "There is already something else in $home. Move it away, then run this again."
-    say "Getting VB Harness."
-    git clone --depth 1 "$repo" "$home" || fail "The download failed; the message is above."
+    say "2 of 3  Getting VB Harness"
+    quietly git clone --depth 1 "$repo" "$home" || fail "The download failed; the reason is above."
   fi
 
   printf '#!%s/bin/bash\nexec bash "$HOME/vb-harness/phone/vbh.sh" "$@"\n' "$PREFIX" >"$PREFIX/bin/vbh"
@@ -40,9 +55,11 @@ main() {
   # The Termux:Widget app shows what is in this folder as buttons for the home screen.
   mkdir -p "$HOME/.shortcuts" && cp "$PREFIX/bin/vbh" "$HOME/.shortcuts/VB Harness" && chmod 700 "$HOME/.shortcuts" "$HOME/.shortcuts/VB Harness"
 
-  echo
-  bash "$home/phone/vbh.sh" model || true
-  echo
-  say "Ready. Type  vbh  and press Enter to start."
+  say "3 of 3  Looking for your model"
+  if bash "$home/phone/vbh.sh" model; then
+    echo; say "Ready. Type  vbh  and press Enter."; echo
+  else
+    echo; say "VB Harness is installed. Once the model is in place, type  vbh  and press Enter."; echo
+  fi
 }
 main "$@"
