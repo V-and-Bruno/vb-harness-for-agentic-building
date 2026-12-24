@@ -21,8 +21,11 @@ main() {
     local pid
     "$@" >>"$log" 2>&1 </dev/null &
     pid=$!
+    # Waits with bash alone: while Termux updates itself, its programs, even sleep, may not start for a moment.
+    exec 9<> <(:)
     printf '  '
-    while kill -0 "$pid" 2>/dev/null; do printf '.'; sleep 2; done
+    while kill -0 "$pid" 2>/dev/null; do printf '.'; read -r -t 3 -u 9 _; done
+    exec 9>&-
     echo
     wait "$pid" && return 0
     echo; tail -n 15 "$log"

@@ -261,7 +261,8 @@ it wider; **×** closes it.
 
 ### 1. Connect a model
 
-**Settings → Models** lists what runs on this computer. **Use** picks a model; the harness then finds out what it can
+If exactly one model is running when you first open the app, it is connected for you. **Settings → Models** lists what
+runs on this computer. **Use** picks a model; the harness then finds out what it can
 do and shows it in one line, for example "48K context · JSON mode: yes · tools: yes · thinking can be turned off".
 
 - **LM Studio:** **Start** starts its server, **Load a downloaded model** loads one (after unloading the others, so
@@ -503,7 +504,7 @@ On Windows with WSL: WSL's own address (`172.x`) cannot be reached from a phone.
 
 ## Run it on an Android phone
 
-> **Experimental.** The setup is tested in Termux on a computer, not on every phone.
+> **Experimental.** Setup, chat and stopping were tested in Termux running on a computer, not yet on a real phone.
 
 The harness and the model can both run on the phone, with no computer and no internet needed once it is set up. You need a
 phone with at least 8 GB of memory and a model file (`.gguf`) of about 3 GB or less.

@@ -487,6 +487,7 @@ dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding
   .starters button::before { inset: 0 9px; }
   .bar .switch { margin-inline: 6px 4px; }
   .switch button { padding: 0 10px; }
+  .home { padding-top: 34px; } /* below the button that opens the side */
   .home h2 { font-size: 28px; }
   .setting { flex-wrap: wrap; }
   .row-btn kbd { display: none; }

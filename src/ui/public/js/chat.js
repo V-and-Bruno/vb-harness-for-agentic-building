@@ -237,7 +237,7 @@ async function chosen() {
 
 let connected = false; // once per page, so a model that cannot be used is not tried again and again
 function setup() {
-  const found = el("div", { class: "stack found" }, working("Looking for a model on this computer"));
+  const found = el("div", { class: "stack found" }, working(`Looking for a model on this ${app.state.android ? "phone" : "computer"}`));
   void whatRuns().then(async ({ up, installed }) => {
     const all = up.flatMap((p) => p.models.map((model) => ({ kind: p.kind, baseUrl: p.baseUrl, model })));
     // With only one model there is nothing to choose. Another one can be picked in Settings at any time.
@@ -250,10 +250,10 @@ function setup() {
       return chosen();
     }
     found.replaceChildren(...(up.length > 0 ? up.flatMap((p) => p.models.slice(0, 4).map((model) => el("div", { class: "row item" }, icon("chip"), el("span", { class: "path grow" }, el("strong", { text: model }), el("span", { class: "faint", text: ` ${p.label}` })),
-      useButton({ kind: p.kind, baseUrl: p.baseUrl, model }, chosen)))) : [el("p", { text: installed ? `${installed.label} is installed, but no model is running in it. Open Models to start one.` : "No model program was found. Install LM Studio or Ollama and start a model in it, or use a plan you already have." })]),
+      useButton({ kind: p.kind, baseUrl: p.baseUrl, model }, chosen)))) : [el("p", { text: app.state.android ? "No model is running on this phone. In Termux, press Ctrl+C, then type: vbh model" : installed ? `${installed.label} is installed, but no model is running in it. Open Models to start one.` : "No model program was found. Install LM Studio or Ollama and start a model in it, or use a plan you already have." })]),
     el("div", { class: "row" }, button(up.length > 0 ? "Other models" : "Open Models", () => go("settings", "models"), { primary: up.length === 0 }), button(`Use ${assistantNames()}`, () => go("settings", "assistants"), { icon: "people" }), button("Look again", () => drawHome(), { quiet: true }), el("span", { class: "grow" }), button("Watch a demo", runDemo, { icon: "play", quiet: true, title: "Needs no model and touches none of your files" })));
   }).catch((e) => found.replaceChildren(problem(e.message)));
-  return el("div", { class: "home" }, el("img", { class: "logo", src: "/logo.svg", alt: "" }), el("h2", { text: "Welcome to VB Harness" }), el("p", { text: "A model on your own computer writes the code, and every piece is checked before you see it. First, choose the model." }), missing(), found);
+  return el("div", { class: "home" }, el("img", { class: "logo", src: "/logo.svg", alt: "" }), el("h2", { text: "Welcome to VB Harness" }), el("p", { text: `A model on your own ${app.state.android ? "phone" : "computer"} writes the code, and every piece is checked before you see it. First, choose the model.` }), missing(), found);
 }
 
 export async function runDemo() {

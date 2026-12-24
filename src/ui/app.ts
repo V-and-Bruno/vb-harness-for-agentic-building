@@ -227,7 +227,7 @@ export class App {
   }
 
   async #state(): Promise<Json> {
-    return { configured: this.#loaded !== null, configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
+    return { configured: this.#loaded !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(), models: await this.#loaded?.conversation.models() ?? [],
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }
