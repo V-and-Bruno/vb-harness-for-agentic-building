@@ -21,6 +21,12 @@ unzip it and double-click **Start VB Harness**. It asks before it installs anyth
 You describe the website in plain words, a model on your own computer builds it, and **Preview** shows it in your
 browser. Setup takes about 30 minutes, once.
 
+[![Video: the ZIP is unzipped, Start VB Harness is double-clicked, one sentence is typed, a small model on the computer builds the page, and Preview shows it](docs/media/first-website-preview.webp)](docs/media/first-website.mp4)
+
+*A real new install and a real build with a small model on a laptop. The 8 minutes of building are sped up, and the two
+windows at the start are drawn. The model made up the prices and the quote: read a page before you publish it, and put in your
+own.*
+
 1. **Install LM Studio** from [lmstudio.ai](https://lmstudio.ai/). It runs AI models on your computer.
    Pick a video for the next two steps: a [quick LM Studio setup](https://www.youtube.com/watch?v=396Xg5ZSL80), or
    [Web Dev Simplified's friendly intro to running AI locally](https://www.youtube.com/watch?v=UngVdAsQEiU).
