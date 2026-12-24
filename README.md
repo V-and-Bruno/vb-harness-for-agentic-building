@@ -348,7 +348,8 @@ tools, says which are installed and signed in, and connects one with a click.
 You sign in with each tool itself, so the harness never sees a password or key. The tools are started with fixed arguments
 that let them read and answer, not write. If you pick a project, an assistant reads a copy of its last commit, without
 files that look like secrets and without the project's own settings for that tool, which could start programs. What you send
-goes to that tool's company, under your plan with them.
+goes to that tool's company, under your plan with them. One difference: GPT's tool may read by running commands, inside its
+own sandbox that cannot write files.
 
 Everything the harness knows about a tool is in [`assistants.json`](assistants.json). Claude has been tested with the real tool.
 OpenCode 1.1, 1.14, 1.19 and 2.4 were run with a stand-in model that asked for commands, writes and files outside the
