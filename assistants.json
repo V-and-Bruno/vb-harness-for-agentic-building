@@ -11,7 +11,15 @@
     "contextTokens": 200000,
     "recommendedMode": "quick",
     "autoTrust": ["*"],
-    "models": [{ "id": "default", "label": "Your plan's default" }, { "id": "opus", "label": "Opus (latest)" }, { "id": "sonnet", "label": "Sonnet (latest)" }, { "id": "haiku", "label": "Haiku (latest)" }],
+    "models": [
+      { "id": "default", "label": "Your plan's default" },
+      { "id": "claude-opus-5-6", "label": "Opus 5.6" },
+      { "id": "claude-sonnet-5-6", "label": "Sonnet 5.6" },
+      { "id": "claude-opus-5-5", "label": "Opus 5.5" },
+      { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5" },
+      { "id": "claude-fable-5-2", "label": "Fable 5.2" },
+      { "id": "claude-haiku-5-5", "label": "Haiku 5.5" }
+    ],
     "status": { "argv": ["auth", "status"], "is": { "loggedIn": true } },
     "ask": {
       "argv": ["-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--restricted", "--strict-mcp-config", "--no-session-persistence"],
