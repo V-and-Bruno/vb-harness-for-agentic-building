@@ -217,7 +217,7 @@ function draw(card) {
   redraw(parts.page, [passed && run.page === true && !REMOTE], () => passed && run.page && !REMOTE && el("button", { type: "button", class: "reveal", title: "Preview the page", onclick: () => preview({ run: card.runId }) }, still(card.runId)));
   const clean = [...facts.tasks.values()].filter((t) => t.state === "done" && !t.fixed).length;
   redraw(parts.earned, [over, card.demo, isOn(), done, clean, passed, card.counted], () => over && !card.demo ? earned({ done, first: clean, complete: passed }) : null);
-  redraw(parts.then, [passed && card.counted, card === latest() && nextKey(), card.record], () => passed && card.counted && !card.demo && [el("p", { text: sentence({ done, clean, record: card.record }) ?? "" }), card === latest() && nextStep(suggestNext)]);
+  redraw(parts.then, [passed && card.counted, card === latest() && nextKey(), card.record], () => passed && card.counted && !card.demo && [sentence({ done, clean, record: card.record }) && el("p", { text: sentence({ done, clean, record: card.record }) }), card === latest() && nextStep(suggestNext)]);
   if (passed && card.fresh && !card.seen) bringUp(card);
   redraw(parts.stamp, [passed], () => passed && stamp(() => shareBuild(card, done)));
   parts.more.hidden = card.events.length === 0;

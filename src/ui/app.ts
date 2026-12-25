@@ -804,8 +804,8 @@ export class App {
       } catch { /* unreadable chat file */ }
     }
     const pad = this.#notepad.text();
-    const tasks = (pad.match(/^\s*[-*]\s+\[[xX]\]/gm) ?? []).length;
-    const nextTask = /^\s*[-*] \[ \]\s+(\S.*)$/m.exec(pad)?.[1]?.trim() ?? null;
+    const tasks = (pad.match(/^[ \t]*[-*][ \t]+\[[xX]\]/gm) ?? []).length;
+    const nextTask = /^[ \t]*[-*] \[ \][ \t]+(\S.*)$/m.exec(pad)?.[1]?.trim() ?? null;
     return { ...rewards, nextTask, last: this.#lastBuild(), ...this.#progress.read(rewards.goal, new Date(), { chats, helpers, tasks, models: models.size, messages, longestChat, projects: this.#loaded?.projects.list().length ?? 0 }, rewards.rest) };
   }
 

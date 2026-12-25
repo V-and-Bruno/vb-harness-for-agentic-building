@@ -29,7 +29,8 @@ export async function loadProgress({ celebrate = false, finish = false } = {}) {
 
 function reached(before, after, finish) {
   const has = (p, id) => p.milestones.some((m) => m.id === id && m.now >= m.goal);
-  const news = after.milestones.filter((m) => m.now >= m.goal && !has(before, m.id)).map((m) => [m.name, m.text, badgeOf(m)]);
+  const late = (m) => Number(m.id.startsWith("all-")); // what the user did comes before how many milestones that makes
+  const news = after.milestones.filter((m) => m.now >= m.goal && !has(before, m.id)).sort((a, b) => late(a) - late(b)).map((m) => [m.name, m.text, badgeOf(m)]);
   if (after.today >= after.goal && before.today < after.goal) news.unshift(["Goal reached", `${many(after.today, "piece")} checked today`, badge("goal")]);
   if (after.level > before.level) levelUp(after.level, news);
   else news.slice(0, 3).forEach((n, i) => setTimeout(() => toast(...n), i * 900));
@@ -133,20 +134,21 @@ export function homeProgress() {
 const dayOf = (at) => new Date(at).toDateString();
 const quoted = (text) => `“${text.length > 60 ? `${text.slice(0, 59).trim()}…` : text}”`;
 
-/** For the first page, a line below its title: the one thing worth saying now. Last week once, then a good place to stop, or where the user left off. */
+/** For the first page, a line below its title: the one thing worth saying now. A good place to stop, last week (on one day only), or where the user left off. */
 export function homeNote() {
   if (!isOn()) return null;
   const note = (text, action) => el("div", { class: "home-line" }, el("span", { text }), action);
-  if (now.lastWeek.pieces > 0 && remembered("week") !== now.lastWeek.from) {
-    const seen = () => remember("week", now.lastWeek.from);
+  if (now.today >= now.goal) return note("Done for today. A good place to stop.");
+  const [from, today] = [now.lastWeek.from, `${now.lastWeek.from} ${dayOf(Date.now())}`];
+  if (now.lastWeek.pieces > 0 && (!remembered("week").startsWith(from) || remembered("week") === today)) {
+    remember("week", today); // shown, so tomorrow the line is free again
     const box = note(`Last week you finished ${many(now.lastWeek.pieces, "piece")}.`, button("See your week", () => {
-      seen();
+      remember("week", from);
       box.remove();
       week(now.lastWeek);
     }, { quiet: true }));
     return box;
   }
-  if (now.today >= now.goal) return note("Done for today. A good place to stop.");
   if (now.last === null || dayOf(now.last.at) === dayOf(Date.now())) return null;
   const { chat, title, status } = now.last;
   return note(status === "done" ? `Welcome back. Last time you finished ${quoted(title)}.` : `Welcome back. ${quoted(title)} is waiting.`, button("Go on", () => go("chat", chat), { quiet: true }));
@@ -233,7 +235,9 @@ export async function progressTab(again) {
     el("p", { class: "note", text: "Choose up to 3 days that never end your streak." }),
     el("div", { class: "row week-days", role: "group", "aria-label": "Days off" }, [1, 2, 3, 4, 5, 6, 0].map((d) => {
       const off = now.rest.includes(d);
-      return button(WEEKDAYS[d].slice(0, 3), () => save({ rest: off ? now.rest.filter((o) => o !== d) : [...now.rest, d] }), { "aria-pressed": String(off), "aria-label": WEEKDAYS[d], primary: off, ...(!off && now.rest.length >= 3 ? { title: "Take one of the others off first" } : {}) });
+      const day = button(WEEKDAYS[d].slice(0, 3), () => save({ rest: off ? now.rest.filter((o) => o !== d) : [...now.rest, d] }), { "aria-pressed": String(off), "aria-label": WEEKDAYS[d], primary: off, ...(!off && now.rest.length >= 3 ? { title: "Take one of the others off first" } : {}) });
+      day.disabled = !off && now.rest.length >= 3;
+      return day;
     })),
     el("h3", { text: "Points and levels" }), choices("Points and levels", [["on", "On", "Show points, levels and the streak."], ["sound", "On, with sound", "A short sound when you reach something."], ["off", "Off", "Hide all of it. Your progress is still counted."]], now.on ? (now.sound ? "sound" : "on") : "off", (v) => save({ on: v !== "off", sound: v === "sound" })),
   ];

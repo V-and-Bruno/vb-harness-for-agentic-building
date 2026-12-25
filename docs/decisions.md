@@ -1412,3 +1412,5 @@ its last step. The harness now tries once more as the computer's user. A name th
 - **The collection keeps a build's title and its project folder's name** in `progress.json`, so a card outlives its run. No path is kept.
 - **Taskmaster leads the start page.** It shares one panel with the achievements, and the first task has the only button. What else there is to
   say is one line. A settings page longer than about one screen is split with `tabbed` (`dom.js`).
+- **A new goal or new days off count from the day they are chosen.** `progress.json` keeps which ones applied from when (`rules`), so no
+  change can end or shorten an old streak.
