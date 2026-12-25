@@ -148,8 +148,8 @@ function draw(card) {
   const running = !over && !waiting && status !== "planned";
   const [first, last] = [card.events[0], card.events.at(-1)].map((e) => Date.parse(e?.at ?? ""));
   const took = time((over ? last : Date.now()) - first || 0);
-  const title = waiting ? "I need an answer first" : status === "done" ? (done === all.length ? "Finished" : `Finished, but ${count(all.length - done, "part")} left out`) : status === "stopped" ? "Stopped" :
-    status === "plan_rejected" ? "No usable plan came out" : over ? "This did not work" : run.stopping ? "Stopping after this part…" : stageWords(facts.stage);
+  const title = waiting ? "I need an answer first" : status === "done" ? (done === all.length ? "Finished" : `Finished, but ${count(all.length - done, "piece")} left out`) : status === "stopped" ? "Stopped" :
+    status === "plan_rejected" ? "No usable plan came out" : over ? "This did not work" : run.stopping ? "Stopping after this piece…" : stageWords(facts.stage);
   card.node.dataset.state = waiting ? "waiting" : status === "done" ? "done" : status === "stopped" ? "stopped" : over ? "failed" : "running";
 
   redraw(parts.head, [title, took, done, all.length, running, run.stopping], () => [
@@ -193,7 +193,7 @@ function draw(card) {
 
 function shareBuild(card, done) {
   const { files, plus, minus } = card.result ?? { files: [] };
-  share({ request: card.request, demo: card.demo, facts: [`${count(done, "part")} finished`, files.length > 0 && `${count(files.length, "file")} changed, +${plus} −${minus}`].filter(Boolean) });
+  share({ request: card.request, demo: card.demo, facts: [`${count(done, "piece")} finished`, files.length > 0 && `${count(files.length, "file")} changed, +${plus} −${minus}`].filter(Boolean) });
 }
 
 const signOf = (state, now) => now ? el("span", { class: "spin" }) : icon({ done: "done", blocked: "failed" }[state] ?? "circle");
@@ -267,7 +267,7 @@ function next(card, { running, done, all }) {
   if (run.status === "plan_rejected") return [el("p", { text: "The model's plan did not pass the checks. A smaller or clearer request often helps." }), row(button("Try again", () => again(card), { primary: true }), report)];
 
   // Failed. Before the first part there is nothing to continue: the same request is sent again, after its fix if there is one.
-  const why = run.error ?? (all.length > done ? `${count(all.length - done, "part")} of ${all.length} could not be finished.` : "The final checks did not pass.");
+  const why = run.error ?? (all.length > done ? `${count(all.length - done, "piece")} of ${all.length} could not be finished.` : "The final checks did not pass.");
   const fixes = REMOTE ? [] : (run.setupFixes ?? []).map((fix) => button(all.length > 0 ? fix.label : `${fix.label}, then try again`, () => applyFix(`${path}/fix`, { fix: fix.id }, () => all.length === 0 && again(card)), { primary: true, title: fix.command }));
   const with_ = (mode, label) => button(label, async () => {
     await post("/api/settings", { mode });

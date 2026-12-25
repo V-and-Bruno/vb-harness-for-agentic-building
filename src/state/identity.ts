@@ -39,7 +39,7 @@ export function checkIdentity(recorded: unknown, now: Identity, accept = false):
     .map(([key, words]) => `${words} (${String(recorded[key])} then, ${now[key]} now)`);
   if (strict.length > 0 && !accept) {
     throw new ConfigError(`${strict.join(" and ")} changed since this run started, so the rest of it would not run on what ` +
-      "its first part ran on. Start a new run, or pass --accept-changes to continue anyway");
+      "its first piece ran on. Start a new run, or pass --accept-changes to continue anyway");
   }
   const warnings = strict.map((s) => `${s} changed; continuing (--accept-changes)`);
   if (recorded["config"] !== now.config) warnings.push("the config changed since the run started; the rest of the run uses the new one");

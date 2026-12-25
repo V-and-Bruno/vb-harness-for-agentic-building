@@ -693,6 +693,16 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 .milestone .slant { flex: none; margin: 14px 2px 3px; }
 .milestone[data-met] { background: var(--surface); }
 .milestone[data-met] strong { color: var(--text); }
+.all-milestones { margin-top: 12px; }
+.all-milestones > summary { width: fit-content; min-height: 36px; padding-right: 8px; color: var(--dim); }
+.all-milestones > summary:hover { color: var(--text); }
+.all-milestones > details { border-top: 1px solid var(--line); }
+.all-milestones > details > summary { gap: 14px; min-height: 48px; padding: 0 8px 0 2px; }
+.all-milestones > details > summary:hover { background: var(--surface); }
+.all-milestones > details > summary small { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.all-milestones > details > summary .badge { width: 30px; height: 30px; }
+.all-milestones > details > summary .badge .sign { width: 16px; height: 16px; }
+.all-milestones > details > .milestones { padding: 4px 0 16px; }
 
 .got { flex: none; margin-left: auto; padding: 0 8px; border-radius: 4px; background: var(--text); color: var(--bg); font-weight: 800; font-size: 12px; line-height: 19px; font-variant-numeric: tabular-nums; transform: var(--lean); animation: got 0.4s cubic-bezier(0.2, 1.4, 0.4, 1); }
 .got.settled { animation: none; }

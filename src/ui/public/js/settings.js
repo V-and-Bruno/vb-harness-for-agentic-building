@@ -298,7 +298,7 @@ async function helpTab() {
       el("p", { class: "note", text: "Include this when reporting an issue so we know which version you are running." }),
       utilRow),
     !REMOTE && [el("h3", { text: "Is everything ready?" }), el("p", { text: "Looks for anything that would stop a build. Changes nothing." }), el("div", { class: "row" }, check), list],
-    el("h3", { text: "How it works" }), el("ol", {}, ["Add a project, or create a new one.", "Say what you want in Build. The work is split into small parts.", "The model writes each part in a separate copy. A part is kept only if your project's checks pass.", "Look at the changes, edit them if you like, then add them to your project."].map((text) => el("li", { text }))),
+    el("h3", { text: "How it works" }), el("ol", {}, ["Add a project, or create a new one.", "Say what you want in Build. The work is split into small pieces.", "The model writes each piece in a separate copy. A piece is kept only if your project's checks pass.", "Look at the changes, edit them if you like, then add them to your project."].map((text) => el("li", { text }))),
     el("p", {}, link("https://vb-harness.vandbruno.net/", "Read the guide")),
     el("h3", { text: "Keys" }), el("table", {}, el("tbody", {}, [[`${MOD}+K`, "Search chats and actions"], [`${MOD}+B`, "Show or hide the sidebar"], [`${alt}+N`, "New chat"], [`${alt}+M`, "Chat or Build"], [`${alt}+S`, "Settings"], ["/", "Go to the text box"], ["/compact", "Shorten a long chat"], ["/clear", "Empty the chat"]].map(([key, what]) =>
       el("tr", {}, el("td", {}, el("kbd", { text: key })), el("td", { text: what }))))),
