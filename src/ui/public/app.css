@@ -850,3 +850,13 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 .pg-mini-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .pg-mini-card { display: grid; gap: 5px; padding: 8px; border-radius: var(--pg-radius, 8px); border: 1px solid var(--pg-border); background: var(--pg-surface); font-size: 10.5px; color: var(--pg-muted); }
 .pg-mini-card i { display: block; width: 22px; height: 4px; border-radius: 2px; background: var(--pg-accent); }
+
+/* v3: Universal CSS Token Studio */
+.pg-css-chip { padding: 2px 7px 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.pg-css-chip input[type="color"] { width: 22px; height: 20px; }
+.pg-css-chip code { font-size: 11.5px; color: var(--text); }
+.pg-token-drawer { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; max-height: 210px; overflow-y: auto; padding-top: 8px; border-top: 1px solid var(--line); }
+.pg-token-item { display: grid; gap: 5px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+.pg-token-head { gap: 6px; font-size: 11.5px; }
+.pg-token-edit { gap: 6px; flex-wrap: nowrap; }
+.pg-token-input { min-height: 24px; padding: 2px 7px; font: 11.5px var(--mono); flex: 1; min-width: 0; }

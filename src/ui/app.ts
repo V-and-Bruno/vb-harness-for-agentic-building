@@ -52,7 +52,7 @@ import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
 import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
-import { DesignDirections, directionKey, inspectDesignState, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
+import { DesignDirections, directionKey, inspectDesignState, patchCssRootTokens, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
@@ -700,7 +700,7 @@ export class App {
       }
       if (state.stylesheet === null) throw new ParseError("no stylesheet detected in this build to update");
       const open = await changes.read(state.stylesheet);
-      const nextCss = `${open.text.trimEnd()}\n\n/* Updated from Design Playground */\n${validated.cssText}`;
+      const nextCss = patchCssRootTokens(open.text, validated.tokens);
       await changes.save(state.stylesheet, nextCss, open.version);
       return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated });
     }
@@ -719,6 +719,9 @@ export class App {
       } else if (isFile(full)) {
         fs.writeFileSync(full, patchScootJsonText(fs.readFileSync(full, "utf8"), validated.tokens));
       }
+    } else if (state.stylesheet !== null) {
+      const full = resolveSafeDesignPath(previewDir, state.stylesheet, target.stack?.protectedPaths ?? []);
+      if (isFile(full)) fs.writeFileSync(full, patchCssRootTokens(fs.readFileSync(full, "utf8"), validated.tokens));
     }
     return jsonReply({ ok: true, applied: "preview", kind: state.kind, ...validated });
   }

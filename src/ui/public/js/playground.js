@@ -217,6 +217,7 @@ export async function renderPlayground(opts = {}) {
     pageIndex: 0,
     selectedSectionId: null,
     moreTokensOpen: false,
+    tokenDrawerOpen: false,
     statusText: "",
   };
 
@@ -775,9 +776,22 @@ export async function renderPlayground(opts = {}) {
       },
     }, app.projects.map((p) => el("option", { value: p.name, selected: p.name === pg.state.project, text: p.name })));
 
+    const sheetSelect = !isScoot && pg.state.stylesheets?.length > 0 && el("select", {
+      class: "input pg-select",
+      "aria-label": "Stylesheet",
+      onchange: async (ev) => {
+        pg.state = await loadStateData(pg.state.project, ev.target.value);
+        pg.baseTokens = { ...pg.state.tokens };
+        pg.tokens = { ...pg.state.tokens };
+        pg.statusText = `Loaded ${ev.target.value}`;
+        drawAll();
+      },
+    }, pg.state.stylesheets.map((s) => el("option", { value: s, selected: s === pg.state.stylesheet, text: s })));
+
     const topRow = el("div", { class: "row pg-bar-row" },
       projectSelect,
-      el("span", { class: "tag", text: isScoot ? "VB Scoot" : (pg.state.stack || "CSS") }),
+      el("span", { class: "tag", text: isScoot ? "VB Scoot" : (pg.state.stack || "CSS Tokens") }),
+      sheetSelect,
       pg.state.routes.length > 1 && selectControl("Route", pg.route, pg.state.routes, (r) => {
         pg.route = r;
         pg.pageIndex = Math.max(0, pg.state.pages.findIndex((p) => p.route === r));
@@ -790,6 +804,7 @@ export async function renderPlayground(opts = {}) {
         const res = await post("/api/design/tokens", {
           project: pg.state.project,
           run: opts.runId,
+          ...(pg.state.stylesheet ? { stylesheet: pg.state.stylesheet } : {}),
           tokens: pg.tokens,
           apply: "run",
           confirm: true,
@@ -811,30 +826,72 @@ export async function renderPlayground(opts = {}) {
       }, { quiet: true }),
     );
 
-    const controlsRow = el("div", { class: "row pg-controls-row" },
-      el("div", { class: "pg-control" }, el("span", { text: "Accent" }), el("div", { class: "row pg-accent-pick" }, accentInput, swatches)),
-      isScoot && selectControl("Palette", pg.tokens.palette ?? "light", pg.state.choices.palette ?? [], (v) => {
-        pg.tokens.palette = v;
-        drawAll();
-      }),
-      isScoot && selectControl("Look", pg.tokens.look ?? "soft", pg.state.choices.look ?? [], (v) => {
-        pg.tokens.look = v;
-        if (v === "editorial") pg.fontStyle = "editorial";
-        drawAll();
-      }),
-      selectControl("Font", pg.fontStyle, FONT_CHOICES, (v) => {
-        pg.fontStyle = v;
-        syncLiveVars();
-      }),
-      isScoot && selectControl("Motion", pg.tokens.motion ?? "calm", pg.state.choices.motion ?? [], (v) => {
-        pg.tokens.motion = v;
-        drawAll();
-      }),
-      isScoot && button(pg.moreTokensOpen ? "Less" : "Layout", () => {
-        pg.moreTokensOpen = !pg.moreTokensOpen;
-        drawThemeBar();
-      }, { icon: "sliders", quiet: true }),
-    );
+    const detectedCss = pg.state.cssTokens ?? [];
+    const primaryCssColors = !isScoot
+      ? detectedCss.filter((t) => t.category === "color" && /^#[0-9a-f]{6}$/i.test(pg.tokens[t.name] ?? t.value)).slice(0, 5)
+      : [];
+    const radiusKey = !isScoot ? (pg.state.roles?.radius ?? detectedCss.find((t) => t.category === "radius")?.name ?? null) : null;
+
+    const cssColorControl = (tok) => {
+      const val = pg.tokens[tok.name] ?? tok.value;
+      const picker = el("input", {
+        type: "color",
+        value: /^#[0-9a-f]{6}$/i.test(val) ? val : "#2563eb",
+        "aria-label": tok.name,
+        oninput: (ev) => {
+          pg.tokens[tok.name] = ev.target.value.toLowerCase();
+          syncLiveVars();
+        },
+        onchange: () => drawThemeBar(),
+      });
+      return el("label", { class: "pg-control pg-css-chip", title: `${tok.name}: ${val}` },
+        picker,
+        el("code", { text: tok.name }),
+      );
+    };
+
+    const controlsRow = isScoot
+      ? el("div", { class: "row pg-controls-row" },
+        el("div", { class: "pg-control" }, el("span", { text: "Accent" }), el("div", { class: "row pg-accent-pick" }, accentInput, swatches)),
+        selectControl("Palette", pg.tokens.palette ?? "light", pg.state.choices.palette ?? [], (v) => {
+          pg.tokens.palette = v;
+          drawAll();
+        }),
+        selectControl("Look", pg.tokens.look ?? "soft", pg.state.choices.look ?? [], (v) => {
+          pg.tokens.look = v;
+          if (v === "editorial") pg.fontStyle = "editorial";
+          drawAll();
+        }),
+        selectControl("Font", pg.fontStyle, FONT_CHOICES, (v) => {
+          pg.fontStyle = v;
+          syncLiveVars();
+        }),
+        selectControl("Motion", pg.tokens.motion ?? "calm", pg.state.choices.motion ?? [], (v) => {
+          pg.tokens.motion = v;
+          drawAll();
+        }),
+        button(pg.moreTokensOpen ? "Less" : "Layout", () => {
+          pg.moreTokensOpen = !pg.moreTokensOpen;
+          drawThemeBar();
+        }, { icon: "sliders", quiet: true }),
+      )
+      : el("div", { class: "row pg-controls-row" },
+        primaryCssColors.length > 0
+          ? primaryCssColors.map(cssColorControl)
+          : el("div", { class: "pg-control" }, el("span", { text: "Accent" }), el("div", { class: "row pg-accent-pick" }, accentInput, swatches)),
+        radiusKey && selectControl("Radius", pg.tokens[radiusKey] ?? "10px", ["0px", "4px", "8px", "10px", "16px", "24px", ...(pg.tokens[radiusKey] && !["0px", "4px", "8px", "10px", "16px", "24px"].includes(pg.tokens[radiusKey]) ? [pg.tokens[radiusKey]] : [])], (v) => {
+          pg.tokens[radiusKey] = v;
+          drawAll();
+        }),
+        selectControl("Font", pg.fontStyle, FONT_CHOICES, (v) => {
+          pg.fontStyle = v;
+          syncLiveVars();
+        }),
+        detectedCss.length > 0 && button(`${pg.tokenDrawerOpen ? "Hide" : "Tokens"} (${detectedCss.length})`, () => {
+          pg.tokenDrawerOpen = !pg.tokenDrawerOpen;
+          drawThemeBar();
+        }, { icon: "sliders", quiet: true }),
+      );
 
     const extraRow = isScoot && pg.moreTokensOpen && el("div", { class: "row pg-controls-row pg-extra-row" },
       selectControl("Header", pg.tokens.header ?? "clean", pg.state.choices.header ?? [], (v) => {
@@ -851,7 +908,42 @@ export async function renderPlayground(opts = {}) {
       }),
     );
 
-    themeBar.replaceChildren(topRow, controlsRow, extraRow);
+    const tokenStudioRow = !isScoot && pg.tokenDrawerOpen && detectedCss.length > 0 && el("div", { class: "pg-token-drawer" },
+      detectedCss.slice(0, 40).map((tok) => {
+        const cur = pg.tokens[tok.name] ?? tok.value;
+        const isHex = /^#[0-9a-f]{6}$/i.test(cur);
+        const textInput = el("input", {
+          class: "input pg-token-input",
+          value: cur,
+          "aria-label": tok.name,
+          oninput: (ev) => {
+            pg.tokens[tok.name] = ev.target.value;
+            syncLiveVars();
+          },
+          onchange: () => drawThemeBar(),
+        });
+        const colorInput = isHex && el("input", {
+          type: "color",
+          value: cur,
+          "aria-label": `${tok.name} swatch`,
+          oninput: (ev) => {
+            pg.tokens[tok.name] = ev.target.value.toLowerCase();
+            textInput.value = pg.tokens[tok.name];
+            syncLiveVars();
+          },
+          onchange: () => drawThemeBar(),
+        });
+        return el("div", { class: "pg-token-item" },
+          el("div", { class: "row pg-token-head" },
+            el("code", { class: "path grow", text: tok.name, title: `${tok.name} (${tok.selector})` }),
+            el("span", { class: "tag", text: tok.category }),
+          ),
+          el("div", { class: "row pg-token-edit" }, colorInput, textInput),
+        );
+      }),
+    );
+
+    themeBar.replaceChildren(topRow, controlsRow, extraRow, tokenStudioRow);
   };
 
   const drawAll = () => {
