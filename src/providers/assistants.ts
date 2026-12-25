@@ -73,6 +73,8 @@ export interface Assistant {
   signIn: string;
   env: readonly string[];
   contextTokens: number;
+  /** care mode recommended out of the box for this assistant (e.g. "quick" to save tokens) */
+  recommendedMode: string | null;
   models: readonly { id: string; label: string }[];
   status: { argv: readonly string[]; is: Match } | null;
   ask: Readonly<Record<"argv" | "model" | "read" | "noRead" | "mcp" | "end", readonly string[]>>;
@@ -121,7 +123,7 @@ export function readAssistants(file: string = ASSISTANTS_FILE): Map<string, Assi
 function parseAssistant(id: string, raw: unknown): Assistant {
   if (!TOOL_URL.test(`tool:${id}`)) parse.fail(`assistants.${id}`, "a name of lower-case letters, digits and -", id);
   const h = parse.object(raw, id);
-  parse.knownKeys(h, ["label", "command", "places", "site", "atLeast", "signIn", "env", "contextTokens", "models", "status", "ask", "events", "limits", "noLimits", "sessions", "export"], id);
+  parse.knownKeys(h, ["label", "command", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "models", "status", "ask", "events", "limits", "noLimits", "sessions", "export"], id);
   const list = (from: Json, key: string, at: string): readonly string[] => parse.strings(from[key] ?? [], `${at}.${key}`);
   const text = (from: Json, key: string, at: string): string | null => (from[key] == null ? null : parse.str(from[key], `${at}.${key}`));
   const match = (value: unknown, at: string): Match => parse.object(value ?? {}, at);
@@ -144,6 +146,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
   return {
     id, label: parse.str(h["label"], `${id}.label`), command: parse.str(h["command"], `${id}.command`), places: list(h, "places", id), site: parse.str(h["site"], `${id}.site`), atLeast: text(h, "atLeast", id),
     signIn: parse.str(h["signIn"], `${id}.signIn`), env: list(h, "env", id), contextTokens: parse.int(h["contextTokens"], `${id}.contextTokens`, 1024),
+    recommendedMode: text(h, "recommendedMode", id),
     models: parse.array(h["models"], `${id}.models`).map((m, i) => {
       const at = `${id}.models[${i}]`;
       const o = parse.object(m, at);

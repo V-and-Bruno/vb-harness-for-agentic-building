@@ -193,15 +193,21 @@ function pickProject() {
 }
 
 function pickCare() {
-  menu($("care"), [{ heading: "How careful" }, ...app.state.efforts.map((m) => ({ label: m.label, detail: `${m.text[0].toUpperCase()}${m.text.slice(1)}`, checked: m.id === app.state.mode, action: async () => {
-    try {
-      await post("/api/settings", { mode: m.id });
-      app.state.mode = m.id;
-      say(null);
-    } catch (e) {
-      say(e.message, true);
-    }
-  } }))]);
+  const rec = assistantOf(model())?.recommendedMode ?? null;
+  menu($("care"), [{ heading: "How careful" }, ...app.state.efforts.map((m) => ({
+    label: m.id === rec ? `${m.label} (Recommended)` : m.label,
+    detail: `${m.text[0].toUpperCase()}${m.text.slice(1)}`,
+    checked: m.id === app.state.mode,
+    action: async () => {
+      try {
+        await post("/api/settings", { mode: m.id });
+        app.state.mode = m.id;
+        say(null);
+      } catch (e) {
+        say(e.message, true);
+      }
+    },
+  }))]);
 }
 
 /** Go on with another model. In a chat it takes over the whole conversation. */
@@ -233,7 +239,14 @@ export function others() {
 
 export function pickModel(anchor = $("model")) {
   const now = model();
-  const row = (m) => ({ label: nameOf(m), detail: m.error ? (assistantOf(m) ? "not installed" : "not running") : assistantOf(m) ? null : m.profile, icon: assistantOf(m) ? "people" : "chip", checked: m === now, action: () => handOver(m) });
+  const detailOf = (m) => {
+    const a = assistantOf(m);
+    if (m.error) return a ? "not installed" : "not running";
+    if (!a) return m.profile;
+    if (m.model === "default") return "plan default";
+    return a.models.some((x) => x.id === m.model) ? `alias: ${m.model}` : m.model;
+  };
+  const row = (m) => ({ label: nameOf(m), detail: detailOf(m), icon: assistantOf(m) ? "people" : "chip", checked: m === now, action: () => handOver(m) });
   const [mine, theirs] = [app.state.models.filter((m) => assistantOf(m) === null), app.state.assistants ?? []];
   const talking = app.chat?.messages.some((m) => m.role === "assistant");
   menu(anchor, [mine.length > 0 && { heading: talking ? "Hand this chat over to" : "Your models" }, ...mine.map(row),

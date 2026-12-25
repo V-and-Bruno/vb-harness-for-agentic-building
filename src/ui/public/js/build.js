@@ -302,7 +302,9 @@ function details(card, facts) {
 
 /** The three levels of care, as choices that are saved at once. */
 export function careChoices(changed) {
-  return choices("How careful", app.state.efforts.map((m) => [m.id, m.label, `${m.text[0].toUpperCase()}${m.text.slice(1)}.`]), app.state.mode, async (mode) => {
+  const first = app.state.models?.[0];
+  const rec = (app.state.assistants ?? []).find((a) => a.profile === first?.profile)?.recommendedMode ?? null;
+  return choices("How careful", app.state.efforts.map((m) => [m.id, m.label, `${m.text[0].toUpperCase()}${m.text.slice(1)}.`, null, m.id === rec && "Recommended"]), app.state.mode, async (mode) => {
     await post("/api/settings", { mode });
     app.state = await get("/api/state");
     changed();

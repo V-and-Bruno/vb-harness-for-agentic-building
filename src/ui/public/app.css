@@ -89,7 +89,7 @@ button:disabled { cursor: default; }
 /* Buttons and fields */
 /* The shape leans, the words on it do not: it is drawn behind them */
 .btn, .send, .switch, .switch button, .tabs button { position: relative; isolation: isolate; border: 0; background: none; }
-.btn::before, .send::before, .switch::before, .switch button::before, .tabs button::before { content: ""; position: absolute; z-index: -1; inset: 0; border: 1.5px solid var(--line-of, transparent); border-radius: 4px; background: var(--fill, none); transform: var(--lean); transition: background 0.1s, border-color 0.1s, box-shadow 0.1s; }
+.btn::before, .send::before, .switch::before, .tabs button::before { content: ""; position: absolute; z-index: -1; inset: 0; border: 1.5px solid var(--line-of, transparent); border-radius: 4px; background: var(--fill, none); transform: var(--lean); transition: background 0.1s, border-color 0.1s, box-shadow 0.1s; }
 .btn { --fill: var(--raised); --line-of: var(--edge); display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 30px; padding: 0 16px; font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; }
 .btn:hover:enabled, a.btn:hover { --fill: color-mix(in srgb, var(--raised), var(--text) 8%); }
 /* The next step: one solid colour, so the words read at a glance, with the blend along its leading edge */
@@ -119,11 +119,13 @@ summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-st
 summary::-webkit-details-marker { display: none; }
 summary > .icon:first-child { transition: transform 0.12s; }
 details[open] > summary > .icon:first-child { transform: rotate(90deg); }
-.switch { --fill: var(--hover); display: inline-flex; flex: none; gap: 2px; margin-inline: 6px; padding: 2px; }
-.switch button { height: 24px; padding: 0 13px; color: var(--faint); font-size: 12.5px; font-weight: 600; }
-.switch button::before, .tabs button::before { border-radius: 3px; }
+.switch { --fill: var(--hover); display: inline-grid; grid-template-columns: 1fr 1fr; flex: none; gap: 2px; margin-inline: 6px; padding: 2px; }
+.switch::after { content: ""; position: absolute; z-index: -1; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 3px); border-radius: 3px; background: var(--text); transform: translateX(var(--at, 0)) var(--lean); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none; }
+.switch:has(#mode-build[aria-checked="true"])::after { --at: calc(100% + 2px); }
+.switch button { height: 24px; padding: 0 13px; color: var(--faint); font-size: 12.5px; font-weight: 600; transition: color 0.18s ease; }
+.tabs button::before { border-radius: 3px; }
 .switch button:hover { color: var(--text); }
-.switch [aria-checked="true"], .switch [aria-checked="true"]:hover { --fill: var(--text); color: var(--bg); }
+.switch [aria-checked="true"], .switch [aria-checked="true"]:hover { color: var(--bg); }
 
 /* The strip at the top of each part; in the desktop app it moves the window */
 .bar-top { display: flex; align-items: center; gap: 6px; flex: none; height: var(--bar); }
@@ -196,6 +198,8 @@ body:not(.with-panel) .top { padding-right: max(10px, calc(var(--win-right) + 6p
 .prose li + li { margin-top: 4px; }
 .prose li::marker { color: var(--faint); }
 .prose :not(pre) > code { padding: 1.5px 5px; border-radius: 4px; background: var(--hover); }
+.prose a { color: var(--at-work); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--at-work) 45%, transparent); overflow-wrap: anywhere; }
+.prose a:hover { text-decoration-color: currentColor; }
 .code { border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--surface) 60%, var(--bg)); overflow: hidden; }
 .code > .row { padding: 2px 4px 0 13px; color: var(--faint); font-size: 12px; }
 .code > .row .btn { min-height: 26px; font-size: 12px; }

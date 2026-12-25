@@ -4,13 +4,39 @@
 import { copyButton, el } from "./dom.js";
 import { highlight, langOf } from "./highlight.js";
 
-// The Markdown a model writes, as elements with text in them. Links are shown, not made clickable; nothing here can send
-// anything or start an action (I15).
+// The Markdown a model writes, as elements with text in them. Only http(s) links open in a new tab (or the user's
+// browser in the desktop app); nothing here can send anything or start an action (I15).
 
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*|\b_[^_\n]+_\b)|(\[[^\]\n]+\]\([^)\s]+\))/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*|\b_[^_\n]+_\b)|(\[[^\]\n]+\]\([^)\s]+\))|(https?:\/\/[^\s<>\]"']+)/g;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
 const ITEM = /^\s*([-*+]|\d+[.)])\s+(.*)$/;
 const HTML_ENTITY = { "&lt;": "<", "&gt;": ">", "&amp;": "&" };
+
+function safeUrl(raw) {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function trimUrl(raw) {
+  let url = raw;
+  let tail = "";
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (/[.,;:!?]/.test(last) || (last === ")" && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0))) {
+      tail = last + tail;
+      url = url.slice(0, -1);
+    } else break;
+  }
+  return [url, tail];
+}
+
+function linkNode(href, label) {
+  return el("a", { href, target: "_blank", rel: "noopener noreferrer", title: href, text: label });
+}
 
 function inline(text) {
   const out = document.createDocumentFragment();
@@ -18,13 +44,21 @@ function inline(text) {
   const plain = (s) => s.replace(/&(?:lt|gt|amp);/g, (e) => HTML_ENTITY[e]).replaceAll("\\|", "|");
   for (const m of text.matchAll(INLINE)) {
     out.append(plain(text.slice(last, m.index)));
-    const [t, code, strong, em] = m;
+    const [t, code, strong, em, mdLink, bare] = m;
     if (code) out.append(el("code", { text: t.slice(1, -1) }));
     else if (strong) out.append(el("strong", { text: plain(t.slice(2, -2)) }));
     else if (em) out.append(el("em", { text: plain(t.slice(1, -1)) }));
-    else {
+    else if (mdLink) {
       const at = t.indexOf("](");
-      out.append(el("span", { class: "link", text: `${t.slice(1, at)} (${t.slice(at + 2, -1)})` }));
+      const label = plain(t.slice(1, at));
+      const raw = t.slice(at + 2, -1);
+      const href = safeUrl(raw);
+      out.append(href ? linkNode(href, label) : el("span", { class: "link", text: `${label} (${raw})` }));
+    } else if (bare) {
+      const [url, tail] = trimUrl(bare);
+      const href = safeUrl(url);
+      out.append(href ? linkNode(href, url) : url);
+      if (tail) out.append(tail);
     }
     last = m.index + t.length;
   }

@@ -685,11 +685,11 @@ export class App {
   // --- assistants, limits, tool servers, skills, progress ---
 
   /** Profiles that are assistants, by profile name. */
-  #connected(): { profile: string; id: string; label: string; model: string; models: readonly { id: string; label: string }[] }[] {
+  #connected(): { profile: string; id: string; label: string; model: string; recommendedMode: string | null; models: readonly { id: string; label: string }[] }[] {
     return [...(this.#loaded?.config.profiles.values() ?? [])].flatMap((p) => {
       const id = toolOf(p.baseUrl);
       const a = id === null ? undefined : this.#assistants.all.get(id);
-      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, models: a.models }];
+      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, recommendedMode: a.recommendedMode, models: a.models }];
     });
   }
 
@@ -715,7 +715,7 @@ export class App {
       if (!this.#assistants.installed(id)) throw new ParseError("install it first, then look again");
       const model = data["model"] === undefined ? undefined : String(data["model"]).trim() || "default";
       if (model !== undefined && !ASSISTANT_MODEL.test(model)) throw new ParseError("that is not a model name");
-      connectAssistant(this.#file, id, { model, helper: typeof data["helper"] === "boolean" ? data["helper"] : undefined, everything: data["everything"] === true });
+      connectAssistant(this.#file, id, { model, helper: typeof data["helper"] === "boolean" ? data["helper"] : undefined, everything: data["everything"] === true, recommendedMode: this.#assistants.get(id).recommendedMode });
     }
     this.#load();
     return this.#assistantList();
