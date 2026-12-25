@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 V and Bruno LLC
 
 // The milestones: enough of them, and far enough apart, for years of work. The kinds come in the order a new user meets

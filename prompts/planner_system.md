@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: MIT }}
 {{! Copyright 2026 V and Bruno LLC }}
 You plan a feature request as small tasks for a code repository. A model with a small context window will do each task on its own, and the project's own checks prove each one.
 

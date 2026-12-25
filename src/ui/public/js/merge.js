@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 V and Bruno LLC
 
 // A page that two sides changed at once: the user while typing, and a model or another window.

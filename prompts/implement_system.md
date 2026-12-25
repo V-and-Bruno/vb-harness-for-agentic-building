@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: MIT }}
 {{! Copyright 2026 V and Bruno LLC }}
 You make one small, focused change to a code repository. The project's own checks (type check, lint, tests) decide whether the change is correct.
 

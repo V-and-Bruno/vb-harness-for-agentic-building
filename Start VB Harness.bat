@@ -1,5 +1,5 @@
 @echo off
-rem SPDX-License-Identifier: LicenseRef-MITNC-1.0
+rem SPDX-License-Identifier: MIT
 rem Copyright 2026 V and Bruno LLC
 rem
 rem Double-click this file to start VB Harness on Windows.

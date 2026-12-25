@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 V and Bruno LLC
 
 // The message for a task's commit: "<type>: <title>" in Conventional Commits form when the plan gave a type, then a

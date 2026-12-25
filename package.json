@@ -2,7 +2,7 @@
   "name": "vb-harness",
   "version": "1.2.0",
   "description": "Get real coding work out of local models: small planned tasks, your project's own checks, and an evidence-gated review.",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "author": "V and Bruno LLC (https://vandbruno.net/)",
   "type": "module",
   "engines": { "node": ">=22.18" },

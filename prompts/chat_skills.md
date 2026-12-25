@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: MIT }}
 {{! Copyright 2026 V and Bruno LLC }}
 The user turned on these skills. Each one is a set of instructions for one kind of work:
 {{#each skills as s}}

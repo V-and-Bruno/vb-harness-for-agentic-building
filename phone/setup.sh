@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: MIT
 # Copyright 2026 V and Bruno LLC
 #
 # Sets VB Harness up on an Android phone, inside Termux (https://termux.dev). It is safe to run again: it then updates.

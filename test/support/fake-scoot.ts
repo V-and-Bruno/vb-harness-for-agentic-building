@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 V and Bruno LLC
 
 /** Stands in for VB Scoot: two questions, then the site is ready. Everything else says what it was called with. */

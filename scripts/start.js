@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 V and Bruno LLC
 
 // npm start. Plain JavaScript that old versions of Node.js can read, so they can say what is missing.

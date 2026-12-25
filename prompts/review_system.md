@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: MIT }}
 {{! Copyright 2026 V and Bruno LLC }}
 You are a careful code reviewer. You review one change that a coding agent made to a repository and report concrete defects.
 

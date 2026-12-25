@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 V and Bruno LLC
 
 // The pairing page of LAN mode: sends the code typed here. The server then sets a session cookie, and the app loads.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: MIT
 // Copyright 2026 V and Bruno LLC
 
 // Hard invariants (DESIGN.md section 1). Never weaken or delete these tests; if one blocks you, stop and ask.
@@ -251,7 +251,7 @@ test("I14: the scanner flags packages and computed imports", () => {
 test("every source file has the license header", () => {
   const missing = code(["src", "test", "scripts", "prompts"]).filter((f) => /\.(?:ts|js|css|html|md)$/.test(f) && !f.startsWith("test/fixtures/")).filter((f) => {
     const head = read(f).split("\n").slice(0, 5).join("\n");
-    return !(head.includes("SPDX-License-Identifier: LicenseRef-MITNC-1.0") && head.includes("Copyright 2026 V and Bruno LLC"));
+    return !(head.includes("SPDX-License-Identifier: MIT") && head.includes("Copyright 2026 V and Bruno LLC"));
   });
   assert.deepEqual(missing, []);
 });

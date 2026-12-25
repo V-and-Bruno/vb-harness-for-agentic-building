@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: MIT }}
 {{! Copyright 2026 V and Bruno LLC }}
 You are the author of the code below, defending it against a bug report written by an unreliable reviewer. Look for any reason the report is wrong: the code does not do what the report says, a comment, guard or declared type handles the case, or the trigger cannot actually happen.
 

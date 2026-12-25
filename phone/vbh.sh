@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: MIT
 # Copyright 2026 V and Bruno LLC
 #
 # Starts VB Harness on an Android phone, together with its model (see setup.sh).

@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: MIT }}
 {{! Copyright 2026 V and Bruno LLC }}
 Rules:
 - The plan names these files for this task: {{files}}. Change other files only when the task cannot be done without them, and at most {{maxFiles}} files in all.

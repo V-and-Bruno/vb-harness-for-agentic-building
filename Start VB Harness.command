@@ -1,5 +1,5 @@
 #!/bin/bash
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: MIT
 # Copyright 2026 V and Bruno LLC
 #
 # Double-click this file to start VB Harness on macOS.
