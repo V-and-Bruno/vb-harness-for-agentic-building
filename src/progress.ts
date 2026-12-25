@@ -3,6 +3,7 @@
 
 import * as fs from "node:fs";
 import { isDir, join, readJson, writeJson } from "./fsx.ts";
+import { type Milestone, milestones } from "./milestones.ts";
 import { type Json, isObject } from "./parse.ts";
 import { readEvents } from "./state/events.ts";
 import { RunStore } from "./state/run-store.ts";
@@ -27,8 +28,7 @@ export interface RunFacts {
   caught: number;
 }
 
-export interface Activity { chats?: number; helpers?: number; tasks?: number; models?: number }
-export interface Milestone { id: string; name: string; text: string; now: number; goal: number }
+export interface Activity { chats?: number; helpers?: number; tasks?: number; models?: number; projects?: number; messages?: number; longestChat?: number }
 export interface Progress {
   points: number;
   level: number;
@@ -95,7 +95,7 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
   const builds = runs.filter((r) => r.complete).length;
   const caught = runs.reduce((n, r) => n + r.caught, 0);
   const goalDays = [...perDay.values()].filter((n) => n >= goal).length;
-  const [chats, helpers, tasks, models] = [activity.chats ?? 0, activity.helpers ?? 0, activity.tasks ?? 0, activity.models ?? 0];
+  const [chats, helpers, tasks, models, projects] = [activity.chats ?? 0, activity.helpers ?? 0, activity.tasks ?? 0, activity.models ?? 0, activity.projects ?? 0];
   // Distinct models unlock explorer milestones without inflating per-reply points.
   const points = parts.length * POINTS.part + parts.filter((p) => p.first).length * POINTS.firstTry + builds * POINTS.build + goalDays * POINTS.goal
     + chats * POINTS.chat + helpers * POINTS.helper + tasks * POINTS.task;
@@ -105,14 +105,31 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
     level += 1;
   }
   const today = dayOf(now);
-  const streaks = streaksOf([...perDay.keys()].map(dayNumber).sort((a, b) => a - b), dayNumber(today));
+  const worked = [...perDay.keys()].map(dayNumber).sort((a, b) => a - b);
+  const streaks = streaksOf(worked, dayNumber(today));
+  const whole = runs.filter((r) => r.complete);
+  const fixedDays = new Set(parts.filter((p) => !p.first).map((p) => dayOf(new Date(p.at))));
+  const [weekdays, perWeek]: [number[], Map<number, number>] = [[0, 0, 0, 0, 0, 0, 0], new Map()];
+  for (const [day, n] of perDay) {
+    const d = dayNumber(day); // day 0 was a Thursday
+    weekdays[(d + 4) % 7] = (weekdays[(d + 4) % 7] ?? 0) + n;
+    const week = Math.floor((d + 3) / 7);
+    perWeek.set(week, (perWeek.get(week) ?? 0) + n);
+  }
   const days = Array.from({ length: DAYS_SHOWN }, (_, i) => {
     const day = dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (DAYS_SHOWN - 1 - i)));
     return { day, parts: perDay.get(day) ?? 0 };
   });
   return { points, level, into, need: level * LEVEL_STEP, today: perDay.get(today) ?? 0, goal, streak: streaks.now, streakToday: perDay.has(today), row, bestRow, parts: parts.length, builds, caught, days,
-    milestones: milestones({ parts: parts.length, builds, bestRow, caught, streak: streaks.best, goalDays, chats, helpers, tasks, models }) };
+    milestones: milestones({
+      chats, messages: activity.messages ?? 0, longestChat: activity.longestChat ?? 0, projects, parts: parts.length, firstTries: parts.filter((p) => p.first).length, bestRow, builds,
+      clean: whole.filter((r) => r.parts.every((p) => p.first)).length, biggest: most(whole.map((r) => r.parts.length)), caught, goalDays, streak: streaks.best, days: worked.length,
+      months: new Set([...perDay.keys()].map((d) => d.slice(0, 7))).size, bestDay: most(perDay.values()), bestWeek: most(perWeek.values()), perfectDays: [...perDay].filter(([d, n]) => n >= 3 && !fixedDays.has(d)).length, weekdays,
+      returns: worked.filter((d, i) => i > 0 && d - (worked[i - 1] ?? d) > 7).length, tasks, models, helpers, level, points,
+    }) };
 }
+
+const most = (numbers: Iterable<number>): number => [...numbers].reduce((a, b) => Math.max(a, b), 0);
 
 // Days with a checked part. One day off does not end a streak: rest is part of the work.
 function streaksOf(days: readonly number[], today: number): { now: number; best: number } {
@@ -123,23 +140,6 @@ function streaksOf(days: readonly number[], today: number): { now: number; best:
   });
   const last = days.at(-1);
   return { now: last !== undefined && today - last <= 2 ? run : 0, best };
-}
-
-function milestones(n: { parts: number; builds: number; bestRow: number; caught: number; streak: number; goalDays: number; chats: number; helpers: number; tasks: number; models: number }): Milestone[] {
-  const one = (id: string, now: number, steps: readonly (readonly [goal: number, name: string])[], text: (goal: number) => string): Milestone[] =>
-    steps.map(([goal, name]) => ({ id: `${id}-${goal}`, name, text: text(goal), now: Math.min(now, goal), goal }));
-  return [
-    ...one("parts", n.parts, [[1, "It works"], [10, "Warmed up"], [50, "Fifty up"], [100, "Hundred up"], [500, "Machine"]], (g) => (g === 1 ? "Your first piece passed its checks" : `${g} pieces passed their checks`)),
-    ...one("builds", n.builds, [[1, "Whole thing"], [10, "Ten for ten"], [50, "Shipyard"]], (g) => (g === 1 ? "A build with every piece passed" : `${g} builds with every piece passed`)),
-    ...one("row", n.bestRow, [[5, "On a roll"], [10, "Clean ten"], [25, "Untouchable"]], (g) => `${g} pieces in a row passed at the first try`),
-    ...one("caught", n.caught, [[10, "Good eye"], [100, "Eagle eye"], [1000, "Iron gate"]], (g) => `${g} wrong answers caught before you saw them`),
-    ...one("streak", n.streak, [[3, "Three days"], [7, "Full week"], [30, "Full month"]], (g) => `Checked work on ${g} days in a row`),
-    ...one("goal", n.goalDays, [[1, "Goal!"], [10, "Ten goals"], [50, "Always hits"]], (g) => (g === 1 ? "Reach your daily goal" : `Reach your daily goal on ${g} days`)),
-    ...one("chats", n.chats, [[1, "First words"], [10, "Regular"], [50, "Deep bench"]], (g) => (g === 1 ? "Have your first real chat" : `Have ${g} real chats`)),
-    ...one("helpers", n.helpers, [[1, "Second opinion"], [10, "Teamwork"], [50, "Orchestrator"]], (g) => (g === 1 ? "Let a model ask another model for help" : `${g} answers across multiple models`)),
-    ...one("tasks", n.tasks, [[1, "Crossed off"], [10, "Getting it done"], [50, "Clear desk"]], (g) => (g === 1 ? "Tick off your first Taskmaster task" : `Tick off ${g} Taskmaster tasks`)),
-    ...one("models", n.models, [[2, "Polyglot"], [4, "Explorer"]], (g) => `Chat with ${g} different models`),
-  ];
 }
 
 /** Counts progress over the runs folder. What a build achieved is remembered in progress.json, so it outlives its run folder. */

@@ -3,7 +3,7 @@
 
 import { REMOTE, app, get, go, post } from "./api.js";
 import { badge, pennant, sign } from "./badges.js";
-import { $, announce, choices, el } from "./dom.js";
+import { $, announce, choices, el, icon } from "./dom.js";
 import { slant } from "./limits.js";
 
 // Points, levels, a daily goal, a streak and milestones. The server counts them from checked work only; this file shows
@@ -76,13 +76,21 @@ function drawLevel() {
 }
 
 const open = () => now.milestones.filter((m) => m.now < m.goal);
-/** A milestone's badge. Its id is its kind and goal, such as "parts-10"; the steps of a kind come in order. */
+const MOST_NOTCHES = 5;
+/** A milestone's badge. Its id is its kind and goal, such as "parts-10"; the further along its kind it is, the more notches. */
 function badgeOf(m) {
   const kind = m.id.split("-")[0];
-  return badge(kind, { met: m.now >= m.goal, steps: now.milestones.filter((o) => o.id.startsWith(`${kind}-`)).findIndex((o) => o.id === m.id) + 1 });
+  const all = now.milestones.filter((o) => o.id.startsWith(`${kind}-`));
+  const step = all.findIndex((o) => o.id === m.id) + 1;
+  return badge(kind, { met: m.now >= m.goal, steps: all.length > MOST_NOTCHES ? Math.ceil((MOST_NOTCHES * step) / all.length) : step });
 }
-/** The milestone the user is closest to. */
-const nearest = () => open().sort((a, b) => b.now / b.goal - a.now / a.goal || a.goal - b.goal)[0] ?? null;
+/** The milestones the user is closest to, one of each kind. */
+function closest(most) {
+  const kinds = new Set();
+  const first = open().filter((m) => !kinds.has(m.id.split("-")[0]) && kinds.add(m.id.split("-")[0]));
+  const near = (m) => (m.id.startsWith("level-") ? (m.now - 1) / (m.goal - 1) : m.now / m.goal); // everyone starts at level 1
+  return first.sort((a, b) => near(b) - near(a) || a.goal - b.goal).slice(0, most);
+}
 
 const card = (mark, name, value, bar, text, title = null) => el("div", { class: "stat", title }, mark, el("span", { class: "stat-name", text: name }), el("strong", { text: value }), bar, el("small", { text }));
 const barOf = (n, goal, met) => {
@@ -92,7 +100,7 @@ const barOf = (n, goal, met) => {
 };
 
 function stats() {
-  const next = nearest();
+  const next = closest(1)[0];
   return [
     card(pennant(now.level), "Level", now.level, slant(share(now.into, now.need), { tone: "points", label: "To the next level" }), `${(now.need - now.into).toLocaleString()} points to go`),
     card(badge("goal", { met: now.today >= now.goal }), "Today", `${now.today} of ${now.goal}`, slant(share(now.today, now.goal), { tone: now.today >= now.goal ? "met" : "points", label: "Today's goal" }), now.today >= now.goal ? "Goal reached" : `${many(now.goal - now.today, "piece")} to go`),
@@ -120,6 +128,19 @@ export function earned({ done, first, complete }) {
     now.row > 1 && el("span", { class: "note", text: `${now.row} first tries in a row` })];
 }
 
+const tile = (m) => el("div", { class: "milestone", "data-met": m.now >= m.goal }, badgeOf(m), el("strong", { text: m.name }), el("small", { text: m.text }),
+  slant(share(m.now, m.goal), { tone: m.now >= m.goal ? "met" : "points", label: m.name }), el("small", { text: `${m.now.toLocaleString()} of ${m.goal.toLocaleString()}` }));
+
+/** The milestones by what they count, the weekdays together. */
+function groups() {
+  const by = new Map();
+  for (const m of now.milestones) {
+    const name = /^on[a-z]+day-/.test(m.id) ? "Days of the week" : m.group;
+    by.set(name, [...(by.get(name) ?? []), m]);
+  }
+  return [...by];
+}
+
 /** Settings, Progress. */
 export async function progressTab(again) {
   await loadProgress();
@@ -135,6 +156,7 @@ export async function progressTab(again) {
   ];
   if (!now.on) return settings;
   const top = Math.max(now.goal, ...now.days.map((d) => d.parts));
+  const met = now.milestones.length - open().length;
   const day = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   return [
     el("div", { class: "stats flat" }, stats()),
@@ -143,8 +165,13 @@ export async function progressTab(again) {
       el("span", { class: "day-no", text: d.parts || "" }), barOf(d.parts, top, d.parts >= now.goal), el("small", { text: i === now.days.length - 1 ? "today" : day(d.day).slice(0, 2) })))),
     el("p", { class: "note", text: `${many(now.parts, "piece")} checked, ${many(now.builds, "build")} with nothing left out, ${many(now.caught, "wrong answer")} caught before you saw ${now.caught === 1 ? "it" : "them"}. Best run of first tries: ${now.bestRow}.` }),
     el("h3", { text: "Milestones" }),
-    el("div", { class: "milestones" }, now.milestones.map((m) => el("div", { class: "milestone", "data-met": m.now >= m.goal }, badgeOf(m), el("strong", { text: m.name }), el("small", { text: m.text }), slant(share(m.now, m.goal), { tone: m.now >= m.goal ? "met" : "points", label: m.name }), el("small", { text: `${m.now.toLocaleString()} of ${m.goal.toLocaleString()}` })))),
+    el("p", { class: "note", text: open().length === 0 ? "You reached every milestone." : `${met.toLocaleString()} of ${now.milestones.length} reached. These are the closest:` }),
+    el("div", { class: "milestones" }, closest(6).map(tile)),
+    el("details", { class: "all-milestones" }, el("summary", {}, icon("right"), `See all ${now.milestones.length} milestones`), groups().map(([name, list]) => {
+      const done = list.filter((m) => m.now >= m.goal).length;
+      return el("details", {}, el("summary", {}, icon("right"), badgeOf(list[Math.max(0, done - 1)]), el("strong", { text: name }), el("span", { class: "grow" }), el("small", { text: `${done} of ${list.length}` })), el("div", { class: "milestones" }, list.map(tile)));
+    })),
     ...settings,
-    el("p", { class: "note", text: "Points come only from pieces that passed your project's own checks. Nothing is random, nothing runs out, and a day off does not end a streak. Demos do not count." }),
+    el("p", { class: "note", text: "Most points come from pieces that passed your project's own checks. Chats, answers from several models and Taskmaster tasks add a few. Nothing is random, nothing runs out, and a day off does not end a streak. Demos do not count." }),
   ];
 }
