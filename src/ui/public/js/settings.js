@@ -235,10 +235,13 @@ function showUpdate(u) {
     [link(u.url, "What is new"), !u.git && el("a", { class: "btn primary", href: u.download, target: "_blank", rel: "noopener noreferrer", text: "Download" })]);
 }
 
+let latestUpdate = null;
+
 /** Quietly prompt once if a newer release of VB Harness is out. */
 export async function syncUpdate() {
   if (REMOTE) return;
   const u = await get("/api/update").catch(() => null);
+  if (u?.latest) latestUpdate = u;
   if (!u?.available || !u.latest || remembered("dismissedUpdate") === u.latest) return;
   if (!$("banner").hidden) return;
   banner(`VB Harness v${u.latest} is available (you have v${u.current}).`,
@@ -254,20 +257,30 @@ export async function syncUpdate() {
 
 async function helpTab() {
   const list = el("div", { class: "checks" });
-  const updateBox = el("div");
+  const updateBox = el("div", { class: "update-slot" });
   const alt = MOD === "Cmd" ? "Option" : "Alt";
   const versionInfo = [app.state.version && `VB Harness v${app.state.version}`, app.state.runtime?.node && `Node ${app.state.runtime.node}`, app.state.runtime?.platform].filter(Boolean).join(" · ");
-  const checkUpdate = button("Check for updates", async () => {
-    updateBox.replaceChildren(working("Checking for updates…"));
-    const u = await get("/api/update?refresh=1").catch(() => null);
+  const utilRow = el("div", { class: "row util-actions" });
+  const renderUpdate = (u) => {
+    utilRow.classList.toggle("dimmed", Boolean(u?.available));
     if (!u || !u.latest) {
       updateBox.replaceChildren(el("p", { class: "note", text: "Could not check for updates right now (offline or GitHub unreachable)." }));
     } else if (u.available) {
-      updateBox.replaceChildren(el("div", { class: "row" }, el("strong", { text: `Update available: v${u.latest}` }), el("span", { class: "note", text: `(you have v${u.current})` }), button("Get it", () => showUpdate(u), { primary: true }), link(u.url, "Release notes")));
+      updateBox.replaceChildren(el("div", { class: "update-callout" },
+        el("p", { class: "update-head" }, el("strong", { text: `Update available: v${u.latest}` }), el("span", { class: "note", text: `(you have v${u.current})` })),
+        el("div", { class: "row update-actions" }, button("Get it", () => showUpdate(u), { primary: true }), link(u.url, "Release notes"))));
     } else {
       updateBox.replaceChildren(el("p", { class: "good", text: `You are on the latest version (v${u.current}).` }));
     }
+  };
+  const checkUpdate = button("Check for updates", async () => {
+    updateBox.replaceChildren(working("Checking for updates…"));
+    const u = await get("/api/update?refresh=1").catch(() => null);
+    if (u?.latest) latestUpdate = u;
+    renderUpdate(u);
   });
+  utilRow.append(...[versionInfo && button("Copy version info", (b) => copy(versionInfo, b), { icon: "copy" }), !REMOTE && checkUpdate].filter(Boolean));
+  if (!REMOTE && latestUpdate?.available) renderUpdate(latestUpdate);
   const check = button("Check my setup", async () => {
     list.replaceChildren(working("Checking…"));
     const p = project()?.name;
@@ -280,10 +293,10 @@ async function helpTab() {
   }, { primary: true });
   return [
     el("section", { class: "item" }, el("h3", { text: "Version" }),
+      updateBox,
       el("p", {}, el("strong", { text: versionInfo || "VB Harness" })),
       el("p", { class: "note", text: "Include this when reporting an issue so we know which version you are running." }),
-      el("div", { class: "row" }, versionInfo && button("Copy version info", (b) => copy(versionInfo, b), { icon: "copy" }), !REMOTE && checkUpdate),
-      updateBox),
+      utilRow),
     !REMOTE && [el("h3", { text: "Is everything ready?" }), el("p", { text: "Looks for anything that would stop a build. Changes nothing." }), el("div", { class: "row" }, check), list],
     el("h3", { text: "How it works" }), el("ol", {}, ["Add a project, or create a new one.", "Say what you want in Build. The work is split into small pieces.", "The model writes each piece in a separate copy. A piece is kept only if your project's checks pass.", "Look at the changes, edit them if you like, then add them to your project."].map((text) => el("li", { text }))),
     el("p", {}, link("https://vb-harness.vandbruno.net/", "Read the guide")),

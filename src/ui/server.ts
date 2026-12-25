@@ -13,7 +13,7 @@ import { Lan, NO_ADDRESS, SESSION_COOKIE, privateAddresses, sameSecret } from ".
 export const HOST = "127.0.0.1";
 export const PUBLIC_DIR = fileURLToPath(new URL("public/", import.meta.url));
 export const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; " +
-  "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  "img-src 'self' data:; frame-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const SECURITY = {
   "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
   "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
@@ -22,7 +22,7 @@ const SECURITY = {
 const LAN_POST = [/^\/api\/chats$/, /^\/api\/chats\/[\w-]+\/(?:rename|delete|model|send|compact|clear)$/, /^\/api\/streams\/[0-9a-f]{16}\/stop$/,
   /^\/api\/runs\/[\w-]+\/(?:answer|stop|note|resume)$/, /^\/api\/demo$/];
 /** What it may not even read: model servers, settings, the setup check, and a project's code. */
-const LAN_GET_DENIED = /^\/api\/(?:(?:providers|assistants|limits|connections|settings|config|doctor|lan|previews|import|taskmaster|reminders)(?:\/|$)|runs\/[^/]+\/(?:changes|files?)$)/;
+const LAN_GET_DENIED = /^\/api\/(?:(?:providers|assistants|limits|connections|settings|config|doctor|lan|previews|import|taskmaster|reminders|design)(?:\/|$)|runs\/[^/]+\/(?:changes|files?)$)/;
 /** What an unpaired device may load: the pairing page and what it needs. */
 const PAIRING_FILES = ["/pair.js", "/app.css", "/theme.css", "/favicon.svg", "/logo.svg", "/fonts/InterVariable.woff2",
   "/app.webmanifest", "/icon-small.png", "/icon-large.png", "/icon-touch.png"];
