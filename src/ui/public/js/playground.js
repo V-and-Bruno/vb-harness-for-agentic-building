@@ -237,12 +237,17 @@ export async function renderPlayground(opts = {}) {
   const hasChanges = () => Object.keys(changedEntries()).length > 0;
 
   const updateTransform = () => {
+    if (pg.viewMode !== "canvas") {
+      stage.style.transform = "none";
+      return;
+    }
     stage.style.transform = `translate(${Math.round(pg.panX)}px, ${Math.round(pg.panY)}px) scale(${pg.zoom.toFixed(3)})`;
     const readout = zoomBar.querySelector(".pg-zoom-readout");
     if (readout) readout.textContent = `${Math.round(pg.zoom * 100)}%`;
   };
 
   const fitCanvas = () => {
+    if (pg.viewMode !== "canvas") return;
     const avail = Math.max(320, viewport.clientWidth - 48);
     const needed = (pg.showDesktop ? 1280 : 0) + (pg.showMobile ? 390 : 0) + (pg.showDesktop && pg.showMobile ? 48 : 0);
     pg.zoom = clamp(Number((avail / Math.max(390, needed)).toFixed(2)), MIN_ZOOM, MAX_ZOOM);
@@ -286,9 +291,42 @@ export async function renderPlayground(opts = {}) {
 
   const currentPage = () => pg.state.pages[pg.pageIndex] ?? pg.state.pages[0] ?? { slug: "home", title: pg.state.siteName, route: "/", sections: [] };
 
+  let previewTimer = null;
+  const schedulePreviewSync = () => {
+    if (!pg.useIframe || !pg.state.previewUrl) return;
+    if (opts.runId) {
+      pg.statusText = "Live iframe shows the build branch — switch to Specimen for instant previews or Apply to build";
+      drawZoomBar();
+      return;
+    }
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      try {
+        await post("/api/design/tokens", {
+          project: pg.state.project,
+          ...(pg.state.stylesheet ? { stylesheet: pg.state.stylesheet } : {}),
+          tokens: pg.tokens,
+          apply: "preview",
+        });
+        const stamp = String(Date.now());
+        for (const frame of stage.querySelectorAll("iframe.pg-iframe")) {
+          const u = new URL(frame.src);
+          u.searchParams.set("_pg", stamp);
+          frame.src = u.href;
+        }
+        pg.statusText = "Live preview updated (isolated copy)";
+        drawZoomBar();
+      } catch {
+        pg.statusText = "Switch to Specimen for instant token previews";
+        drawZoomBar();
+      }
+    }, 320);
+  };
+
   const syncLiveVars = () => {
     const vars = computeCssVars(pg.state, pg.tokens, pg.fontStyle);
     for (const board of stage.querySelectorAll(".pg-specimen")) applyVars(board, vars);
+    if (hasChanges()) schedulePreviewSync();
   };
 
   const drawInspector = () => {
@@ -662,18 +700,18 @@ export async function renderPlayground(opts = {}) {
         drawAll();
       };
 
-      zoomBar.replaceChildren(
+      zoomBar.replaceChildren(...[
         viewSwitch,
         el("span", { class: "grow" }),
         pg.statusText && el("span", { class: "note pg-status", text: pg.statusText }),
         button("Save current", saveCurrentSlot, { quiet: true, title: "Capture your active Theme Bar settings into slot 3" }),
         button("Ask Chat for 3", askForDirections, { icon: "sparkles", quiet: true }),
         pg.customDirections && button("Reset presets", resetDirections, { quiet: true }),
-      );
+      ].filter(Boolean));
       return;
     }
 
-    zoomBar.replaceChildren(
+    zoomBar.replaceChildren(...[
       viewSwitch,
       toggleBtn("Desktop", "computer", pg.showDesktop, () => {
         pg.showDesktop = !pg.showDesktop;
@@ -717,7 +755,7 @@ export async function renderPlayground(opts = {}) {
         el("button", { type: "button", class: "icon-btn", title: "Zoom in", "aria-label": "Zoom in", onclick: () => setZoom(pg.zoom + 0.1) }, icon("plus")),
         button("Fit", fitCanvas, { quiet: true }),
       ),
-    );
+    ].filter(Boolean));
   };
 
   const selectControl = (label, value, options, onChange) => {
@@ -943,7 +981,7 @@ export async function renderPlayground(opts = {}) {
       }),
     );
 
-    themeBar.replaceChildren(topRow, controlsRow, extraRow, tokenStudioRow);
+    themeBar.replaceChildren(...[topRow, controlsRow, extraRow, tokenStudioRow].filter(Boolean));
   };
 
   const drawAll = () => {
@@ -951,9 +989,10 @@ export async function renderPlayground(opts = {}) {
     drawInspector();
     drawZoomBar();
     drawCanvas();
+    if (hasChanges()) schedulePreviewSync();
   };
 
   drawAll();
-  requestAnimationFrame(fitCanvas);
+  if (pg.viewMode === "canvas") requestAnimationFrame(fitCanvas);
   return [root];
 }
