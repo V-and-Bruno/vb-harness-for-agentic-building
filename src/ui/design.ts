@@ -21,7 +21,7 @@ export const SCOOT_DESIGN_NAME = /^(?:palette|look|header|footer|background|moti
 export const SCOOT_VALUE = /^(?:#[0-9a-f]{6}|[a-z][a-z0-9-]{0,39})$/i;
 export const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 export const CSS_VAR_NAME = /^--[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
-const UNSAFE_CSS_VALUE = /[{}<>;\n\r\0]|url\s*\(|@import|expression\s*\(|javascript:/i;
+const UNSAFE_CSS_VALUE = /[{}<>;\\\n\r\0]|\/\*|url\s*\(|@import|expression\s*\(|javascript:/i;
 
 export const SCOOT_CHOICES: Record<Exclude<ScootKey, "accent">, readonly string[]> = {
   palette: ["light", "dark", "warm", "cool", "ink", "sand", "forest", "slate", "mono"],
@@ -464,16 +464,18 @@ export function extractCssTokens(cssText: string): { cssTokens: CssToken[]; toke
 /** Patch :root CSS custom properties cleanly in-place, adding missing ones inside the first :root block. */
 export function patchCssRootTokens(existingCss: string, updates: Record<string, string>): string {
   const remaining = new Map(Object.entries(updates));
-  let patched = existingCss;
-
-  for (const [name, value] of [...remaining.entries()]) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(${escaped}\\s*:\\s*)([^;{}]+)(;)`);
-    if (re.test(patched)) {
-      patched = patched.replace(re, (_match, before: string, _old: string, after: string) => `${before}${value}${after}`);
-      remaining.delete(name);
+  let patched = existingCss.replace(/(:root\b[^{]*\{)([^}]*)(\})/g, (_whole, open: string, body: string, close: string) => {
+    let nextBody = body;
+    for (const [name, value] of [...remaining.entries()]) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(${escaped}\\s*:\\s*)([^;{}]+)(;)`);
+      if (re.test(nextBody)) {
+        nextBody = nextBody.replace(re, (_match, before: string, _old: string, after: string) => `${before}${value}${after}`);
+        remaining.delete(name);
+      }
     }
-  }
+    return `${open}${nextBody}${close}`;
+  });
 
   if (remaining.size > 0) {
     const extraLines = [...remaining.entries()].map(([k, v]) => `  ${k}: ${v};`).join("\n");

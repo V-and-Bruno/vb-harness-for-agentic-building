@@ -135,14 +135,16 @@ const after = (text, isLast) => {
     directions.length > 0 && button("Open in Design Playground", async () => {
       const proj = app.projects[0]?.name;
       const chatId = app.chat?.id ?? null;
+      let sanitized = null;
       if (chatId || proj) {
-        await post("/api/design/directions", {
+        const saved = await post("/api/design/directions", {
           ...(proj ? { project: proj } : {}),
           ...(chatId ? { chat: chatId } : {}),
           directions,
-        }).catch(() => {});
+        }).catch(() => null);
+        if (Array.isArray(saved?.directions) && saved.directions.length > 0) sanitized = saved.directions;
       }
-      await go("design", { view: directions.length > 1 ? "compare" : "canvas", directions, chatId });
+      await go("design", { view: (sanitized ?? directions).length > 1 ? "compare" : "canvas", ...(sanitized ? { directions: sanitized } : {}), chatId });
     }, { icon: "palette", quiet: true, title: "Compare these design directions live in the Design Playground" }),
     isLast && !app.chat?.reminder && button("Build this", () => go("build", text), { icon: "build", quiet: true, title: "Put this in the box, ready to build" }),
   );

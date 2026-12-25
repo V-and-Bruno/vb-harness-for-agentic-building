@@ -705,8 +705,14 @@ export class App {
       return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated });
     }
     // apply === "preview": only ever mutates the detached preview copy (never the user's main checkout, I11).
-    const previewDir = join(this.#home, "workspaces", `preview-${target.project}`);
-    if (!isDir(previewDir)) throw new ConfigError("start a preview first before applying tokens to the preview copy");
+    if (!target.project || !/^[\w.-]+$/.test(target.project) || target.project === "." || target.project === "..") {
+      throw new ParseError("invalid project name for preview");
+    }
+    const workspacesRoot = join(this.#home, "workspaces");
+    const previewDir = join(workspacesRoot, `preview-${target.project}`);
+    if (!isDir(previewDir) || !realpath(previewDir).startsWith(`${realpath(workspacesRoot)}/`)) {
+      throw new ConfigError("start a preview first before applying tokens to the preview copy");
+    }
     if (state.kind === "scoot") {
       const full = resolveSafeDesignPath(previewDir, "vbs.json", target.stack?.protectedPaths ?? []);
       if (isFile(join(previewDir, "node_modules/vb-scoot/package.json"))) {
