@@ -155,3 +155,8 @@ test("shortening by itself can be turned off", withRoom({ profile: { contextToke
   assert.ok(later.some(([n, d]) => n === "notice" && /shortened to a summary/.test(d.text)));
   assert.ok((await get(`/api/chats/${chat.id}`)).json.summary !== null);
 }));
+
+test("the next task is the first open one with words", withRoom({}, async ({ get, home }) => {
+  writeFiles(home, { "taskmaster/notes.md": "- [ ] \n- [x] done already\n- [ ] send the offer\n- [ ] later\n" });
+  assert.equal((await get("/api/progress")).json.nextTask, "send the offer");
+}));

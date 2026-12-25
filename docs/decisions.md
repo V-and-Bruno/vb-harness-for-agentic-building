@@ -1414,3 +1414,5 @@ its last step. The harness now tries once more as the computer's user. A name th
   say is one line. A settings page longer than about one screen is split with `tabbed` (`dom.js`).
 - **The licence is Apache-2.0** (2026-12-26, the owner), as it was at the start. It replaces MITNC-1.0, which left out one company and its products. Anyone may use,
   change and sell it, but must keep the copyright notices and pass on `NOTICE`. That is why it was chosen over MIT.
+- **A new goal or new days off count from the day they are chosen.** `progress.json` keeps which ones applied from when (`rules`), so no
+  change can end or shorten an old streak.

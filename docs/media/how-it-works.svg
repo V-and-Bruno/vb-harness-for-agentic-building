@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="372" viewBox="0 0 1120 372" role="img" aria-labelledby="title desc">
 <title id="title">How a run works</title>
-<desc id="desc">You ask. The AI plans small parts. For each part, the AI builds it and your own tests check it; when a test fails, the AI tries again. At the end you decide whether to keep the result.</desc>
+<desc id="desc">You ask. The AI plans small pieces. For each piece, the AI builds it and your own tests check it; when a test fails, the AI tries again. At the end you decide whether to keep the result.</desc>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 V and Bruno LLC -->
 <defs><linearGradient id="blend" x1="0" y1="0" x2="1" y2=".35"><stop offset="0" stop-color="#ff8ac4"/><stop offset=".52" stop-color="#a58bff"/><stop offset="1" stop-color="#62d6ff"/></linearGradient><linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8ac4"/><stop offset=".52" stop-color="#a58bff"/><stop offset="1" stop-color="#62d6ff"/></linearGradient></defs>

@@ -41,6 +41,8 @@ export interface RunFacts {
 }
 /** A finished build, for the user's collection. */
 export interface Keepsake { id: string; title: string; project: string; at: string; /** each piece: passed at the first try */ pieces: boolean[]; caught: number }
+/** The daily goal and the days off as they were from a day on (empty: from the start), so that a change never touches the days before it. */
+export interface Rule { from: string; goal: number; rest: number[] }
 /** What was done from a Monday to its Sunday. */
 export interface Week { from: string; pieces: number; first: number; builds: number; days: number; best: { day: string; pieces: number } | null }
 
@@ -112,7 +114,8 @@ function plannedParts(store: RunStore): number {
 }
 
 /** @param runs oldest first */
-export function count(runs: readonly RunFacts[], goal: number, now: Date = new Date(), activity: Activity = {}, rest: readonly number[] = []): Progress {
+export function count(runs: readonly RunFacts[], goal: number, now: Date = new Date(), activity: Activity = {}, rest: readonly number[] = [], rules: readonly Rule[] = []): Progress {
+  const ruleOf = (day: string): { goal: number; rest: readonly number[] } => rules.findLast((r) => r.from <= day) ?? { goal, rest };
   const parts = runs.flatMap((r) => r.parts).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const perDay = new Map<string, number>();
   let [row, bestRow] = [0, 0];
@@ -124,7 +127,7 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
   }
   const builds = runs.filter((r) => r.complete).length;
   const caught = runs.reduce((n, r) => n + r.caught, 0);
-  const goalDays = [...perDay.values()].filter((n) => n >= goal).length;
+  const goalDays = [...perDay].filter(([day, n]) => n >= ruleOf(day).goal).length;
   const [chats, helpers, tasks, models, projects] = [activity.chats ?? 0, activity.helpers ?? 0, activity.tasks ?? 0, activity.models ?? 0, activity.projects ?? 0];
   // Distinct models unlock explorer milestones without inflating per-reply points.
   const points = parts.length * POINTS.part + parts.filter((p) => p.first).length * POINTS.firstTry + builds * POINTS.build + goalDays * POINTS.goal
@@ -137,7 +140,7 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
   const today = dayOf(now);
   const worked = [...perDay.keys()].map(dayNumber).sort((a, b) => a - b);
   const day0 = dayNumber(today);
-  const streaks = streaksOf(worked, day0, { rest, enough: (d) => (perDay.get(dayName(d)) ?? 0) >= goal });
+  const streaks = streaksOf(worked, day0, { off: (d) => ruleOf(dayName(d)).rest.includes(weekdayOf(d)), enough: (d) => (perDay.get(dayName(d)) ?? 0) >= ruleOf(dayName(d)).goal });
   const whole = runs.filter((r) => r.complete);
   const fixedDays = new Set(parts.filter((p) => !p.first).map((p) => dayOf(new Date(p.at))));
   const [weekdays, perWeek]: [number[], Map<number, number>] = [[0, 0, 0, 0, 0, 0, 0], new Map()];
@@ -182,10 +185,10 @@ function weekFrom(week: number, runs: readonly RunFacts[], parts: RunFacts["part
 
 // Days with a checked part. One missed day does not end a streak, the user's days off are never missed, and after a longer
 // break a day that reaches the goal goes on with it.
-function streaksOf(days: readonly number[], today: number, { rest, enough }: { rest: readonly number[]; enough: (day: number) => boolean }): { now: number; best: number; mend: number } {
+function streaksOf(days: readonly number[], today: number, { off, enough }: { off: (day: number) => boolean; enough: (day: number) => boolean }): { now: number; best: number; mend: number } {
   const missed = (from: number, to: number): number => {
     let n = 0;
-    for (let d = from + 1; d < to && n <= MENDABLE; d += 1) if (!rest.includes(weekdayOf(d))) n += 1;
+    for (let d = from + 1; d < to && n <= MENDABLE; d += 1) if (!off(d)) n += 1;
     return n;
   };
   let [run, best, ended, mended] = [0, 0, 0, -Infinity]; // ended: the streak today could still go on with; mended: the day of the last repair
@@ -211,15 +214,16 @@ export class ProgressBook {
   readonly #file: string;
   readonly #seen = new Map<string, string>();
   #known: Record<string, RunFacts>;
+  #rules: Rule[];
 
   constructor(home: string) {
     this.#runs = join(home, "runs");
     this.#file = join(home, "progress.json");
-    this.#known = readBook(this.#file);
+    ({ runs: this.#known, rules: this.#rules } = readBook(this.#file));
   }
 
   read(goal: number, now: Date = new Date(), activity: Activity = {}, rest: readonly number[] = []): Progress {
-    let changed = false;
+    let changed = this.#keepRule(dayOf(now), goal, rest);
     for (const id of isDir(this.#runs) ? fs.readdirSync(this.#runs) : []) {
       if (!RUN_ID.test(id)) continue;
       const store = new RunStore(this.#runs, id);
@@ -231,8 +235,16 @@ export class ProgressBook {
       this.#known[id] = facts;
       changed = true;
     }
-    if (changed) writeJson(this.#file, { runs: this.#known });
-    return count(Object.keys(this.#known).sort().flatMap((id) => this.#known[id] ?? []), goal, now, activity, rest);
+    if (changed) writeJson(this.#file, { runs: this.#known, rules: this.#rules });
+    return count(Object.keys(this.#known).sort().flatMap((id) => this.#known[id] ?? []), goal, now, activity, rest, this.#rules);
+  }
+
+  // A new goal or new days off count from today. @returns whether they changed
+  #keepRule(today: string, goal: number, rest: readonly number[]): boolean {
+    const last = this.#rules.at(-1);
+    if (last?.goal === goal && String(last.rest) === String(rest)) return false;
+    this.#rules = [...this.#rules.filter((r) => r.from < today), { from: last === undefined ? "" : today, goal, rest: [...rest] }];
+    return true;
   }
 
   /** @returns every build with nothing left out, newest first; call after read() */
@@ -242,14 +254,19 @@ export class ProgressBook {
   }
 }
 
-function readBook(file: string): Record<string, RunFacts> {
+function readBook(file: string): { runs: Record<string, RunFacts>; rules: Rule[] } {
   try {
     const raw = readJson(file);
     const runs = isObject(raw) && isObject(raw["runs"]) ? raw["runs"] : {};
-    return Object.fromEntries(Object.entries(runs).filter(([id, r]) => RUN_ID.test(id) && isFacts(r))) as Record<string, RunFacts>;
+    const rules = isObject(raw) && Array.isArray(raw["rules"]) ? raw["rules"].filter(isRule) : [];
+    return { runs: Object.fromEntries(Object.entries(runs).filter(([id, r]) => RUN_ID.test(id) && isFacts(r))) as Record<string, RunFacts>, rules };
   } catch {
-    return {}; // none yet, or damaged: counted again from the runs
+    return { runs: {}, rules: [] }; // none yet, or damaged: counted again from the runs
   }
+}
+
+function isRule(value: unknown): value is Rule {
+  return isObject(value) && typeof value["from"] === "string" && Number.isInteger(value["goal"]) && Array.isArray(value["rest"]) && value["rest"].every((d) => Number.isInteger(d));
 }
 
 function isFacts(value: unknown): value is RunFacts {

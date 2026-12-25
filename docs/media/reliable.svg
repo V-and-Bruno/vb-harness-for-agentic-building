@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="430" viewBox="0 0 1120 430" role="img" aria-labelledby="title desc">
 <title id="title">We make unreliable AI reliable</title>
 <desc id="desc">Crooked and broken bars, the answers of a model, reach one bright line, the check. Only straight, equal bars stand behind it.</desc>
-<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.0 -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 V and Bruno LLC -->
 <defs><linearGradient id="blend" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ff8ac4"/><stop offset=".52" stop-color="#a58bff"/><stop offset="1" stop-color="#62d6ff"/></linearGradient><linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ff8ac4"/><stop offset=".52" stop-color="#a58bff"/><stop offset="1" stop-color="#62d6ff"/></linearGradient></defs>
 <rect width="1120" height="430" rx="12" fill="#14161a"/>
