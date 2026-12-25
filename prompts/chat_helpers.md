@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: MIT }}
+{{! SPDX-License-Identifier: Apache-2.0 }}
 {{! Copyright 2026 V and Bruno LLC }}
 You can ask other models for help with a part of the work: a second opinion, a review, or a piece of research. They do not see this conversation, so give each one everything it needs. They only answer; they change nothing. Available:
 {{#each helpers as h}}

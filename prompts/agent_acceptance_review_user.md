@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: MIT }}
+{{! SPDX-License-Identifier: Apache-2.0 }}
 {{! Copyright 2026 V and Bruno LLC }}
 The acceptance test you are responsible for, at {{tests}}, still fails after several rounds of work on the code. Decide whether the test is at fault. The code now exists: read it, and read the test.
 

@@ -1412,4 +1412,5 @@ its last step. The harness now tries once more as the computer's user. A name th
 - **The collection keeps a build's title and its project folder's name** in `progress.json`, so a card outlives its run. No path is kept.
 - **Taskmaster leads the start page.** It shares one panel with the achievements, and the first task has the only button. What else there is to
   say is one line. A settings page longer than about one screen is split with `tabbed` (`dom.js`).
-- **The licence is MIT** (2026-12-26, the owner). It replaces MITNC-1.0, which left out one company and its products. Anyone may use, change and sell it.
+- **The licence is Apache-2.0** (2026-12-26, the owner), as it was at the start. It replaces MITNC-1.0, which left out one company and its products. Anyone may use,
+  change and sell it, but must keep the copyright notices and pass on `NOTICE`. That is why it was chosen over MIT.

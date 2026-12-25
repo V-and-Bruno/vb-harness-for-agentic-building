@@ -34,4 +34,4 @@ There is no hosted CI: checks run on your machine and again on a maintainer's be
 Please don't add GitHub Actions workflows. The guardrail tests in `test/guardrails.test.ts` must never be weakened
 or deleted; if one blocks a change you need, open an issue first to discuss it.
 
-By contributing you agree that your contribution is licensed under the MIT License.
+By contributing you agree that your contribution is licensed under the Apache License 2.0.

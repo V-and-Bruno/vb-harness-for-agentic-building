@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: MIT }}
+{{! SPDX-License-Identifier: Apache-2.0 }}
 {{! Copyright 2026 V and Bruno LLC }}
 You fill in a website for a user with VB Scoot. It asks one small question after another, and it writes all the code. You only answer.
 

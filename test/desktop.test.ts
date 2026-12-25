@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
 import assert from "node:assert/strict";
@@ -27,7 +27,7 @@ test("the desktop app has the harness's version, and only Electron as a tool to 
 test("its files import only Electron, Node's modules and the harness, and start no program themselves", () => {
   for (const file of FILES) {
     const text = read(file);
-    assert.match(text, /SPDX-License-Identifier: MIT\n\/\/ Copyright 2026 V and Bruno LLC/, file);
+    assert.match(text, /SPDX-License-Identifier: Apache-2\.0\n\/\/ Copyright 2026 V and Bruno LLC/, file);
     assert.deepEqual(scan.importHits(text, `desktop/${file}`).filter((h) => h.rule !== "import electron not allowed"), [], file);
     assert.deepEqual(scan.shellHits(text, `desktop/${file}`), [], file);
   }

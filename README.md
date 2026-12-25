@@ -1242,11 +1242,11 @@ and paste its summary, as described in [CONTRIBUTING.md](CONTRIBUTING.md). Desig
 
 ## License
 
-[MIT](LICENSE), by [V and Bruno LLC](https://vandbruno.net/). See [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled
+[Apache-2.0](LICENSE), by [V and Bruno LLC](https://vandbruno.net/). See [LICENSE](LICENSE) and [NOTICE](NOTICE). The bundled
 Inter font is under the SIL Open Font License ([OFL.txt](src/ui/public/fonts/OFL.txt)).
 
 ## Disclaimer
 
 All local AI models are prone to mistakes: always check their output before you use it. VB Harness is for
 experimentation only. It is provided as is, with no warranty or guarantee of any kind (see the
-[MIT license](LICENSE)); you run it at your own risk, and using it means you accept that.
+[Apache-2.0 license](LICENSE)); you run it at your own risk, and using it means you accept that.

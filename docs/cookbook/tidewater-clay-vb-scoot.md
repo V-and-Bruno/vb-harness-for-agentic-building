@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MIT -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 V and Bruno LLC -->
 
 # Cookbook: a landing page with VB Scoot

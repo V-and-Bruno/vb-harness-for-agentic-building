@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: MIT }}
+{{! SPDX-License-Identifier: Apache-2.0 }}
 {{! Copyright 2026 V and Bruno LLC }}
 Now give your verdicts. For each claim fill in:
 - "id": the integer id number of the CLAIM being verified

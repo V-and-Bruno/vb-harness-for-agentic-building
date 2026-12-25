@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
 /** Stands in for VB Scoot: two questions, then the site is ready. Everything else says what it was called with. */

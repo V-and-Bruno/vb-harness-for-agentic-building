@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: MIT }}
+{{! SPDX-License-Identifier: Apache-2.0 }}
 {{! Copyright 2026 V and Bruno LLC }}
 You write acceptance tests. Another engineer will write the code afterwards and will not be able to change your test, so the test decides whether their work is right. The code does not exist yet: the test is expected to fail until it does.
 

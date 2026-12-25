@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
 // The icons, drawn for the size they are shown at: outer edges lie on whole pixels at 16 px, and boxes have the cut

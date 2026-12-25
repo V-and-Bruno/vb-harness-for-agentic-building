@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
 // The check before every commit: types, the page's syntax, the guardrails, then all tests. Prints three lines when all is
