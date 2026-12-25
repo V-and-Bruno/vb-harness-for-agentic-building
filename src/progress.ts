@@ -2,6 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import * as fs from "node:fs";
+import { basename } from "node:path";
 import { isDir, join, readJson, writeJson } from "./fsx.ts";
 import { type Milestone, milestones } from "./milestones.ts";
 import { type Json, isObject } from "./parse.ts";
@@ -16,6 +17,14 @@ export const POINTS = { part: 100, firstTry: 50, build: 200, goal: 100, chat: 20
 /** Points from one level to the next grow by this much each level. */
 const LEVEL_STEP = 300;
 const DAYS_SHOWN = 14;
+/** A streak survives this many missed days in a row, and up to MENDABLE when the day of the return reaches the goal. */
+const FREE_MISSED = 1;
+const MENDABLE = 4;
+/** One such repair in this many days, so that a streak still means something. */
+const MEND_EVERY = 14;
+/** "Your best day" says something only once there are a few to compare with. */
+const DAYS_TO_COMPARE = 2;
+const MAX_TITLE = 90;
 const RUN_ID = /^r\d{8}-\d{6}-[0-9a-f]{4}$/;
 
 /** What one build added. */
@@ -26,7 +35,14 @@ export interface RunFacts {
   complete: boolean;
   /** answers of the model that the checks refused */
   caught: number;
+  /** what was asked for, and the project's name; older entries have neither */
+  title?: string;
+  project?: string;
 }
+/** A finished build, for the user's collection. */
+export interface Keepsake { id: string; title: string; project: string; at: string; /** each piece: passed at the first try */ pieces: boolean[]; caught: number }
+/** What was done from a Monday to its Sunday. */
+export interface Week { from: string; pieces: number; first: number; builds: number; days: number; best: { day: string; pieces: number } | null }
 
 export interface Activity { chats?: number; helpers?: number; tasks?: number; models?: number; projects?: number; messages?: number; longestChat?: number }
 export interface Progress {
@@ -48,6 +64,14 @@ export interface Progress {
   caught: number;
   days: { day: string; parts: number }[];
   milestones: Milestone[];
+  /** a streak that ended a few days ago, and the pieces still needed today to go on with it */
+  mend: { days: number; need: number } | null;
+  /** today is a day off the user chose */
+  restToday: boolean;
+  /** today has more pieces than any other day, of all time or of this month */
+  record: "ever" | "month" | null;
+  thisWeek: Week;
+  lastWeek: Week;
 }
 
 /** @returns the local calendar day, e.g. "2026-10-16" */
@@ -69,7 +93,13 @@ export function factsOf(store: RunStore): RunFacts {
       parts.push({ at: e.at, first: !fixed.has(e.task) });
     }
   }
-  return { parts, complete: parts.length > 0 && store.readRun()["status"] === "done" && done.size === plannedParts(store), caught };
+  return { parts, complete: parts.length > 0 && store.readRun()["status"] === "done" && done.size === plannedParts(store), caught, ...aboutRun(store) };
+}
+
+function aboutRun(store: RunStore): { title?: string; project?: string } {
+  const title = (store.readRequest() ?? "").split("\n").map((l) => l.replace(/^[\s#*-]+/, "").trim()).find((l) => l !== "") ?? "";
+  const project = basename(String(store.readRun()["repo"] ?? ""));
+  return { ...(title === "" ? {} : { title: title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trim()}…` : title }), ...(project === "" ? {} : { project }) };
 }
 
 function plannedParts(store: RunStore): number {
@@ -82,7 +112,7 @@ function plannedParts(store: RunStore): number {
 }
 
 /** @param runs oldest first */
-export function count(runs: readonly RunFacts[], goal: number, now: Date = new Date(), activity: Activity = {}): Progress {
+export function count(runs: readonly RunFacts[], goal: number, now: Date = new Date(), activity: Activity = {}, rest: readonly number[] = []): Progress {
   const parts = runs.flatMap((r) => r.parts).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const perDay = new Map<string, number>();
   let [row, bestRow] = [0, 0];
@@ -106,21 +136,27 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
   }
   const today = dayOf(now);
   const worked = [...perDay.keys()].map(dayNumber).sort((a, b) => a - b);
-  const streaks = streaksOf(worked, dayNumber(today));
+  const day0 = dayNumber(today);
+  const streaks = streaksOf(worked, day0, { rest, enough: (d) => (perDay.get(dayName(d)) ?? 0) >= goal });
   const whole = runs.filter((r) => r.complete);
   const fixedDays = new Set(parts.filter((p) => !p.first).map((p) => dayOf(new Date(p.at))));
   const [weekdays, perWeek]: [number[], Map<number, number>] = [[0, 0, 0, 0, 0, 0, 0], new Map()];
   for (const [day, n] of perDay) {
-    const d = dayNumber(day); // day 0 was a Thursday
-    weekdays[(d + 4) % 7] = (weekdays[(d + 4) % 7] ?? 0) + n;
-    const week = Math.floor((d + 3) / 7);
+    const d = dayNumber(day);
+    weekdays[weekdayOf(d)] = (weekdays[weekdayOf(d)] ?? 0) + n;
+    const week = weekOf(d);
     perWeek.set(week, (perWeek.get(week) ?? 0) + n);
   }
   const days = Array.from({ length: DAYS_SHOWN }, (_, i) => {
     const day = dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (DAYS_SHOWN - 1 - i)));
     return { day, parts: perDay.get(day) ?? 0 };
   });
-  return { points, level, into, need: level * LEVEL_STEP, today: perDay.get(today) ?? 0, goal, streak: streaks.now, streakToday: perDay.has(today), row, bestRow, parts: parts.length, builds, caught, days,
+  const doneToday = perDay.get(today) ?? 0;
+  const before = [...perDay].filter(([d]) => d !== today);
+  const beats = (days: typeof before): boolean => doneToday > 0 && days.length >= DAYS_TO_COMPARE && days.every(([, n]) => n < doneToday);
+  return { mend: streaks.mend === 0 || doneToday >= goal ? null : { days: streaks.mend, need: goal - doneToday }, restToday: rest.includes(weekdayOf(day0)),
+    record: beats(before) ? "ever" : beats(before.filter(([d]) => d.slice(0, 7) === today.slice(0, 7))) ? "month" : null,
+    thisWeek: weekFrom(weekOf(day0), runs, parts, perDay), lastWeek: weekFrom(weekOf(day0) - 1, runs, parts, perDay), points, level, into, need: level * LEVEL_STEP, today: perDay.get(today) ?? 0, goal, streak: streaks.now, streakToday: perDay.has(today), row, bestRow, parts: parts.length, builds, caught, days,
     milestones: milestones({
       chats, messages: activity.messages ?? 0, longestChat: activity.longestChat ?? 0, projects, parts: parts.length, firstTries: parts.filter((p) => p.first).length, bestRow, builds,
       clean: whole.filter((r) => r.parts.every((p) => p.first)).length, biggest: most(whole.map((r) => r.parts.length)), caught, goalDays, streak: streaks.best, days: worked.length,
@@ -131,15 +167,42 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
 
 const most = (numbers: Iterable<number>): number => [...numbers].reduce((a, b) => Math.max(a, b), 0);
 
-// Days with a checked part. One day off does not end a streak: rest is part of the work.
-function streaksOf(days: readonly number[], today: number): { now: number; best: number } {
-  let [run, best] = [0, 0];
+// Day 0 was a Thursday. Weeks begin on Monday.
+const weekdayOf = (d: number): number => (d + 4) % 7;
+const weekOf = (d: number): number => Math.floor((d + 3) / 7);
+const dayName = (d: number): string => new Date(d * 86_400_000).toISOString().slice(0, 10);
+
+function weekFrom(week: number, runs: readonly RunFacts[], parts: RunFacts["parts"], perDay: ReadonlyMap<string, number>): Week {
+  const isIn = (at: string): boolean => weekOf(dayNumber(dayOf(new Date(at)))) === week;
+  const mine = parts.filter((p) => isIn(p.at));
+  const days = [...perDay].filter(([d]) => weekOf(dayNumber(d)) === week).sort((a, b) => b[1] - a[1]);
+  return { from: dayName(week * 7 - 3), pieces: mine.length, first: mine.filter((p) => p.first).length, builds: runs.filter((r) => r.complete && isIn(r.parts.at(-1)?.at ?? "")).length, days: days.length,
+    best: days[0] === undefined ? null : { day: days[0][0], pieces: days[0][1] } };
+}
+
+// Days with a checked part. One missed day does not end a streak, the user's days off are never missed, and after a longer
+// break a day that reaches the goal goes on with it.
+function streaksOf(days: readonly number[], today: number, { rest, enough }: { rest: readonly number[]; enough: (day: number) => boolean }): { now: number; best: number; mend: number } {
+  const missed = (from: number, to: number): number => {
+    let n = 0;
+    for (let d = from + 1; d < to && n <= MENDABLE; d += 1) if (!rest.includes(weekdayOf(d))) n += 1;
+    return n;
+  };
+  let [run, best, ended, mended] = [0, 0, 0, -Infinity]; // ended: the streak today could still go on with; mended: the day of the last repair
+  const mayMend = (gap: number, d: number): boolean => gap <= MENDABLE && d - mended >= MEND_EVERY;
   days.forEach((d, i) => {
-    run = i > 0 && d - (days[i - 1] ?? 0) <= 2 ? run + 1 : 1;
+    const gap = i === 0 ? Infinity : missed(days[i - 1] ?? 0, d);
+    const mends = gap > FREE_MISSED && mayMend(gap, d);
+    const goesOn = gap <= FREE_MISSED || (mends && enough(d));
+    ended = !goesOn && d === today && mends ? run : 0;
+    if (goesOn && mends) mended = d;
+    run = goesOn ? run + 1 : 1;
     best = Math.max(best, run);
   });
-  const last = days.at(-1);
-  return { now: last !== undefined && today - last <= 2 ? run : 0, best };
+  const gap = days.length === 0 ? Infinity : missed(days.at(-1) ?? 0, today);
+  const now = gap <= FREE_MISSED ? run : 0;
+  const mend = now > 0 ? ended : mayMend(gap, today) ? run : 0;
+  return { now, best, mend: mend > 1 ? mend : 0 };
 }
 
 /** Counts progress over the runs folder. What a build achieved is remembered in progress.json, so it outlives its run folder. */
@@ -155,7 +218,7 @@ export class ProgressBook {
     this.#known = readBook(this.#file);
   }
 
-  read(goal: number, now: Date = new Date(), activity: Activity = {}): Progress {
+  read(goal: number, now: Date = new Date(), activity: Activity = {}, rest: readonly number[] = []): Progress {
     let changed = false;
     for (const id of isDir(this.#runs) ? fs.readdirSync(this.#runs) : []) {
       if (!RUN_ID.test(id)) continue;
@@ -169,7 +232,13 @@ export class ProgressBook {
       changed = true;
     }
     if (changed) writeJson(this.#file, { runs: this.#known });
-    return count(Object.keys(this.#known).sort().flatMap((id) => this.#known[id] ?? []), goal, now, activity);
+    return count(Object.keys(this.#known).sort().flatMap((id) => this.#known[id] ?? []), goal, now, activity, rest);
+  }
+
+  /** @returns every build with nothing left out, newest first; call after read() */
+  collection(): Keepsake[] {
+    return Object.entries(this.#known).filter(([, r]) => r.complete).map(([id, r]) => ({ id, title: r.title ?? "A finished build", project: r.project ?? "", at: r.parts.map((p) => p.at).sort().at(-1) ?? "", pieces: r.parts.map((p) => p.first), caught: r.caught }))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   }
 }
 
@@ -184,6 +253,6 @@ function readBook(file: string): Record<string, RunFacts> {
 }
 
 function isFacts(value: unknown): value is RunFacts {
-  return isObject(value) && typeof value["complete"] === "boolean" && Number.isInteger(value["caught"]) && Array.isArray(value["parts"]) &&
+  return isObject(value) && [value["title"], value["project"]].every((t) => t === undefined || typeof t === "string") && typeof value["complete"] === "boolean" && Number.isInteger(value["caught"]) && Array.isArray(value["parts"]) &&
     value["parts"].every((p: unknown) => isObject(p) && typeof (p as Json)["at"] === "string" && !Number.isNaN(Date.parse(String((p as Json)["at"]))) && typeof (p as Json)["first"] === "boolean");
 }

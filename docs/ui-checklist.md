@@ -64,6 +64,10 @@ before a release, with a model server running, and note the browser and date.
 
 - [ ] Each piece of a build shows its points once it passes, and the finished build adds them up. A demo shows none.
 - [ ] A new level and a milestone are announced once. With "reduce motion" on, nothing moves.
+- [ ] The end of a build with a page: pieces light up in order, the stamp lands, the page appears, all in view. A click ends the show.
+- [ ] The start page: Taskmaster and the achievements are one panel, "Build it" stands on the first task only, and at most one line stands under the title: last week (once a week), "Done for today", or "Welcome back".
+- [ ] **Progress** and **Skills and tools** open on the part shown last, and keep it after a change.
+- [ ] A build's card in the collection opens its chat. A build without a page shows a bar for each piece.
 - [ ] Turned off in **Settings → Progress**, nothing of it is left on the other pages.
 
 ## Look

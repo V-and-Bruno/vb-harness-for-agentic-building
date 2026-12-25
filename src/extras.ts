@@ -35,7 +35,11 @@ export interface RewardSettings {
   /** checked parts a day */
   goal: number;
   sound: boolean;
+  /** weekdays that never end a streak, 0 is Sunday */
+  rest: number[];
 }
+/** With more of them a streak would say nothing. */
+export const MAX_REST_DAYS = 3;
 
 export const SERVER_NAME = /^[a-z][a-z0-9-]{0,30}$/;
 
@@ -66,6 +70,10 @@ export function parseMcpServer(name: string, raw: unknown): McpServer {
 /** @throws ParseError */
 export function parseRewards(raw: unknown): RewardSettings {
   const h = parse.object(raw, "rewards");
-  parse.knownKeys(h, ["on", "goal", "sound"], "rewards");
-  return { on: parse.bool(parse.field(h, "on", true), "rewards.on"), goal: parse.int(parse.field(h, "goal", 3), "rewards.goal", 1), sound: parse.bool(parse.field(h, "sound", false), "rewards.sound") };
+  parse.knownKeys(h, ["on", "goal", "sound", "rest"], "rewards");
+  const rest = parse.field(h, "rest", []);
+  if (!Array.isArray(rest) || rest.length > MAX_REST_DAYS || new Set(rest).size !== rest.length || !rest.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) {
+    throw new ParseError(`rewards.rest: expected up to ${MAX_REST_DAYS} different weekdays, 0 (Sunday) to 6 (Saturday)`);
+  }
+  return { on: parse.bool(parse.field(h, "on", true), "rewards.on"), goal: parse.int(parse.field(h, "goal", 3), "rewards.goal", 1), sound: parse.bool(parse.field(h, "sound", false), "rewards.sound"), rest };
 }

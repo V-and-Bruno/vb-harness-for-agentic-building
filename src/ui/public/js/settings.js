@@ -278,17 +278,16 @@ async function helpTab() {
     list.replaceChildren(el("p", { class: ready ? "good" : "problem", text: ready ? "Everything is ready." : "Something needs fixing:" }),
       ...checks.map((c) => el("p", { class: c.ok ? "good" : "problem" }, icon(c.ok ? "check" : "x"), el("span", {}, el("strong", { text: `${c.area} ` }), c.detail, !c.ok && c.fix && el("span", { class: "note", text: ` ${c.fix}` })))));
   }, { primary: true });
+  const head = (title, text, ...actions) => el("div", { class: "setting" }, el("span", {}, el("strong", { text: title }), text && el("small", { text })), ...actions);
+  const keys = [[`${MOD}+K`, "Search chats and actions"], [`${MOD}+B`, "Show or hide the sidebar"], [`${alt}+N`, "New chat"], [`${alt}+M`, "Chat or Build"], [`${alt}+S`, "Settings"], ["/", "Go to the text box"], ["/compact", "Shorten a long chat"], ["/clear", "Empty the chat"]];
+  const steps = [["Pick a project", "Add one, or create a new one."], ["Say what you want", "It is split into small pieces."], ["The model builds", "In a separate copy. Only pieces that pass your project's checks are kept."], ["You decide", "Look at the changes, then add them to your project."]];
   return [
-    el("section", { class: "item" }, el("h3", { text: "Version" }),
-      el("p", {}, el("strong", { text: versionInfo || "VB Harness" })),
-      el("p", { class: "note", text: "Include this when reporting an issue so we know which version you are running." }),
-      el("div", { class: "row" }, versionInfo && button("Copy version info", (b) => copy(versionInfo, b), { icon: "copy" }), !REMOTE && checkUpdate),
-      updateBox),
-    !REMOTE && [el("h3", { text: "Is everything ready?" }), el("p", { text: "Looks for anything that would stop a build. Changes nothing." }), el("div", { class: "row" }, check), list],
-    el("h3", { text: "How it works" }), el("ol", {}, ["Add a project, or create a new one.", "Say what you want in Build. The work is split into small pieces.", "The model writes each piece in a separate copy. A piece is kept only if your project's checks pass.", "Look at the changes, edit them if you like, then add them to your project."].map((text) => el("li", { text }))),
-    el("p", {}, link("https://vb-harness.vandbruno.net/", "Read the guide")),
-    el("h3", { text: "Keys" }), el("table", {}, el("tbody", {}, [[`${MOD}+K`, "Search chats and actions"], [`${MOD}+B`, "Show or hide the sidebar"], [`${alt}+N`, "New chat"], [`${alt}+M`, "Chat or Build"], [`${alt}+S`, "Settings"], ["/", "Go to the text box"], ["/compact", "Shorten a long chat"], ["/clear", "Empty the chat"]].map(([key, what]) =>
-      el("tr", {}, el("td", {}, el("kbd", { text: key })), el("td", { text: what }))))),
+    !REMOTE && el("section", { class: "item help-check" }, head("Is everything ready?", "Looks for anything that would stop a build. Changes nothing.", check), list),
+    el("section", { class: "item" }, head("How it works", null, link("https://vb-harness.vandbruno.net/", "Read the guide")),
+      el("ol", { class: "steps" }, steps.map(([title, text]) => el("li", {}, el("strong", { text: title }), el("small", { text }))))),
+    !REMOTE && el("details", { class: "item" }, el("summary", {}, icon("right"), "Keyboard shortcuts"), el("table", {}, el("tbody", {}, keys.map(([key, what]) => el("tr", {}, el("td", {}, el("kbd", { text: key })), el("td", { text: what })))))),
+    el("section", { class: "item" }, head(app.state.version ? `VB Harness v${app.state.version}` : "VB Harness", "Copy the version when you report a problem.",
+      versionInfo && button("Copy", (b) => copy(versionInfo, b), { icon: "copy", "aria-label": "Copy version info" }), !REMOTE && checkUpdate), updateBox),
   ];
 }
 

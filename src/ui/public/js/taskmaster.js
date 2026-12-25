@@ -238,7 +238,7 @@ export function homeTasks() {
   return home;
 }
 
-const HOME_TASKS = 3;
+const HOME_TASKS = 4;
 let adding = null; // stays the same element, so what is typed in it stays too
 function drawHomeTasks() {
   if (!home?.isConnected && home?.childNodes.length > 0) return;
@@ -251,7 +251,7 @@ function drawHomeTasks() {
     el("button", { type: "button", class: "tasks-head", title: "Open Taskmaster", onclick: () => go("taskmaster") }, icon("checks"), el("strong", { text: "Taskmaster" }),
       el("span", { class: "note", text: open.length === 0 ? "Nothing to do" : `${open.length} to do` }), el("span", { class: "grow" }),
       asks + unread() > 0 ? el("span", { class: "count", text: asks > 0 ? `${asks} ${asks === 1 ? "needs" : "need"} your OK` : `${unread()} new` }) : next && el("span", { class: "note next" }, icon("bell"), `${next.title} · ${when(next.next)}`), icon("right")),
-    ...open.slice(0, HOME_TASKS).map((t) => {
+    ...open.slice(0, HOME_TASKS).map((t, i) => {
       const row = el("div", { class: "task" });
       const box = el("input", { type: "checkbox", "aria-label": `Done: ${t.words}`, onchange: () => {
         row.classList.add("completing");
@@ -267,6 +267,7 @@ function drawHomeTasks() {
         }), 360);
       } });
       row.append(box, el("button", { type: "button", class: "path", title: "Put it in the box below", text: t.words, onclick: () => go("build", t.words) }));
+      if (i === 0) row.append(button("Build it", () => go("build", t.words), { icon: "build" }));
       return row;
     }),
     adding]);

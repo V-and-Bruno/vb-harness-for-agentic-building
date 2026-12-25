@@ -3,7 +3,9 @@
 
 import { REMOTE, app, get, go, loadState, post } from "./api.js";
 import { alive, announce, button, choices, comeForward, el, icon, redraw } from "./dom.js";
-import { earned, isOn, loadProgress, POINTS } from "./progress.js";
+import { still } from "./collection.js";
+import { lookAtProject, loadDraft } from "./composer.js";
+import { earned, isOn, loadProgress, nextKey, nextStep, POINTS, recordNow, sentence } from "./progress.js";
 import { applyFix, preview } from "./projects.js";
 import { share, stamp } from "./stamp.js";
 
@@ -35,8 +37,9 @@ export function buildCard(runId, project, request) {
   if (card === undefined) {
     const part = (cls) => el("div", { class: cls });
     card = { runId, project, request, run: {}, events: [], seq: 0, source: null, lost: false, demo: project === DEMO, rows: {},
-      parts: { head: part("head row"), progress: el("div", { class: "progress" }, el("i")), tasks: part("tasks"), ask: part("ask"), results: part("results"), next: part("next"), earned: part("earned"), stamp: part("stamped"), more: el("details", { class: "more" }, el("summary", {}, icon("right"), "Details"), part("inside")) } };
+      parts: { head: part("head row"), progress: el("div", { class: "progress" }, el("i")), tasks: part("tasks"), page: part("page"), ask: part("ask"), results: part("results"), next: part("next"), earned: part("earned"), then: part("then"), stamp: part("stamped"), more: el("details", { class: "more" }, el("summary", {}, icon("right"), "Details"), part("inside")) } };
     card.node = el("section", { class: "build", "aria-label": "Build" }, Object.values(card.parts));
+    card.node.addEventListener("pointerdown", () => land(card)); // a click ends the show
     cards.set(runId, card);
     follow(card);
   }
@@ -103,8 +106,9 @@ function follow(card) {
     go("title");
     go("chats");
     card.fresh = before !== undefined && run.status === "done"; // the user sees it end: the stamp lands on it, once
-    if (before !== undefined && OVER.includes(run.status) && !card.demo) setTimeout(() => loadProgress({ celebrate: true }).then(() => { card.counted = true; draw(card); }), card.fresh ? 900 : 0);
-    if (card.fresh) setTimeout(() => { card.fresh = false; card.node.classList.remove("landing"); }, 2500);
+    if (card.fresh) card.node.style.setProperty("--lit", `${litMs(card)}ms`);
+    if (before !== undefined && OVER.includes(run.status) && !card.demo) setTimeout(() => loadProgress({ celebrate: true, finish: card.whole === true }).then(() => { Object.assign(card, { counted: true, record: card.whole ? recordNow() : null }); draw(card); }), card.fresh ? litMs(card) + 900 : 0);
+    if (card.fresh) setTimeout(() => land(card), litMs(card) + 2500);
     if (before !== undefined && (OVER.includes(run.status) || run.status === "waiting")) tell(card, run.status);
   });
   on("failed", ({ error }) => { card.run = { ...card.run, status: "failed", error }; });
@@ -115,6 +119,30 @@ function follow(card) {
     card.lost = !isOver(card);
     later();
   });
+}
+
+// The finish: the pieces light up one after the other, then the stamp lands and the page appears.
+const LIT = 110;
+const litMs = (card) => LIT * Math.min(10, card.run.tasks?.length ?? 0);
+function land(card) {
+  if (!card.fresh) return;
+  card.fresh = false;
+  card.node.classList.remove("landing");
+}
+
+/** Show the finish from its first piece, unless the user is reading something further up. */
+function bringUp(card) {
+  card.seen = true;
+  const view = document.getElementById("view");
+  if (view.scrollHeight - view.scrollTop - view.clientHeight > view.clientHeight) return;
+  setTimeout(() => card.node.scrollIntoView({ block: "start" }), 60); // after the chat has followed the card's new height
+}
+
+/** With no task waiting: ask the model what would fit next, in the box, for the user to send. */
+function suggestNext() {
+  lookAtProject();
+  loadDraft("Look at my project and suggest three small next steps. Say why each one helps.");
+  document.getElementById("input").focus();
 }
 
 // What the events say about each part, and about what the model wrote.
@@ -160,10 +188,11 @@ function draw(card) {
   parts.progress.firstChild.style.width = `${all.length === 0 ? 0 : Math.max(3, (100 * done) / all.length)}%`;
 
   // A row is drawn again only when it changes itself: its points pop in once, and its spinner turns on.
-  const rows = all.map((task) => {
+  const rows = all.map((task, i) => {
     const t = facts.tasks.get(task.id);
     const now = t?.state === "running" && running;
     const row = card.rows[task.id] ??= el("div", { class: "task" });
+    row.style.setProperty("--at", `${LIT * Math.min(10, i)}ms`);
     row.dataset.state = now ? "now" : t?.state === "running" ? "waiting" : t?.state ?? "waiting";
     const points = t?.state === "done" && !card.demo && isOn() && POINTS.part + (t.fixed ? 0 : POINTS.firstTry);
     redraw(row, [task.title, t?.state, t?.why, now, points], () => [
@@ -183,9 +212,13 @@ function draw(card) {
   redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.stopping, card.lost, running, all.length], () => next(card, { running, done, all, facts }));
   redraw(parts.more.lastChild, [card.seq, over, run.error], () => details(card, facts));
   const passed = status === "done" && all.length > 0 && done === all.length;
+  card.whole = passed;
   card.node.classList.toggle("landing", passed && card.fresh === true);
+  redraw(parts.page, [passed && run.page === true && !REMOTE], () => passed && run.page && !REMOTE && el("button", { type: "button", class: "reveal", title: "Preview the page", onclick: () => preview({ run: card.runId }) }, still(card.runId)));
   const clean = [...facts.tasks.values()].filter((t) => t.state === "done" && !t.fixed).length;
   redraw(parts.earned, [over, card.demo, isOn(), done, clean, passed, card.counted], () => over && !card.demo ? earned({ done, first: clean, complete: passed }) : null);
+  redraw(parts.then, [passed && card.counted, card === latest() && nextKey(), card.record], () => passed && card.counted && !card.demo && [el("p", { text: sentence({ done, clean, record: card.record }) ?? "" }), card === latest() && nextStep(suggestNext)]);
+  if (passed && card.fresh && !card.seen) bringUp(card);
   redraw(parts.stamp, [passed], () => passed && stamp(() => shareBuild(card, done)));
   parts.more.hidden = card.events.length === 0;
   if (running) setTimeout(() => card.node.isConnected && !isOver(card) && draw(card), 15_000);
