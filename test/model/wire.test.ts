@@ -65,14 +65,17 @@ const sse = (payload: unknown): string => `data: ${typeof payload === "string" ?
 const delta = (d: unknown, finish?: string): string => sse({ choices: [{ delta: d, ...(finish ? { finish_reason: finish } : {}) }] });
 const HEAD = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
 
-async function stream(chunks: (string | Buffer)[], signal?: AbortSignal): Promise<{ result: StreamResult; pieces: Piece[] }> {
+async function stream(chunks: (string | Buffer)[], signal?: AbortSignal, seen: () => void = () => {}): Promise<{ result: StreamResult; pieces: Piece[] }> {
   const pieces: Piece[] = [];
   let result: StreamResult | undefined;
   await withTcp((s) => s.once("data", () => {
     chunks.forEach((c, i) => setTimeout(() => (c === "wait" ? undefined : s.write(c)), i * 15));
     if (!chunks.includes("wait")) setTimeout(() => s.end(), chunks.length * 15);
   }), async (url) => {
-    result = await new Stream({}).call({ profile: profile(url), model: "m", messages: [], maxTokens: 50, signal, onPiece: (p) => pieces.push(p) });
+    result = await new Stream({}).call({ profile: profile(url), model: "m", messages: [], maxTokens: 50, signal, onPiece: (p) => {
+      pieces.push(p);
+      seen();
+    } });
   });
   assert.ok(result);
   return { result, pieces };
@@ -104,8 +107,7 @@ test("stream: reasoning in its own field, tool calls without an index, and argum
 
 test("stream: Stop ends it at once with what has arrived", async () => {
   const controller = new AbortController();
-  setTimeout(() => controller.abort(), 200);
-  const { result, pieces } = await stream([HEAD, delta({ content: "so far" }), "wait"], controller.signal);
+  const { result, pieces } = await stream([HEAD, delta({ content: "so far" }), "wait"], controller.signal, () => controller.abort());
   assert.deepEqual([result.finish, pieces.map((p) => p.text)], ["stopped", ["so far"]]);
 });
 
