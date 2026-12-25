@@ -27,7 +27,7 @@ import { MODES, SECOND_PROFILE, SECOND_ROLES, currentMode, primaryProfile, secon
 import * as parse from "../parse.ts";
 import { type Json, isObject } from "../parse.ts";
 import type { Pipeline } from "../pipeline.ts";
-import { type Fix, SELF_UPDATE_FIX, fixCommand, fixView, runFix, setupFixes } from "../project-setup.ts";
+import { type Fix, fixCommand, fixView, runFix, setupFixes } from "../project-setup.ts";
 import { CHECKS_FIX, type ProjectPlan, Projects, isPlainSite, pickFolder } from "../projects.ts";
 import { ProgressBook } from "../progress.ts";
 import { actionArgv, lmStudioModels, runAction } from "../providers/actions.ts";
@@ -55,6 +55,7 @@ import { Conversation, checkImages } from "./conversation.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
+import { RELEASE_API, updateView } from "./update.ts";
 import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
 import { Previews } from "./previews.ts";
 import { PUBLIC_DIR, page } from "./server.ts";
@@ -62,6 +63,8 @@ import { PUBLIC_DIR, page } from "./server.ts";
 const SCRIPT = "text/javascript; charset=utf-8";
 // What other sessions start to reach Taskmaster.
 const PROGRAM = slash(fileURLToPath(new URL("../cli/main.ts", import.meta.url)));
+/** The folder VB Harness runs from. */
+const INSTALLED = fileURLToPath(new URL("../..", import.meta.url)).replace(/[\\/]$/, "");
 const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json", txt: "text/plain; charset=utf-8" };
 const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|png|webmanifest|txt)$/;
 const MODEL_ID = /^[\w.:/@-]{1,200}$/;
@@ -124,7 +127,6 @@ export class App {
     ["GET", /^\/theme\.css$/, () => textReply(lookCss(loadLook(this.#home)), TYPES["css"])],
     ["GET", /^\/api\/state$/, async (r) => jsonReply(await this.#state(r.remote))],
     ["GET", /^\/api\/update$/, async (r) => jsonReply(r.remote ? { current: VERSION, latest: null, available: false } : await this.#updateCheck(r.query["refresh"] === "1"))],
-    ["POST", /^\/api\/update$/, async (r) => (r.remote ? errorReply(403, "updates can only be run on this computer") : jsonReply(await this.#runUpdate()))],
     ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
     ["GET", /^\/api\/context$/, async (r) => jsonReply(await this.#usage(r.query))],
     ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#loaded?.conversation.abilities(this.#modelChoice(r.query)) ?? { images: false, tools: false })],
@@ -852,31 +854,11 @@ export class App {
   async #updateCheck(refresh = false): Promise<Json> {
     const now = Date.now();
     if (!refresh && this.#updateCache !== null && now - this.#updateCache.at < this.#updateCache.ttl) return this.#updateCache.result;
-    const url = "https://github.com/V-and-Bruno/vb-harness-for-agentic-building/releases/latest";
-    const miss = (): Json => {
-      const result: Json = { current: VERSION, latest: null, available: false, url };
-      this.#updateCache = { at: now, ttl: 15 * 60 * 1000, result };
-      return result;
-    };
-    try {
-      const res = await this.#http.get("https://api.github.com/repos/V-and-Bruno/vb-harness-for-agentic-building/releases/latest", {
-        headers: { Accept: "application/vnd.github+json", "User-Agent": `vb-harness/${VERSION}` }, timeoutSec: 5,
-      });
-      if (!isOk(res) || !isObject(res.json) || typeof res.json["tag_name"] !== "string") return miss();
-      const latest = res.json["tag_name"].replace(/^v/i, "").trim();
-      const page = typeof res.json["html_url"] === "string" && /^https:\/\/github\.com\//.test(res.json["html_url"]) ? res.json["html_url"] : url;
-      const result: Json = { current: VERSION, latest, available: isNewer(latest, VERSION), url: page };
-      this.#updateCache = { at: now, ttl: 6 * 60 * 60 * 1000, result };
-      return result;
-    } catch {
-      return miss();
-    }
-  }
-
-  async #runUpdate(): Promise<Json> {
-    const result = await runFix(SELF_UPDATE_FIX, this.#home, gateEnv(this.#o.env));
-    if (result.ok) this.#updateCache = null;
-    return { ...result, command: fixCommand(SELF_UPDATE_FIX) };
+    const release = await this.#http.get(RELEASE_API, { headers: { Accept: "application/vnd.github+json", "User-Agent": `vb-harness/${VERSION}` }, timeoutSec: 5 })
+      .then((res) => (isOk(res) ? res.json : null), () => null);
+    const result = updateView(release, VERSION, INSTALLED);
+    this.#updateCache = { at: now, ttl: result["latest"] === null ? 15 * 60 * 1000 : 6 * 60 * 60 * 1000, result };
+    return result;
   }
 
   #ready(): Loaded {
@@ -886,17 +868,6 @@ export class App {
 }
 
 function modeList(): Json[] { return [...MODES].map(([id, { label, text }]) => ({ id, label, text })); }
-
-function isNewer(latest: string, current: string): boolean {
-  const parts = (v: string): number[] | null => {
-    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v.trim());
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-  };
-  const [a, b] = [parts(latest), parts(current)];
-  if (a === null || b === null) return false;
-  for (let i = 0; i < 3; i += 1) if (a[i]! !== b[i]!) return a[i]! > b[i]!;
-  return false;
-}
 
 function askFirst(plan: ProjectPlan, note: string | null = null): Reply { return jsonReply({ confirm: { ...plan, ...(note === null ? {} : { note }) } }, 409); }
 

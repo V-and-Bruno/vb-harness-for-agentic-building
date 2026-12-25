@@ -234,6 +234,10 @@ The folder that holds `config.json` is the harness's **home**: `chats/`, `runs/`
 and `workspaces/` are created next to it. All of them are git-ignored. By default it is the folder you start the
 harness in, so start it in the same one each time, or name it with `--config`.
 
+**Getting a newer version.** Close VB Harness, [download it](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/releases/latest),
+unzip it and copy everything inside the new folder into your old one, choosing **Replace**. Chats, projects and settings
+stay. If you cloned it with Git, run `git pull` instead. The app tells you when there is a newer version.
+
 **Coming from a Ruby version (0.x)?** Pull the new version and run `npm start` in the same folder. The config, chats,
 projects and finished runs are read as before. A run that was still going when you updated asks for `--accept-changes`
 before it continues. You can uninstall Ruby if nothing else needs it.
