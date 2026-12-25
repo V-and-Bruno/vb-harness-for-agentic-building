@@ -107,6 +107,18 @@ test("I4: a reminder's model can only write in its chat and ask for page changes
   assert.match(bench, /reading: null, mcp: \[\], helpers: \[\], skills: \{ store: null, on: \[\] \}/);
 });
 
+test("I4: only a model the user ticked changes Taskmaster by itself, and what it read there goes nowhere else", () => {
+  const files = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts") && /\bTrustList\b/.test(read(f)));
+  assert.deepEqual(files.sort(), ["src/trust.ts", "src/ui/app.ts"]);
+  const app = read("src/ui/app.ts");
+  assert.equal(app.split("this.#trust.set(").length, 2, "one way to trust: the app's page");
+  assert.equal(app.split("this.#notepad.accept(").length, 2, "one way to accept: a reply of a trusted model");
+  assert.match(read("src/ui/conversation.ts"), /const trusted = !remote && /);
+  const bench = read("src/ui/workbench.ts");
+  assert.match(bench, /if \(this\.#sawPage && !helper\.trusted\) return/);
+  assert.match(bench, /if \(this\.#sawPage\) return[^\n]*tool server/);
+});
+
 test("I4: the only clone is a shallow https clone into projects/", () => {
   const url = "https://example.com/r.git";
   assert.ok(gitAllowed(["clone", "--depth", "1", "--", "https://example.com/owner/repo.git", "projects/repo"]));

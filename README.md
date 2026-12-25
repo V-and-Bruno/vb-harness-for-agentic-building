@@ -13,6 +13,8 @@ unzip it and double-click **Start VB Harness**. It asks before it installs anyth
 - **Checked, not trusted.** A change is kept only when your type check, lint, build and tests pass.
 - **Your project is safe.** The work happens on a separate branch. Nothing changes until you keep it.
 - **Any model.** Small local models are what it is built for.
+- **[VBH Taskmaster](#taskmaster-a-notepad-you-and-your-ai-sessions-share).** One page for what needs doing, shared by you, your
+  reminders and your AI sessions. It is on the start screen, next to your progress.
 
 [Documentation](https://vb-harness.vandbruno.net) · early development, so expect rough edges.
 
@@ -138,7 +140,15 @@ build would not start, each with what to do, without changing anything or asking
 
 ## How it works
 
-![How a run works: a request is planned into small tasks; each task is gathered, implemented as exact edits, applied, checked by your gates with fix rounds, reviewed and committed; then integration gates, a final review and a report. Model steps have a coloured edge, steps decided by code a green tick.](docs/media/how-it-works.svg)
+![How a run works: you ask, the AI plans small parts, then builds one part at a time while your tests check it. A part that fails is tried again. At the end you decide whether to keep it.](docs/media/how-it-works.svg)
+
+### What keeps your project safe
+
+![The AI proposes, code decides. The plan is checked first. Only exact edits are accepted. Your own checks decide when a part is done. A bug needs proof: a failing test. All checks run again at the end. Your project stays as it is until you say yes.](docs/media/what-keeps-you-safe.svg)
+
+The [safety model](#safety-model) has every rule behind this.
+
+### Step by step
 
 1. **Intake.** The harness checks your repository is clean, creates a git worktree on a new branch
    `harness/<runId>`, detects the stack, and runs your checks once to record a **baseline**. Anything already
@@ -229,7 +239,7 @@ the text box. The first time, it asks you to choose a model.
 
 [![Video: the welcome screen, one click on Start, then the demo build running to the end (sample data)](docs/media/first-run-preview.webp)](docs/media/first-run.mp4)
 
-![The start page: "What should we build?", your progress, and the text box with Chat and Build, and the model](docs/media/app-home.png)
+![The start page: "What should we build?", your progress, your next tasks from Taskmaster, and the text box with Chat and Build, and the model](docs/media/app-home.png)
 
 **The screen has three parts.** On the left, your chats, with a mark on
 one that is building, waits for you or stopped (Ctrl+B hides this part). In
@@ -365,18 +375,42 @@ folder: all were refused. Older ones ignore the limits, so the harness does not 
 
 ## Taskmaster: a notepad you and your AI sessions share
 
-**Taskmaster** in the sidebar is one page for what needs doing. Write on it as in any notepad; it saves itself. The buttons
+**VBH Taskmaster** is one page for what needs doing. Open it from the sidebar. Write on it as in any notepad; it saves itself. The buttons
 at the top make headings, bold and italic text, tickets to tick off, bullets and numbers. Typing `# `, `- `, `1. ` or
 `[] ` at the start of a line does the same.
 
 <img src="docs/media/taskmaster.png" alt="Taskmaster: requests of two other sessions with Approve and Decline, above the page they want to change" width="760">
 
+**On the start screen** you see your next three tasks, below your progress. Tick one off, add one, or click one to put it in the
+text box, ready to build. Your next reminder and the requests that wait for you show there too.
+
 Other AI sessions can use the same page. Click **Share**, then **Copy invitation**, and paste it into the other
 session. It can then read your page and ask for changes.
 
-**Nothing changes until you approve it.** Each request waits above the page, with who asks, why, and the exact lines that
+**Others change nothing until you approve it.** Each request waits above the page, with who asks, why, and the exact lines that
 would go and come. A number in the sidebar says how many wait. There is no command that approves: only the app does, on the
 computer itself.
+
+### Auto-accept for models you trust
+
+Tired of approving? Click **Auto-accept** and tick who you trust: a provider with all its models, or only some of them. Nobody is
+ticked at first.
+
+<img src="docs/media/taskmaster-trust.png" alt="Auto-accept changes: one tick for my models on this computer, one for an online model" width="760">
+
+- **What a trusted model may do.** It changes the page without asking, in its reminders and in any chat. Tell it "I called the
+  supplier, and add the oven repair", and your list is up to date. It reads the page only when it needs it.
+- **You can undo every change.** The page shows what was changed and by whom, with **Undo** next to each. That works until the same lines are changed again. The last 30 changes are kept
+  until you click **Got it**.
+- **Small models miss things.** In our try a 4B model did 9 of 10 such requests in full and overlooked one tick. Models that cannot call
+  tools do worse, and one took out the wrong line. Look at the changes now and then.
+- **Online models need a second yes,** because your page is sent to them. A tick for a provider on your computer does not cover the
+  online models it offers. If a provider's address changes, its tick no longer counts.
+- **It stays with that model.** In a reply that read your page, it cannot ask a model you did not tick, or use a tool server.
+- **Other sessions always ask.** Anyone could claim a trusted name there, so requests that come through **Share** wait for you.
+- **Only for this page.** Code is still checked and kept by you, whoever you trust here.
+
+Messages from a paired phone never use the page.
 
 ### Reminders
 
@@ -390,8 +424,8 @@ report on Friday at 16:00. Give it a name, say what it should write, and pick th
   must be running for a reminder to come on time.
 - **You choose the model, and it stays that one.** When it is not running, the chat says so and nothing is sent anywhere
   else. An online model is marked as such before you save, in the list and in the chat, because your whole page is sent to it.
-- **It can only write and ask.** It has your page, that chat, and a way to ask for a change, which you approve like any other. It
-  cannot run commands, open files or send messages. Assistants that can run commands by themselves cannot be chosen: of the
+- **It can only write and ask.** It has your page, that chat, and a way to ask for a change, which you approve unless you trust the
+  model. It cannot run commands, open files or send messages. Assistants that can run commands by themselves cannot be chosen: of the
   built-in ones, Claude and OpenCode can.
 
 The **…** menu has **Run now**, **Edit**, **Pause** and **Delete**. Times are your computer's own. A reminder's chat opens only on
@@ -399,7 +433,7 @@ this computer, not on a paired phone.
 
 ### What the approval covers
 
-“Nothing changes until you approve it” holds for what the harness offers. A program that may edit any file on your computer
+That only you and the models you ticked change the page holds for what the harness offers. A program that may edit any file on your computer
 could also edit the page's file in the harness's `taskmaster/` folder, so give such rights only to sessions you trust.
 
 ## Skills, tool servers and long chats

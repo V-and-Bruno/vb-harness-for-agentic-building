@@ -9,6 +9,7 @@ import { $, alive, announce, button, copyButton, el, icon, menu, problem, workin
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
 import { homeProgress } from "./progress.js";
+import { homeTasks } from "./taskmaster.js";
 import { whatRuns } from "./settings.js";
 
 // The conversation, and the first page of the app. What a model writes goes through markdown(), which only makes text.
@@ -58,15 +59,24 @@ function message(m, before, isLast) {
   if (m.role === "build") return buildCard(m.runId, m.project, before?.content).node;
   if (m.reminder) return el("p", { class: "remark", title: m.content }, icon("bell"), ` ${when(m.reminder.slot)}${m.reminder.missed ? ", missed while the app was closed" : ""}`);
   if (m.role === "note") return el("div", { class: "remark" }, el("p", { text: m.content }), app.chat.reminder && isLast && m.content.startsWith("This was not written") && button("Try again", () => runNow(app.chat.reminder)));
-  const asks = m.read?.filter((s) => s.tool === "page" && s.ok) ?? [];
-  const read = m.read?.filter((s) => s.tool !== "page") ?? [];
+  const read = m.read?.filter((s) => !s.tool.startsWith("page")) ?? [];
   if (m.role === "user") {
     return el("div", { class: "msg user" }, m.content && said(m.content), m.images?.length > 0 && el("div", { class: "row" }, m.images.map((src, i) => el("img", { src, alt: `Picture ${i + 1}` }))),
       m.files?.length > 0 && el("div", { class: "row" }, m.files.map((f) => el("span", { class: "chip" }, icon("file"), f.name))), m.reads && el("p", { class: "note", text: `Could look at ${m.reads}` }));
   }
   return el("div", { class: "msg" }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, read.length > 0 && lookups(read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
     m.finish === "length" && el("p", { class: "note", text: "The answer was cut off: the model reached its limit." }),
-    asks.length > 0 && el("div", { class: "row wants" }, icon("question"), el("span", { class: "grow", text: `Asks to change your page (${asks.length})` }), button("Look at it", () => go("taskmaster"))), after(m.content, isLast));
+    pageRows(m.read), after(m.content, isLast));
+}
+
+/** What a reply did with the Taskmaster page. */
+function pageRows(steps = []) {
+  const row = (tool, sign, text) => {
+    const n = steps.filter((s) => s.tool === tool && s.ok).length;
+    return n > 0 && el("div", { class: "row wants" }, icon(sign), el("span", { class: "grow", text: `${text} (${n})` }), button("Look at it", () => go("taskmaster")));
+  };
+  const failed = steps.some((s) => s.tool === "page" && !s.ok) && !steps.some((s) => s.tool.startsWith("page") && s.tool !== "page-read" && s.ok);
+  return [failed && el("p", { class: "remark", text: "Your Taskmaster page was not changed: the request did not fit it." }), row("page", "question", "Asks to change your page"), row("page-changed", "done", "Changed your Taskmaster page")].filter(Boolean);
 }
 
 // What the user wrote, as they wrote it; a long text is folded.
@@ -161,7 +171,10 @@ export function streamReply(id, chat, again) {
     wait.remove();
     thought.add(d.text);
   });
+  const steps = [];
   on("read", (d) => {
+    steps.push(d);
+    if (d.tool.startsWith("page")) return;
     if (looked === null) node.insertBefore((looked = lookups()).node, body);
     looked.add(d);
   });
@@ -174,7 +187,7 @@ export function streamReply(id, chat, again) {
   on("done", (d) => {
     thought?.done(d.thinkingMs);
     paint();
-    node.append(...[after(text, true)].filter(Boolean));
+    node.append(...pageRows(steps), ...[after(text, true)].filter(Boolean));
     announce("The reply is finished.");
     void end().then(guessNext);
   });
@@ -198,7 +211,7 @@ export function drawHome() {
   $("starters").replaceChildren(...starters());
 }
 
-const ready = () => el("div", { class: "home" }, el("h2", { text: "What should we build?" }), homeProgress());
+const ready = () => el("div", { class: "home" }, el("h2", { text: "What should we build?" }), homeProgress(), homeTasks());
 
 function starters() {
   const card = (sign, text, action, title = null) => {
