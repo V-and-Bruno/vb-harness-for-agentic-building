@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import type { Config } from "../config.ts";
 import { PathError } from "../errors.ts";
 import { isFile, join } from "../fsx.ts";
+import type { FigmaTools } from "../figma/tools.ts";
 import { type Comparison, type Results, compareGate, isOkComparison } from "../gates/baseline.ts";
 import type { Diagnostic, Gate, Stack } from "../gates/gate.ts";
 import type { GateResult, Runner } from "../gates/runner.ts";
@@ -43,6 +44,8 @@ export interface TaskContext {
   /** the context map of the worktree, scanned again before each gather */
   map: RepoMap | null;
   summarizer: Summarizer | null;
+  /** the designs the user linked to */
+  figma?: FigmaTools | null | undefined;
 }
 
 export interface TaskOptions {
@@ -88,6 +91,7 @@ export class Attempt {
   pendingEdits: Edit[] = [];
   readonly #seeded: Map<string, Buffer>;
   #askedForChanges = false;
+  #startedAt: string | null = null;
 
   constructor(ctx: TaskContext, task: Task, { done = [], reserved = new Map(), seeded = [] }: TaskOptions) {
     this.ctx = ctx;
@@ -215,8 +219,19 @@ export class Attempt {
 
   // --- a task that changed nothing ---
 
+  /** Remember the last commit: a framework's own tool may save its work with git, and that is a change of the task too. */
+  async started(): Promise<void> { this.#startedAt = await this.ctx.worktree.head(); }
+
+  /** @returns the current commit when a framework's own tool committed past the task's starting point, or null */
+  async movedHead(): Promise<string | null> {
+    if (this.#startedAt === null) return null;
+    const head = await this.ctx.worktree.head();
+    return head === this.#startedAt ? null : head;
+  }
+
   /** @returns whether the worktree differs from the last commit, apart from seeded files left as they were */
   async hasChanges(): Promise<boolean> {
+    if ((await this.movedHead()) !== null) return true;
     return (await this.ctx.worktree.changedFiles()).some((rel) => {
       const seeded = this.#seeded.get(normalizedOrNull(rel) ?? rel);
       return seeded === undefined || this.read(rel)?.equals(seeded) !== true;

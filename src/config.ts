@@ -7,6 +7,7 @@ import { type AgentSettings, parseAgentSettings } from "./agent/settings.ts";
 import { ParseError, codeOf, messageOf } from "./errors.ts";
 import { type ChatSettings, type McpServer, type RewardSettings, parseChatSettings, parseMcpServer, parseRewards } from "./extras.ts";
 import { type Stack, parseStack, stackDetected, stackIsForProject } from "./gates/gate.ts";
+import { withScoot } from "./scoot/stack.ts";
 import { ENV_NAME, type Profile, type Role, checkProfileName, parseProfile, parseRoles } from "./model/profiles.ts";
 import * as parse from "./parse.ts";
 import type { Json } from "./parse.ts";
@@ -120,7 +121,7 @@ export function parseConfig(raw: unknown, env: EnvLike = {}): Config {
     roles: parseRoles(h["roles"], [...profiles.keys()]),
     limits: Object.fromEntries(Object.entries(LIMIT_DEFAULTS).map(([k, d]) => [k, parse.int(get(k, d), k, 1)])) as unknown as Limits,
     stack: parse.str(get("stack", "auto"), "stack"),
-    stacks: parse.mapOf(get("stacks", {}), "stacks", parseStack),
+    stacks: withScoot(parse.mapOf(get("stacks", {}), "stacks", parseStack)),
     gateEnvAllow: [...parse.strings(get("gateEnvAllow", []), "gateEnvAllow")],
     dryRun: parse.bool(get("dryRun", false), "dryRun"),
     projects: parseProjects(get("projects", [])),

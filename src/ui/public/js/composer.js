@@ -7,7 +7,7 @@ import { $, button, el, icon, menu, remember, remembered } from "./dom.js";
 import { limitBars } from "./limits.js";
 import { dropGuess, guess, hasGuess, takeGuess } from "./suggest.js";
 import { MAX_FILES, MAX_PICTURES, readDocument, shrink } from "./files.js";
-import { addProject, applyFix, preview } from "./projects.js";
+import { addProject, applyFix, makeWebsite, preview } from "./projects.js";
 import { agrees } from "./reminders.js";
 
 // The box the user writes in: chat or build, for which project, and what is attached.
@@ -66,7 +66,7 @@ function pick(id, sign, text, { bad = false, title = null } = {}) {
   $(id).classList.toggle("bad", bad);
   $(id).title = title ?? "";
 }
-const shortName = (name) => name.split("/").at(-1);
+const shortName = (name) => name.split("/").at(-1).replace(/\.gguf$/i, "");
 /** The assistant behind a model of the list, or null for a model server. */
 const assistantOf = (m) => app.state.assistants?.find((a) => a.profile === m?.profile) ?? null;
 /** What the user calls a model: an assistant with its model, or a model's own name. */
@@ -93,13 +93,13 @@ export function sync() {
   pick("care", "care", efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
   $("model").hidden = models.length === 0;
   if (m) pick("model", assistantOf(m) ? "people" : "chip", nameOf(m), { bad: Boolean(m.error), title: m.error ? "This model is not running" : m.label });
-  input().placeholder = reminding ? "Reply" : building ? "Describe what to build" : "Ask anything, or plan what to build";
+  input().placeholder = reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
   input().style.height = "auto";
   input().style.height = `${Math.min(input().scrollHeight, 260)}px`;
-  $("send").title = building ? "Start building" : "Send";
-  $("send").hidden = live !== null;
-  $("stop").hidden = live === null;
   const empty = input().value.trim() === "" && (building || pictures.length + documents.length === 0);
+  $("send").title = live !== null ? "Steer (stop current reply and send)" : building ? "Start building" : "Send";
+  $("send").hidden = live !== null && empty;
+  $("stop").hidden = live === null;
   $("send").disabled = !configured || empty || sending || (building && (p === null ? REMOTE || lacks("git") : p.error !== null));
   $("attached").hidden = pictures.length + documents.length === 0;
   $("attached").replaceChildren(...pictures.map((src, i) => chip(el("img", { src, alt: `Picture ${i + 1}` }), () => pictures.splice(i, 1))),
@@ -120,10 +120,18 @@ const sentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}${/[.!?]$/.t
 const lacks = (tool) => app.state.missing?.includes(tool) === true;
 const needs = (text, label, href) => [el("span", { class: "needs", text: `${text} Restart VB Harness after installing it.` }), !REMOTE && el("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", text: label })];
 
+/** A request for a new website of the kind VB Scoot makes: not one with bookings or payments. */
+const wantsWebsite = (text) => /\b(?:web ?sites?|web ?pages?|landing ?pages?|home ?pages?|(?:one-?|single )?page for|site for|portfolio)\b/i.test(text) && !/\b(?:bookings?|payments?|checkout|web ?shop|online (?:shop|store))\b/i.test(text);
+
+/** @returns a project's name, from what the user asked for */
+function nameFrom(text) {
+  const small = new Set(["website", "site", "web", "page", "landing", "homepage", "opening", "hours", "new", "a", "an", "the", "me", "my", "i", "please", "make", "create", "build", "add", "want", "for", "with", "to", "of", "and", "that", "can", "you"]);
+  return (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !small.has(w)).slice(0, 3).join("-").slice(0, 40) || "my-project";
+}
+
 /** Make the project a first build goes into, named after what the user asked for. */
 async function newProject(text) {
-  const small = new Set(["a", "an", "the", "me", "my", "i", "please", "make", "create", "build", "add", "want", "for", "with", "to", "of", "and", "that", "can", "you"]);
-  const base = (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !small.has(w)).slice(0, 3).join("-").slice(0, 40) || "my-project";
+  const base = nameFrom(text);
   for (let n = 1; ; n += 1) {
     try {
       const made = await post("/api/projects/create", { name: n === 1 ? base : `${base}-${n}`, template: "blank", confirm: true });
@@ -145,6 +153,7 @@ function hint(building, p) {
   if (pictures.length + documents.length > 0) return "Pictures and files work in Chat. Ask there for a description, then build from it.";
   if (p === null && REMOTE) return "Add a project on the computer first.";
   if (lacks("git")) return needs("Building needs Git, which is free.", "Get Git", "https://git-scm.com/downloads");
+  if (p === null && !lacks("npm") && wantsWebsite(input().value)) return ["For a website, VB Scoot works best.", button("Use VB Scoot", () => makeWebsite(nameFrom(input().value)), { primary: true })];
   if (p === null) return ["It goes into a new project.", button("Use a folder I have", () => addProject(), { quiet: true })];
   if (p.error !== null) return [el("span", { class: "needs", text: `${sentence(p.error)} ` }), ...(REMOTE ? [] : p.fixes.map((f) => button(f.label, () => applyFix("/api/projects/fix", { name: p.name, fix: f.id }, () => sync()), { title: f.command })))];
   if (lacks("npm")) return needs("Checks need Node.js, which is free.", "Get Node.js", "https://nodejs.org/en/download");
@@ -184,15 +193,21 @@ function pickProject() {
 }
 
 function pickCare() {
-  menu($("care"), [{ heading: "How careful" }, ...app.state.efforts.map((m) => ({ label: m.label, detail: `${m.text[0].toUpperCase()}${m.text.slice(1)}`, checked: m.id === app.state.mode, action: async () => {
-    try {
-      await post("/api/settings", { mode: m.id });
-      app.state.mode = m.id;
-      say(null);
-    } catch (e) {
-      say(e.message, true);
-    }
-  } }))]);
+  const rec = assistantOf(model())?.recommendedMode ?? null;
+  menu($("care"), [{ heading: "How careful" }, ...app.state.efforts.map((m) => ({
+    label: m.id === rec ? `${m.label} (Recommended)` : m.label,
+    detail: `${m.text[0].toUpperCase()}${m.text.slice(1)}`,
+    checked: m.id === app.state.mode,
+    action: async () => {
+      try {
+        await post("/api/settings", { mode: m.id });
+        app.state.mode = m.id;
+        say(null);
+      } catch (e) {
+        say(e.message, true);
+      }
+    },
+  }))]);
 }
 
 /** Go on with another model. In a chat it takes over the whole conversation. */
@@ -224,7 +239,14 @@ export function others() {
 
 export function pickModel(anchor = $("model")) {
   const now = model();
-  const row = (m) => ({ label: nameOf(m), detail: m.error ? (assistantOf(m) ? "not installed" : "not running") : assistantOf(m) ? null : m.profile, icon: assistantOf(m) ? "people" : "chip", checked: m === now, action: () => handOver(m) });
+  const detailOf = (m) => {
+    const a = assistantOf(m);
+    if (m.error) return a ? "not installed" : "not running";
+    if (!a) return m.profile;
+    if (m.model === "default") return "plan default";
+    return a.models.some((x) => x.id === m.model) ? `alias: ${m.model}` : m.model;
+  };
+  const row = (m) => ({ label: nameOf(m), detail: detailOf(m), icon: assistantOf(m) ? "people" : "chip", checked: m === now, action: () => handOver(m) });
   const [mine, theirs] = [app.state.models.filter((m) => assistantOf(m) === null), app.state.assistants ?? []];
   const talking = app.chat?.messages.some((m) => m.role === "assistant");
   menu(anchor, [mine.length > 0 && { heading: talking ? "Hand this chat over to" : "Your models" }, ...mine.map(row),
@@ -233,8 +255,10 @@ export function pickModel(anchor = $("model")) {
 }
 
 export async function send() {
-  if ($("send").disabled || !$("stop").hidden) return;
+  if ($("send").disabled) return;
   dropGuess();
+  const live = streamOf(app.chat);
+  if (live !== null) await stop(true);
   const text = input().value;
   const command = /^\/(compact|clear)$/.exec(text.trim())?.[1];
   if (command && app.chat) {
@@ -285,9 +309,12 @@ async function show(chat, sent, body) {
   go("chats");
 }
 
-export async function stop() {
+export async function stop(immediate = false) {
   const live = streamOf(app.chat);
-  if (live) await post(`/api/streams/${live.id}/stop`);
+  if (!live) return;
+  const res = await post(`/api/streams/${live.id}/stop`).catch(() => ({ stopped: false }));
+  if (immediate || !res?.stopped) live.cancel?.();
+  else setTimeout(() => { if (streamOf(app.chat)?.id === live.id) live.cancel?.(); }, 1200);
 }
 
 export function loadDraft(text = remembered(draftKey())) {

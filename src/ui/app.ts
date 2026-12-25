@@ -13,10 +13,11 @@ import { type Env, envLookup, resolveExecutable } from "../exec.ts";
 import { absolute, dirname, isDir, isFile, join, realpath, slash } from "../fsx.ts";
 import { gateEnv } from "../gates/env.ts";
 import type { Stack } from "../gates/gate.ts";
+import { Runner } from "../gates/runner.ts";
 import { reattach } from "../intake.ts";
 import { McpClient } from "../mcp.ts";
 import { AnyStream, Gateway } from "../model/gateway.ts";
-import { Http, type HttpLike } from "../model/http.ts";
+import { Http, type HttpLike, isOk } from "../model/http.ts";
 import { placeOf } from "../model/place.ts";
 import type { Profile } from "../model/profiles.ts";
 import { Probe, describeCapabilities } from "../model/probe.ts";
@@ -38,10 +39,13 @@ import { Git } from "../repo/git.ts";
 import { mirror } from "../repo/mirror.ts";
 import { isProtected } from "../repo/paths.ts";
 import { topLevel } from "../repo/worktree.ts";
+import { isScoot } from "../scoot/stack.ts";
+import { ScootTools } from "../scoot/tools.ts";
 import { Skills, skillStates } from "../skills.ts";
 import { Notepad, NotepadDesk } from "../taskmaster.ts";
-import { TrustList } from "../trust.ts";
+import { type Trusted, TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
+import { VERSION } from "../version.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
 import { Builds } from "./builds.ts";
@@ -51,6 +55,7 @@ import { Conversation, checkImages } from "./conversation.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
+import { RELEASE_API, updateView } from "./update.ts";
 import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
 import { Previews } from "./previews.ts";
 import { PUBLIC_DIR, page } from "./server.ts";
@@ -58,6 +63,8 @@ import { PUBLIC_DIR, page } from "./server.ts";
 const SCRIPT = "text/javascript; charset=utf-8";
 // What other sessions start to reach Taskmaster.
 const PROGRAM = slash(fileURLToPath(new URL("../cli/main.ts", import.meta.url)));
+/** The folder VB Harness runs from. */
+const INSTALLED = fileURLToPath(new URL("../..", import.meta.url)).replace(/[\\/]$/, "");
 const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json", txt: "text/plain; charset=utf-8" };
 const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|png|webmanifest|txt)$/;
 const MODEL_ID = /^[\w.:/@-]{1,200}$/;
@@ -113,11 +120,13 @@ export class App {
   #loaded: Loaded | null = null;
   /** the last model check: probing, done or error */
   #probing: Json | null = null;
+  #updateCache: { at: number; ttl: number; result: Json } | null = null;
 
   readonly #routes: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
     ["GET", /^\/$/, () => this.#index()],
     ["GET", /^\/theme\.css$/, () => textReply(lookCss(loadLook(this.#home)), TYPES["css"])],
     ["GET", /^\/api\/state$/, async (r) => jsonReply(await this.#state(r.remote))],
+    ["GET", /^\/api\/update$/, async (r) => jsonReply(r.remote ? { current: VERSION, latest: null, available: false } : await this.#updateCheck(r.query["refresh"] === "1"))],
     ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
     ["GET", /^\/api\/context$/, async (r) => jsonReply(await this.#usage(r.query))],
     ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#loaded?.conversation.abilities(this.#modelChoice(r.query)) ?? { images: false, tools: false })],
@@ -170,7 +179,7 @@ export class App {
     ["GET", /^\/api\/connections$/, () => jsonReply(this.#connections())],
     ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
     ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
-    ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), changes: this.#notepad.changes(), trusted: this.#trust.list(this.#loaded?.config.profiles ?? new Map()), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
+    ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), changes: this.#notepad.changes(), trusted: this.#trust.list(this.#loaded?.config.profiles ?? new Map(), this.#defaultTrusted()), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
     ["POST", /^\/api\/taskmaster$/, (r) => jsonReply({ version: this.#notepad.save(bodyOf(r)["text"], bodyOf(r)["version"]) })],
     ["POST", /^\/api\/taskmaster\/([0-9a-f]{12})\/(approve|decline)$/, (r, [id = "", answer]) => {
       this.#notepad.answer(id, answer === "approve", String(bodyOf(r)["seen"] ?? ""));
@@ -277,7 +286,7 @@ export class App {
   }
 
   async #state(remote = false): Promise<Json> {
-    return { configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(remote), models: await this.#modelList(),
+    return { version: VERSION, ...(remote ? {} : { runtime: { node: process.version, platform: process.platform }, configPath: this.#file }), configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", chats: this.#chatList(remote), models: await this.#modelList(),
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }
@@ -323,10 +332,28 @@ export class App {
     });
   }
 
-  // An assistant that can run commands by itself gets neither a reminder nor the page.
+  // An assistant that can run commands by itself gets neither a reminder nor the page, unless auto-trusted in assistants.json.
   #onlyAnswers(profile: Profile): boolean {
     const tool = toolOf(profile.baseUrl);
     return tool === null || this.#assistants.get(tool).onlyAnswers;
+  }
+
+  #autoTrusts(profile: Profile, model: string | null): boolean {
+    const tool = toolOf(profile.baseUrl);
+    if (tool === null) return false;
+    const list = this.#assistants.get(tool).autoTrust;
+    return list.includes("*") || (model !== null && list.includes(model));
+  }
+
+  #defaultTrusted(): Trusted[] {
+    const profiles = this.#loaded?.config.profiles;
+    if (profiles === undefined) return [];
+    return [...profiles.values()].flatMap((p): Trusted[] => {
+      const tool = toolOf(p.baseUrl);
+      const list = tool === null ? [] : this.#assistants.get(tool).autoTrust;
+      if (list.includes("*")) return [{ profile: p.name, model: null }];
+      return list.map((model) => ({ profile: p.name, model }));
+    });
   }
 
   // The user ticked a provider or one of its models, or took the tick away.
@@ -334,9 +361,10 @@ export class App {
     const profile = this.#ready().config.profiles.get(String(data["profile"]));
     const model = data["model"] == null ? null : String(data["model"]);
     if (profile === undefined || (model !== null && (!MODEL_ID.test(model) || model === "auto"))) throw new ParseError("choose a configured model");
-    if (!this.#onlyAnswers(profile)) throw new ParseError("this assistant cannot be trusted with the page: it could run commands by itself");
-    this.#trust.set(profile, model, data["on"] === true, data["online"] === true);
-    return { trusted: this.#trust.list(this.#ready().config.profiles) };
+    const auto = this.#autoTrusts(profile, model);
+    if (!this.#onlyAnswers(profile) && !auto) throw new ParseError("this assistant cannot be trusted with the page: it could run commands by itself");
+    this.#trust.set(profile, model, data["on"] === true, data["online"] === true, auto);
+    return { trusted: this.#trust.list(this.#ready().config.profiles, this.#defaultTrusted()) };
   }
 
   #remind(id: string, action: string | undefined): Json {
@@ -417,6 +445,7 @@ export class App {
     const named = /^\/([\w-]+)(?=\s|$)/.exec(text.trim())?.[1];
     const skill = named !== undefined && this.#skills.read(named) !== null ? { skill: named } : {};
     this.#chats.append(id, { role: "user", content: text, mode: "chat", ...skill, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}), ...(reads === null ? {} : { reads }), ...design });
+    conversation.stopChat(id);
     return jsonReply({ stream: conversation.prepare(id) });
   }
 
@@ -562,6 +591,7 @@ export class App {
     }
     await git.run(["worktree", "add", "--detach", dir, "HEAD"], top);
     await Promise.all(stack.dependencyDirs.map((d) => mirror(join(top, d), join(dir, d))));
+    if (isScoot(stack)) await new ScootTools({ root: dir, runner: new Runner(dir, env), protectedPaths: stack.protectedPaths }).makeSecret();
     return dir;
   }
 
@@ -599,7 +629,7 @@ export class App {
         return show(project);
       }
       default: {
-        const template = String(data["template"] || "astro");
+        const template = String(data["template"] || "scoot");
         if (!confirmed) return askFirst(projects.createPlan(name, template));
         const project = await projects.create(name, template);
         this.#load();
@@ -654,7 +684,7 @@ export class App {
     const second = data["as"] === "second";
     const baseUrl = kind === "custom" ? stripSlash(String(data["baseUrl"] ?? "")) : (await this.#providers()).find((p) => p.kind === kind)?.baseUrl ?? "";
     if (!/^https?:\/\//.test(baseUrl)) throw new ParseError("an http(s) URL");
-    useModel(this.#file, { name: kind, baseUrl, model, keyEnv: keyName(data["keyEnv"]), second });
+    useModel(this.#file, { name: kind, baseUrl, model, keyEnv: keyName(data["keyEnv"]), second, primary: !second });
     this.#load();
     const { config, probe } = this.#ready();
     const name = second ? SECOND_PROFILE : kind;
@@ -681,11 +711,11 @@ export class App {
   // --- assistants, limits, tool servers, skills, progress ---
 
   /** Profiles that are assistants, by profile name. */
-  #connected(): { profile: string; id: string; label: string; model: string; models: readonly { id: string; label: string }[] }[] {
+  #connected(): { profile: string; id: string; label: string; model: string; recommendedMode: string | null; models: readonly { id: string; label: string }[] }[] {
     return [...(this.#loaded?.config.profiles.values() ?? [])].flatMap((p) => {
       const id = toolOf(p.baseUrl);
       const a = id === null ? undefined : this.#assistants.all.get(id);
-      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, models: a.models }];
+      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, recommendedMode: a.recommendedMode, models: a.models }];
     });
   }
 
@@ -711,7 +741,7 @@ export class App {
       if (!this.#assistants.installed(id)) throw new ParseError("install it first, then look again");
       const model = data["model"] === undefined ? undefined : String(data["model"]).trim() || "default";
       if (model !== undefined && !ASSISTANT_MODEL.test(model)) throw new ParseError("that is not a model name");
-      connectAssistant(this.#file, id, { model, helper: typeof data["helper"] === "boolean" ? data["helper"] : undefined, everything: data["everything"] === true });
+      connectAssistant(this.#file, id, { model, helper: typeof data["helper"] === "boolean" ? data["helper"] : undefined, everything: data["everything"] === true, recommendedMode: this.#assistants.get(id).recommendedMode });
     }
     this.#load();
     return this.#assistantList();
@@ -752,7 +782,21 @@ export class App {
 
   #progressNow(): Json {
     const rewards = this.#loaded?.config.rewards ?? { on: true, goal: 3, sound: false };
-    return { ...rewards, ...this.#progress.read(rewards.goal) };
+    let [chats, helpers] = [0, 0];
+    const models = new Set<string>();
+    for (const s of this.#chats.list()) {
+      try {
+        const chat = this.#chats.get(s.id);
+        const replies = chat.messages.filter((m) => m.role === "assistant");
+        if (replies.length > 0) chats += 1;
+        for (const m of replies) {
+          if (m.model) models.add(m.model);
+          helpers += m.helpers?.length ?? 0;
+        }
+      } catch { /* unreadable chat file */ }
+    }
+    const tasks = (this.#notepad.text().match(/^\s*[-*]\s+\[[xX]\]/gm) ?? []).length;
+    return { ...rewards, ...this.#progress.read(rewards.goal, new Date(), { chats, helpers, tasks, models: models.size }) };
   }
 
   // Nothing secret is in it: a profile's key variable is left out, even though it is only a name (I12).
@@ -797,7 +841,7 @@ export class App {
     const config = loadConfig(this.#file, env);
     const probe = new Probe({ http: this.#http, cacheDir: join(this.#home, ".cache"), env });
     const projects = new Projects({ home: this.#home, configPath: this.#file, config, env });
-    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), guard: (chat) => this.reminding.guard(chat), trusts: (profile, model) => this.#onlyAnswers(profile) && this.#trust.has(profile, model), accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
+    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), guard: (chat) => this.reminding.guard(chat), trusts: (profile, model) => { const auto = this.#autoTrusts(profile, model); return (this.#onlyAnswers(profile) || auto) && this.#trust.has(profile, model, auto); }, accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
       const { path } = projects.find(name);
       const git = new Git({ env: gateEnv(env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
       const root = realpath(path);
@@ -805,6 +849,16 @@ export class App {
       return ChatTools.open({ root, stack: projects.stackFor(path), settings: config.agent, git, room });
     } });
     this.#loaded = { config, probe, projects, conversation, suggestions: new Suggestions({ config, probe, stream: new Stream(env) }) };
+  }
+
+  async #updateCheck(refresh = false): Promise<Json> {
+    const now = Date.now();
+    if (!refresh && this.#updateCache !== null && now - this.#updateCache.at < this.#updateCache.ttl) return this.#updateCache.result;
+    const release = await this.#http.get(RELEASE_API, { headers: { Accept: "application/vnd.github+json", "User-Agent": `vb-harness/${VERSION}` }, timeoutSec: 5 })
+      .then((res) => (isOk(res) ? res.json : null), () => null);
+    const result = updateView(release, VERSION, INSTALLED);
+    this.#updateCache = { at: now, ttl: result["latest"] === null ? 15 * 60 * 1000 : 6 * 60 * 60 * 1000, result };
+    return result;
   }
 
   #ready(): Loaded {

@@ -74,13 +74,21 @@ export async function run(argv: readonly string[], options: ExecOptions): Promis
   const err = new Capture(child.stderr, maxOutput);
   let timedOut = false;
   let aborted = false;
+  let settleAbort: (() => void) | null = null;
+  const abortedDone = new Promise<null>((resolve) => { settleAbort = () => resolve(null); });
+  const abortWatch = (): void => {
+    void killTree(child).finally(() => {
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      setTimeout(() => settleAbort?.(), 2500).unref();
+    });
+  };
   const timer = setTimeout(() => {
     timedOut = true;
-    void killTree(child);
+    abortWatch();
   }, timeoutSec * 1000);
   const onAbort = (): void => {
     aborted = true;
-    void killTree(child);
+    abortWatch();
   };
   if (signal?.aborted) onAbort();
   else signal?.addEventListener("abort", onAbort, { once: true });
@@ -90,9 +98,9 @@ export async function run(argv: readonly string[], options: ExecOptions): Promis
     else child.stdin.end(options.input);
   }
   try {
-    const code = await exited(child);
+    const code = await Promise.race([exited(child), abortedDone]);
     // A grandchild may still hold the pipes: give them a moment, then close them and move on.
-    await Promise.race([Promise.all([out.done, err.done]), delay(DRAIN_GRACE_MS)]);
+    await Promise.race([Promise.all([out.done, err.done]), delay(aborted ? 500 : DRAIN_GRACE_MS)]);
     const exitCode = timedOut || aborted ? null : code;
     return {
       argv: [...argv], exitCode, stdout: out.text(), stderr: err.text(), timedOut,

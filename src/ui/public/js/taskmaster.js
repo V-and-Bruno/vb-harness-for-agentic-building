@@ -251,9 +251,24 @@ function drawHomeTasks() {
     el("button", { type: "button", class: "tasks-head", title: "Open Taskmaster", onclick: () => go("taskmaster") }, icon("checks"), el("strong", { text: "Taskmaster" }),
       el("span", { class: "note", text: open.length === 0 ? "Nothing to do" : `${open.length} to do` }), el("span", { class: "grow" }),
       asks + unread() > 0 ? el("span", { class: "count", text: asks > 0 ? `${asks} ${asks === 1 ? "needs" : "need"} your OK` : `${unread()} new` }) : next && el("span", { class: "note next" }, icon("bell"), `${next.title} · ${when(next.next)}`), icon("right")),
-    ...open.slice(0, HOME_TASKS).map((t) => el("div", { class: "task" },
-      el("input", { type: "checkbox", "aria-label": `Done: ${t.words}`, onchange: () => void edit((lines) => lines.map((l, i) => i === t.line && l === t.text ? l.replace("[ ]", "[x]") : l)) }),
-      el("button", { type: "button", class: "path", title: "Put it in the box below", text: t.words, onclick: () => go("build", t.words) }))),
+    ...open.slice(0, HOME_TASKS).map((t) => {
+      const row = el("div", { class: "task" });
+      const box = el("input", { type: "checkbox", "aria-label": `Done: ${t.words}`, onchange: () => {
+        row.classList.add("completing");
+        setTimeout(() => void edit((lines) => {
+          const i = lines.findIndex((l, idx) => idx === t.line && l === t.text);
+          if (i < 0) return lines;
+          const doneLine = lines[i].replace("[ ]", "[x]");
+          let end = i;
+          while (end + 1 < lines.length && /^\s*[-*] \[[ xX]\]/.test(lines[end + 1])) end += 1;
+          const next = lines.toSpliced(i, 1);
+          next.splice(end, 0, doneLine);
+          return next;
+        }), 360);
+      } });
+      row.append(box, el("button", { type: "button", class: "path", title: "Put it in the box below", text: t.words, onclick: () => go("build", t.words) }));
+      return row;
+    }),
     adding]);
   if (typing) adding.querySelector("input").focus();
 }

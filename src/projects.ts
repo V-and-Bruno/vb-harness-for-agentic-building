@@ -39,14 +39,23 @@ export interface ProjectStatus {
 /** What a download or install would do, shown in the confirm dialog before it runs. */
 export interface ProjectPlan { action: string; command: string; target: string }
 
-export const TEMPLATES = ["astro", "nextjs", "vite", "blank"] as const;
+export const TEMPLATES = ["scoot", "scoot-web", "astro", "nextjs", "vite", "blank"] as const;
 export type Template = (typeof TEMPLATES)[number];
+/** What its starter takes: no dots, and shorter than other projects' names. */
+const SCOOT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,60}$/;
 const CREATE: Record<Exclude<Template, "blank">, (name: string) => string[]> = {
+  scoot: (name) => ["npm", "create", "vb-scoot@latest", name, "--", "--mode", "static"],
+  "scoot-web": (name) => ["npm", "create", "vb-scoot@latest", name, "--", "--mode", "web"],
   astro: (name) => ["npm", "create", "astro@latest", name, "--", "--template", "minimal", "--install", "--no-git", "--yes"],
   nextjs: (name) => ["npx", "--yes", "create-next-app@latest", name, "--ts", "--eslint", "--app", "--no-tailwind", "--src-dir", "--import-alias", "@/*", "--use-npm", "--yes"],
   vite: (name) => ["npm", "create", "vite@latest", name, "--", "--template", "react-ts"],
 };
 const VITE_INSTALL: Fix = { id: "install", label: "Install the project's dependencies", steps: [["npm", "install", "--ignore-scripts"]] };
+/** What runs after a template's own command, and what that command is called in an error. */
+const AFTER: Record<Exclude<Template, "blank">, { name: string; fix: Fix | null }> = {
+  scoot: { name: "npm create vb-scoot", fix: null }, "scoot-web": { name: "npm create vb-scoot", fix: null }, // it installs and commits itself
+  astro: { name: "npm create astro", fix: ASTRO_CHECK_FIX }, nextjs: { name: "create-next-app", fix: null }, vite: { name: "npm create vite", fix: VITE_INSTALL },
+};
 const GITIGNORE = "node_modules/\ndist/\n.next/\n.astro/\n.env\n.env.*\n!.env.example\n*.pem\n*.key\n.DS_Store\nThumbs.db\n";
 /** The id of the fix that sets up a project's checks. It runs nothing: it writes a stack into config.json. */
 export const CHECKS_FIX = "checks";
@@ -268,19 +277,22 @@ export class Projects {
   }
 
   /** @throws ParseError */
-  createPlan(name: string, template: string = "astro"): ProjectPlan {
+  createPlan(name: string, template: string = "scoot"): ProjectPlan {
     const n = this.#newName(name);
     const kind = TEMPLATES.find((t) => t === template);
     if (kind === undefined) throw new ParseError(`unknown template ${JSON.stringify(template)}`);
-    const install = { astro: `${fixCommand(ASTRO_CHECK_FIX)}, `, vite: `${fixCommand(VITE_INSTALL)}, `, nextjs: "", blank: "" }[kind];
+    const isScootKind = kind === "scoot" || kind === "scoot-web";
+    if (isScootKind && !SCOOT_NAME.test(n)) throw new ParseError("a website's name has letters, digits, _ and - only (up to 61)");
+    const fix = kind === "blank" ? null : AFTER[kind].fix;
+    const install = fix === null ? "" : `${fixCommand(fix)}, `;
     const command = kind === "blank"
       ? "create index.html, style.css, app.js, check-page.mjs and package.json (no downloads), git init and a first commit"
-      : `${CREATE[kind](n).join(" ")}   (in projects/), then ${install}git init and a first commit`;
+      : `${CREATE[kind](n).join(" ")}   (in projects/)${isScootKind ? ", which also downloads VB Scoot and makes a first commit" : `, then ${install}git init and a first commit`}`;
     return { action: "create", command, target: `projects/${n}` };
   }
 
   /** Create a project in projects/<name> from a starter template. Only after the user confirmed the plan. */
-  async create(rawName: string, template: string = "astro"): Promise<Project> {
+  async create(rawName: string, template: string = "scoot"): Promise<Project> {
     const name = basename(this.createPlan(rawName, template).target);
     const kind = template as Template; // checked by createPlan
     const path = join(this.#dir, name);
@@ -291,7 +303,7 @@ export class Projects {
     if (kind === "blank") {
       writeBlank(path, name);
     } else {
-      const what = { astro: "npm create astro", nextjs: "create-next-app", vite: "npm create vite" }[kind];
+      const { name: what, fix: more } = AFTER[kind];
       let r: exec.ExecResult;
       try {
         r = await runFixed(CREATE[kind](name), this.#dir, this.#o.env);
@@ -299,7 +311,6 @@ export class Projects {
         throw error instanceof CommandNotFoundError ? new ConfigError("npm was not found: install Node.js first") : error;
       }
       if (!r.success) fail(what, `${r.stdout}\n${r.stderr}`);
-      const more = { astro: ASTRO_CHECK_FIX, vite: VITE_INSTALL, nextjs: null }[kind];
       const added = more === null ? null : await runFix(more, path, this.#o.env);
       if (more !== null && added?.ok === false) fail(fixCommand(more), added.output);
     }

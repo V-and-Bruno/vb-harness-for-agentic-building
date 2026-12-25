@@ -44,9 +44,14 @@ own.*
    Windows, Apple's Command Line Tools and [Homebrew](https://brew.sh/) on a Mac. If it can't install one, it opens
    the official download page. The first start also downloads the app window (about 120 MB, once). Then VB Harness opens
    in a window of its own. Closing that window stops it; if a build is running, it asks first.
-5. **In the app:** press the one big button. It starts your model and connects it. Then say what you want ("a page for
-   my bakery with opening hours and a menu…"). The app makes the project by itself. When it's done, **Preview** shows
-   your site, and **Review changes** shows the code.
+5. **In the app:** press the one big button. It starts your model and connects it. Then choose **Make a website**, give it
+   a name, and say what it is for ("a page for my bakery with opening hours and a menu…"). When it's done, **Preview**
+   shows your site, and **Review changes** shows the code.
+
+**Make a website** uses [VB Scoot](https://github.com/V-and-Bruno/vb-scoot), the way we recommend to build a website. It asks
+the model small questions, writes the code itself and checks the site at the end, so a small model on your own computer can
+manage.
+You can also just type what you want: without VB Scoot, the app starts a plain page by itself, as in the video.
 
 If something is missing, the app says what and usually offers a button that fixes it. Local models make mistakes, so
 look over the result before you publish it.
@@ -124,7 +129,7 @@ build would not start, each with what to do, without changing anything or asking
 - [Quick start: the command line](#quick-start-the-command-line)
 - [Projects and workspaces](#projects-and-workspaces)
 - [Understanding a run](#understanding-a-run)
-- [Cookbook: an Astro landing page](#cookbook-an-astro-landing-page)
+- [Cookbook: a landing page](#cookbook-a-landing-page)
 - [Using with Claude](#using-with-claude)
 - [Building from a Figma design](#building-from-a-figma-design)
 - [Configuration](#configuration)
@@ -228,6 +233,10 @@ Without the link, write `node /path/to/vb-harness-for-agentic-building/src/cli/m
 The folder that holds `config.json` is the harness's **home**: `chats/`, `runs/`, `logs/`, `.cache/`, `projects/`
 and `workspaces/` are created next to it. All of them are git-ignored. By default it is the folder you start the
 harness in, so start it in the same one each time, or name it with `--config`.
+
+**Getting a newer version.** Close VB Harness, [download it](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/releases/latest),
+unzip it and copy everything inside the new folder into your old one, choosing **Replace**. Chats, projects and settings
+stay. If you cloned it with Git, run `git pull` instead. The app tells you when there is a newer version.
 
 **Coming from a Ruby version (0.x)?** Pull the new version and run `npm start` in the same folder. The config, chats,
 projects and finished runs are read as before. A run that was still going when you updated asks for `--accept-changes`
@@ -705,7 +714,9 @@ three ways:
   wrong. A folder without version history (git) gets it when you add it; the dialog says so first. Linked folders are
   stored by name in your `config.json`.
 - **From the internet.** A shallow clone of an `https://` URL into `projects/<name>`.
-- **New project.** Pick a starter: **Astro**, **Next.js**, **Vite + React**, or **Plain HTML**. The first three
+- **New project.** Pick a starter. **Website** is the one we recommend for a website: it uses
+  [VB Scoot](#websites-with-vb-scoot) (`npm create vb-scoot@latest`). The others are **Plain HTML**, **Astro**, **Next.js** and
+  **Vite + React**. Astro, Next.js and Vite
   run their official `create` command (`npm create astro@latest`, `npx create-next-app@latest`,
   `npm create vite@latest`) into `projects/<name>`. **Plain HTML** downloads nothing: it writes `index.html`,
   `style.css`, `app.js` and `package.json`, ready in under a second. Each ends with `git init` and a first commit.
@@ -765,15 +776,19 @@ they are how you compare models.
 **Findings** in the report are only claims confirmed by a failing test. Everything else the review raised is under
 **Questions**, clearly marked as unconfirmed.
 
-## Cookbook: an Astro landing page
+## Cookbook: a landing page
 
-[docs/cookbook/astro-landing-page.md](docs/cookbook/astro-landing-page.md) builds a small business landing page
-from an empty folder with a local 9B model and a 48K context. It covers the new project, the theme, planning in
-Chat and the Build request line by line. Then come seven runs: two for the content, two for the layout and three
-to make it look finished. Each run is followed by what the page showed and what to ask next. Every stage has a
-screenshot.
+Two recipes build a page for the same made-up pottery studio, each with a local model and real runs.
 
-[![The landing page the cookbook builds](docs/media/cookbook/page-final.png)](docs/cookbook/astro-landing-page.md)
+**[With VB Scoot](docs/cookbook/tidewater-clay-vb-scoot.md): start here.** One message in plain words and no code. A 4B
+model with 12,000 tokens of context built the page in 3 minutes 20 seconds, and a few commands finished it. The recipe also
+shows the two attempts that failed first, and why.
+
+[![The landing page built with VB Scoot](docs/media/cookbook/scoot-final.png)](docs/cookbook/tidewater-clay-vb-scoot.md)
+
+**[With Astro](docs/cookbook/astro-landing-page.md): for people who want their own Astro code.** A 9B model with a 48K
+context, from an empty folder, in seven runs. It covers the theme, planning in Chat and the Build request line by line,
+with a screenshot of every stage.
 
 ## Using with Claude
 
@@ -828,6 +843,28 @@ writing the code yourself:
 Any command works the same from Claude's side: `--json` on every command gives machine-readable output, progress
 goes to stderr, and the exit code says how the run ended (see [Quick start: the command line](#quick-start-the-command-line)).
 
+## Websites with VB Scoot
+
+[VB Scoot](https://github.com/V-and-Bruno/vb-scoot), our own website framework, is the way we recommend to build a website here.
+The model only answers one small question after another; the framework writes the code and checks the site at the end. That
+is work a small local model can manage.
+
+**Pick Astro, Next.js or Vite instead** when you want to write the code yourself, or when you build another kind of app. VB Scoot
+is not made for bookings or payments.
+
+1. On the start page, choose **Make a website**, give it a name, and click **Continue**, then **Create project**. (Or: **Add a project → New
+   project → Website**. **Website with sign-in** also keeps what people send you.)
+2. In **Build**, say what the site is for: its name, what you offer, how to reach you. A link to a Figma frame works too.
+3. The model answers VB Scoot's questions from what you wrote. If a fact is missing, the card asks you.
+4. Click **Preview** to look at the site, and keep the result when you like it.
+
+A project with a `vbs.json` is recognised by itself, so you can also add a folder you have. A build there needs no plan and no review,
+whatever is set in Settings: the model gets only `scoot_next`, `scoot_answer`, `scoot_say`, `scoot_move`, `scoot_docs`, `scoot_image`, `scoot_design`, `scoot_logo`
+and `scoot_check`, next to the two Figma tools and a way to ask you. It has no tool that reads or writes files. The site is done when
+`vbs doctor` and `vbs build` pass, not when the model says so.
+
+`.dev.vars`, where such a project keeps its keys, is closed to models in every kind of project.
+
 ## Building from a Figma design
 
 Paste a link to a Figma frame into your request, and the run builds from that design:
@@ -838,20 +875,24 @@ Add a pricing section to the home page, matching https://www.figma.com/design/FI
 
 1. In Figma, select the frame (or a component instance inside it) and use **Copy link**. A link to a whole file is
    refused, because it doesn't say what to build.
-2. Create a Figma personal access token with read access to file content, and put it in the `FIGMA_TOKEN` env var. To
-   use another variable, set `"figmaTokenEnv"` in `config.json`. **Settings → Models** says whether that variable is
-   set. It never shows the token.
+2. Create a Figma personal access token with read access to file content, and put it in the `FIGMA_TOKEN` env var.
+   **Settings → Models → Figma** shows each step and says whether the variable is set. It never shows the token. To use another
+   variable, set `"figmaTokenEnv"` in `config.json`.
 
 When the run starts, the harness reads each linked frame once and adds it to the run's `request.md` as a short outline:
 structure, sizes, spacing, colours, corner radii (each corner on its own when they differ), type and wording. Pipeline and agent modes both use it, so the model needs no image
-support and no Figma tools. A design that can't be read stops the run before any model is called, and the run shows the reason.
+support. A design that can't be read stops the run before any model is called, and the run shows the reason.
 
-**Limits:** the outline is text, so images and icons appear only as named placeholders, and it stops at 5,000
-characters, so link a section rather than a whole page. It's read once, so later changes in Figma don't reach a
-running run.
+**Larger designs:** a model that can call tools (in Chat, and in Build in agent mode) can go on reading with `figma_read`: small parts of
+the design, each line with its id, so it can open just the section it works on. In Build, `figma_image` saves a picture or an icon of the
+design as a new PNG, JPG or SVG file in the run's copy of your project.
 
-**Safety:** only links in your request are read, so a model or a repo file can't choose what's fetched. Requests are
-read-only. The token goes only into the request to Figma, and layer names and text reach models as untrusted data.
+**Limits:** the outline in the request stops at 5,000 characters. In pipeline mode that is all the model sees, and pictures are only named
+placeholders, so link a section rather than a whole page. What was read is used for 5 minutes, because some Figma plans allow few
+reads. When Figma says there were too many, the message says how long to wait.
+
+**Safety:** only files you linked to yourself are read, so a model or a repo file can't choose another one. Requests are
+read-only. The token goes only into the request to Figma's API, pictures come only from Figma's own hosts, and layer names and text reach models as untrusted data.
 
 ## Configuration
 

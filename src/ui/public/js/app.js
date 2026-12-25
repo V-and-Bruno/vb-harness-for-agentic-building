@@ -11,7 +11,7 @@ import { closePanel, isEdited, isOpen, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
 import { addProject } from "./projects.js";
 import { loadReminders } from "./reminders.js";
-import { TABS, drawSettings, syncLan } from "./settings.js";
+import { TABS, drawSettings, syncLan, syncUpdate } from "./settings.js";
 import { drawTaskmaster, loadTaskmaster } from "./taskmaster.js";
 
 // Starts the page and moves between its views: the home page, a chat, Settings.
@@ -291,8 +291,13 @@ setInterval(() => {
   void syncLan();
   void loadLimits();
 }, 15_000);
-setInterval(() => { if (!document.hidden) void loadTaskmaster(); }, 4000);
-setInterval(() => void loadReminders(), 4000); // also while the window is out of sight: that is when a notification helps
+setInterval(() => { if (!document.hidden) void loadTaskmaster(); }, 15_000);
+setInterval(() => void loadReminders(), 15_000); // also while the window is out of sight: that is when a notification helps
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  void loadTaskmaster();
+  void loadReminders();
+});
 
 try {
   await loadState();
@@ -302,6 +307,7 @@ try {
   void loadTaskmaster();
   void loadReminders();
   void syncLan();
+  void syncUpdate();
 } catch (e) {
   banner(e.message, button("Reload", () => location.reload()));
 }

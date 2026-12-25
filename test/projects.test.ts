@@ -76,10 +76,13 @@ test("downloads name the exact command, and take https addresses only", () => wi
     assert.throws(() => projects.clonePlan(url), { name: "ParseError" }, url);
   }
   assert.throws(() => projects.clonePlan("https://example.com/x.git", "../escape"), { name: "ParseError" });
-  const astro = projects.createPlan("my-site");
+  const astro = projects.createPlan("my-site", "astro");
+  assert.ok(projects.createPlan("x").command.startsWith("npm create vb-scoot@latest x "), "the recommended one, when nobody chose");
   assert.equal(astro.target, "projects/my-site");
   for (const part of ["npm create astro@latest my-site -- --template minimal --install --no-git --yes", "npm install --save-dev --ignore-scripts @astrojs/check typescript"]) assert.ok(astro.command.includes(part), part);
-  for (const [template, words] of [["nextjs", "create-next-app"], ["vite", "create vite"], ["blank", "no downloads"]] as const) assert.ok(projects.createPlan(`my-${template}`, template).command.includes(words), template);
+  for (const [template, words] of [["nextjs", "create-next-app"], ["vite", "create vite"], ["blank", "no downloads"],
+    ["scoot", "npm create vb-scoot@latest my-scoot -- --mode static   (in projects/), which also downloads VB Scoot"], ["scoot-web", "npm create vb-scoot@latest my-scoot-web -- --mode web "]] as const) assert.ok(projects.createPlan(`my-${template}`, template).command.includes(words), template);
+  assert.throws(() => projects.createPlan("my.site", "scoot"), /letters, digits, _ and - only/, "said before anything is downloaded");
   assert.throws(() => projects.createPlan("bad name"), { name: "ParseError" });
   assert.throws(() => projects.createPlan("my-x", "unknown"), { name: "ParseError" });
 }));

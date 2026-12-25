@@ -15,6 +15,10 @@ export interface MailboxOptions {
   /** how long a question waits; 0 turns asking off */
   timeoutSec: number;
   sleep?: (ms: number) => Promise<void>;
+  /** what an agent does when no answer came; by default it decides itself */
+  unanswered?: string;
+  /** gets everything the user writes to the agent */
+  onWords?: (words: string) => void;
 }
 
 /**
@@ -48,6 +52,7 @@ export class Mailbox {
     if (last === undefined) return;
     this.#o.store.updateRun({ notesRead: last.seq });
     for (const n of notes) {
+      this.#o.onWords?.(n.text);
       this.#emit("accepted", "note from the user", `${answering ? "[answers agent question] " : ""}${n.text}`);
     }
   }
@@ -72,7 +77,7 @@ export class Mailbox {
       }
       const wait = timeoutSec < 120 ? `${timeoutSec} seconds` : `${Math.round(timeoutSec / 60)} minutes`;
       this.#emit("skipped", "agent question timed out", `no answer within ${wait}: ${clip(question, 200)}`);
-      return `No answer came within ${wait}. Decide yourself, carefully, and say in finish what you assumed.`;
+      return `No answer came within ${wait}. ${this.#o.unanswered ?? "Decide yourself, carefully, and say in finish what you assumed."}`;
     } finally {
       store.updateRun({ agentQuestion: null });
     }

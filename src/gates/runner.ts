@@ -136,7 +136,11 @@ export class Runner {
     const understood = diagnostics.some((d) => d.code !== "output");
     const launcher = errors.trim() !== "" ? errors : plain.length <= SHORT_OUTPUT ? plain : "";
     const missing = understood ? undefined : MISSING_TOOL.exec(launcher)?.[0];
-    if (missing !== undefined) return skipped(gate, `tool not installed: ${missing}`, argv);
+    if (missing !== undefined) {
+      const line = launcher.split("\n").find((l) => MISSING_TOOL.test(l))?.trim().slice(0, 160) ?? "";
+      const detail = line !== "" && line !== missing && /is not recognized|command not found/.test(missing) ? `${missing} (${line})` : missing;
+      return skipped(gate, `tool not installed: ${detail}`, argv);
+    }
     const packages = [...new Set([...plain.matchAll(NEEDS_PACKAGE)].map((m) => (m[1] ?? "").replace(/\.$/, "")))];
     if (packages.length > 0) return skipped(gate, NEEDS + packages.join(", "), argv);
     for (const [why, pattern] of understood ? [] : CANNOT_RUN) {

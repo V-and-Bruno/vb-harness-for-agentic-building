@@ -1371,3 +1371,36 @@ thing to do, in everyday words, and keeps the rest one click away.
 
 **Commits without a Git name.** On a new computer Git refuses to commit until it is told a name, so a first build failed at
 its last step. The harness now tries once more as the computer's user. A name that is set is never replaced.
+
+## Figma tools and VB Scoot (1.0.12)
+
+- **The model may read on, but not choose the file.** The outline in the request is cut at 5,000 characters, too little for a page. With
+  `figma_read` a model opens a design part by part. It reads only files that the user's own words link to; links in a design, a file or a
+  reply count for nothing.
+- **Few requests.** Some Figma plans allow only a few reads, so a frame is read whole once and kept for 5 minutes; its parts come from
+  there.
+- **Pictures only in a build.** `figma_image` writes a new file in the run's copy, never over another one. The address must be one of Figma's
+  hosts, a redirect is refused, the token is not sent along, and the bytes must be the kind of picture that was asked for.
+- **The token stays in an environment variable (I12).** Settings shows the steps instead of a field to paste it into.
+- **VB Scoot is a built-in stack.** Older configs do not have it, and a beginner should not edit one. A config with a stack of its own for
+  `vbs.json` keeps it.
+- **No plan, no review, no file tools there.** The framework knows the steps and writes the code. A planner would only guess at them, so the
+  plan is one fixed task, and `vbs doctor` and `vbs build` must pass outright: an empty site cannot be built before the run either, which excuses
+  nothing. Both are needed, because `vbs doctor` finds nothing wrong with a site that has no pages yet.
+- **Fixed commands, not the framework's MCP server.** The harness starts no programs for tool servers. Each step is one argv array, and an answer
+  goes through a file, so it cannot turn into an option.
+- **Unanswered means left out.** Elsewhere an agent decides itself when nobody answers. On a site that would be an invented fact.
+- **VB Scoot is the recommended way to make a website.** It comes first and is chosen in **New project**, and it is what the start
+  page's **Make a website** makes. A small model answers small questions better than it writes a whole site. It starts from npm
+  (`npm create vb-scoot@latest`), which installs it and makes the first commit.
+- **A typed request is only offered it.** Without a project, a request that names a website shows one button, **Use VB Scoot**. Fixed
+  words decide, not a model. Sending it as it is still makes a plain page: a download needs the user's click on its command first.
+- **A copy of a site with sign-in gets a secret of its own.** Git ignores `.dev.vars`, so a run's copy has none and `vbs doctor` would
+  always fail. The harness has VB Scoot make a new one there; the user's own is never copied.
+- **`.dev.vars` is closed everywhere,** not only in the stacks that know it: it exists to hold keys.
+- **Taskmaster auto-accept defaults (relaxes I4, with the owner's approval, 2026-12-25).** `assistants.json` declares `autoTrust` for assistants whose Taskmaster changes are accepted automatically out of the box (all Claude models, all GPT models, and Gemini Neon), while keeping zero vendor/model names in `src/` (I1) and letting the user untick any of them in Auto-accept at any time.
+- **Quick care mode default for cloud assistants.** `assistants.json` declares `"recommendedMode": "quick"` so strong paid-plan assistants avoid spending extra tokens on full review passes out of the box.
+- **Safe clickable `http(s)` links in Chat.** `markdown.js` turns `http://` and `https://` Markdown links and bare URLs into `target="_blank" rel="noopener noreferrer"` anchors while keeping non-http links as plain text (I15).
+- **The app does not update itself.** When GitHub has a newer release, **Get it** shows the download and the steps, or `git pull` in a Git
+  copy; the app runs nothing. VB Harness is not on npm, so an install by that name would fail, or run the code of whoever takes the name.
+  Copying the new files over the old folder keeps chats, projects and settings, because no release contains them.

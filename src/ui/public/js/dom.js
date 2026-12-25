@@ -175,6 +175,6 @@ export const remembered = (key) => { try { return localStorage.getItem(`harness.
 
 /** One of a few choices, as cards with an explanation. options: [value, name, text, icon] */
 export function choices(label, options, current, choose) {
-  return el("div", { class: "choices", role: "radiogroup", "aria-label": label }, options.map(([value, name, text, sign]) =>
-    el("button", { type: "button", role: "radio", "aria-checked": String(value === current), onclick: () => choose(value) }, sign && icon(sign), el("strong", { text: name }), el("span", { text }))));
+  return el("div", { class: "choices", role: "radiogroup", "aria-label": label }, options.map(([value, name, text, sign, mark]) =>
+    el("button", { type: "button", role: "radio", "aria-checked": String(value === current), onclick: () => choose(value) }, sign && icon(sign), el("strong", {}, name, mark && el("span", { class: "tag", text: mark })), el("span", { text }))));
 }

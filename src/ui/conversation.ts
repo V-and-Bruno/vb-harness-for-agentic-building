@@ -6,6 +6,8 @@ import { type Config, profileFor } from "../config.ts";
 import { ConfigError, GitError, ModelUnavailableError, ParseError, messageOf } from "../errors.ts";
 import type { Env } from "../exec.ts";
 import { Designs } from "../figma/designs.ts";
+import { FigmaSource } from "../figma/source.ts";
+import { FigmaTools } from "../figma/tools.ts";
 import { type HttpLike, isOk } from "../model/http.ts";
 import { type Capabilities, authHeaders } from "../model/probe.ts";
 import type { Profile } from "../model/profiles.ts";
@@ -25,7 +27,7 @@ import { type ChatTools, MAX_LOOKUPS } from "./chat-tools.ts";
 import type { Chat, Chats, Message, ModelChoice, ReadStep } from "./chats.ts";
 import type { EventSink } from "./http.ts";
 import { RequestFilter, writtenAs } from "./requests.ts";
-import { type Helper, MAX_ASKS, type PageAccess, Workbench } from "./workbench.ts";
+import { type Helper, MAX_ASKS, type PageAccess, Workbench, type WorkbenchOptions } from "./workbench.ts";
 
 const SUMMARY_TOKENS = 600;
 const SUMMARY_CHARS = SUMMARY_TOKENS * 20;
@@ -98,11 +100,13 @@ type Turn = [message: Message, index: number];
 export class Conversation {
   readonly #o: ConversationOptions;
   readonly #clock: () => number;
+  readonly #figma: FigmaSource;
   readonly #jobs = new Map<string, Job>();
 
   constructor(options: ConversationOptions) {
     this.#o = options;
     this.#clock = options.clock ?? (() => performance.now());
+    this.#figma = new FigmaSource({ env: options.env, tokenEnv: options.config.figmaTokenEnv, http: options.http });
   }
 
   /** @returns every model of every configured profile */
@@ -155,7 +159,7 @@ export class Conversation {
   /** @returns the design a message links to, read once and saved with it; or why it could not be read */
   async design(text: string): Promise<Pick<Message, "design" | "designError">> {
     try {
-      const design = await new Designs(this.#o.env, this.#o.config.figmaTokenEnv, this.#o.http).outline(text);
+      const design = await new Designs(this.#figma).outline(text);
       return design === null ? {} : { design };
     } catch (error) {
       if (error instanceof ConfigError) return { designError: error.message };
@@ -172,10 +176,28 @@ export class Conversation {
     return id;
   }
 
+  #stopJob(id: string, job: Job): void {
+    job.abort.abort();
+    if (!job.started) this.#jobs.delete(id);
+  }
+
   /** @returns whether there was such a stream */
   stop(id: string): boolean {
-    this.#jobs.get(id)?.abort.abort();
-    return this.#jobs.has(id);
+    const job = this.#jobs.get(id);
+    if (job === undefined) return false;
+    this.#stopJob(id, job);
+    return true;
+  }
+
+  /** Stop any active streams for one chat (used when the user steers with a new message). */
+  stopChat(chatId: string): boolean {
+    let any = false;
+    for (const [id, job] of this.#jobs) {
+      if (job.chat !== chatId) continue;
+      this.#stopJob(id, job);
+      any = true;
+    }
+    return any;
   }
 
   /** Write the next message of a reminder's chat with no page watching. @returns why it did not work, or null */
@@ -216,17 +238,19 @@ export class Conversation {
     if (chat.reminder !== undefined) await this.#o.guard?.(chat);
     const { profile, model } = this.#choiceOf(chat);
     const caps = await this.#o.probe.call({ ...profile, model });
+    if (signal.aborted) return events.event("done", { finish: "stopped" });
     const last = chat.messages.findLast((m) => m.role === "user");
     if (last?.designError !== undefined) events.event("notice", { text: last.designError });
     const reminder = chat.reminder !== undefined;
     const reading = reminder ? null : await this.#reading(last?.reads, caps);
     const assistant = toolOf(profile.baseUrl) === null || reminder ? null : await this.#assistantExtras(last?.reads, events);
     const trusted = !remote && this.#o.desk !== undefined && this.#o.trusts?.(profile, model === "auto" ? caps.modelId : model) === true;
-    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(profile, caps, reading, assistant, trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events);
+    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(profile, caps, reading, assistant, this.#designsOf(chat, caps), trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events);
+    if (signal.aborted) return events.event("done", { finish: "stopped" });
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
     const messages = await this.#fit(chat, profile, caps, reminder ? { system: this.#reminderSystem(chat, profile, caps, tools !== null, trusted, events) } :
-      { reads: reading === null ? null : (last?.reads ?? null), more: [...(trusted ? [renderPrompt("chat_taskmaster", { tools: tools !== null })] : []), ...this.#instructions(profile, last, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null)] }, events);
+      { reads: reading === null ? null : (last?.reads ?? null), tools: tools !== null && bench.definitions.some((d) => d.function.name === "figma_read"), more: [...(trusted ? [renderPrompt("chat_taskmaster", { tools: tools !== null })] : []), ...this.#instructions(profile, last, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null)] }, events);
     const thinkingTime = new ThinkingTimer(this.#clock);
     let [text, thinking] = ["", ""];
     let filter: RequestFilter | null = null;
@@ -250,7 +274,8 @@ export class Conversation {
       if (filter !== null) show((filter as RequestFilter).flush(answer.finish === "length"));
       return answer;
     };
-    let off: ThinkingControl | null = null;
+    const startOff = profile.thinking.effort === "none" || profile.thinking.budgetTokens === 0;
+    let off: ThinkingControl | null = startOff && caps.thinkingControl !== "none" ? caps.thinkingControl : null;
     let finish: string;
     let kept = "";
     for (let round = 0; ; round += 1) {
@@ -299,7 +324,7 @@ export class Conversation {
     const read = [...bench.steps, ...(assistant?.steps ?? [])];
     if (finish !== "stopped" || text.trim() !== "" || thinking !== "") {
       this.#o.chats.append(chat.id, { role: "assistant", content: text, model: `${profile.name} · ${model}`, finish, ...(thinking === "" ? {} : { thinking }),
-        ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),
+        ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null || startOff ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),
         ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }) });
     }
     events.event("done", { finish, ...(ms === null ? {} : { thinkingMs: ms }) });
@@ -345,7 +370,7 @@ export class Conversation {
   }
 
   // What the user turned on for every reply: tool servers, skills, other models to ask, and the page for a trusted model.
-  async #workbench(profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, page: PageAccess | undefined, events: EventSink): Promise<Workbench> {
+  async #workbench(profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, figma: WorkbenchOptions["figma"], page: PageAccess | undefined, events: EventSink): Promise<Workbench> {
     const { config, skills } = this.#o;
     const servers = caps.toolCalls === "native" ? [...config.mcp.values()].filter((s) => s.on && s.url !== null) : [];
     const mcp = (await Promise.all(servers.map((s) => this.#mcpTools(s.name, events)))).flatMap((m) => m ?? []);
@@ -354,7 +379,13 @@ export class Conversation {
       return other === undefined ? [] : [{ name, trusted: this.#o.trusts?.(other, other.model) === true, ask: (question) => this.#askHelper(other, question, assistant?.readFrom ?? null) }];
     });
     const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
-    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page });
+    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma });
+  }
+
+  // Designs the user linked to in this chat, for a model that can call tools. A link in a reply, a file or a design counts for nothing.
+  #designsOf(chat: Chat, caps: Capabilities): WorkbenchOptions["figma"] {
+    const tools = new FigmaTools(this.#figma, ...chat.messages.filter((m) => m.role === "user" && m.reminder === undefined).map((m) => m.content ?? ""));
+    return caps.toolCalls === "native" && tools.hasLinks ? { tools, room: Math.floor(caps.contextTokens * TOOL_SHARE * CHARS_PER_TOKEN) } : undefined;
   }
 
   async #mcpTools(name: string, events: EventSink): Promise<{ client: McpClient; tools: Awaited<ReturnType<McpClient["tools"]>> } | null> {
@@ -428,11 +459,11 @@ export class Conversation {
 
   // The newest messages that fit, after a summary of the older ones. Settings say how full the model's memory may get
   // first; when it is, half of that is freed, so the next message does not do it again.
-  async #fit(chat: Chat, profile: Profile, caps: Capabilities, about: { reads: string | null; more: readonly string[] } | { system: string }, events: EventSink): Promise<ChatMessage[]> {
-    const { reads, more } = "system" in about ? { reads: null, more: [] } : about;
+  async #fit(chat: Chat, profile: Profile, caps: Capabilities, about: { reads: string | null; tools: boolean; more: readonly string[] } | { system: string }, events: EventSink): Promise<ChatMessage[]> {
+    const { reads, tools, more } = "system" in about ? { reads: null, tools: false, more: [] } : about;
     const system = "system" in about ? about.system : [renderPrompt("chat_system"), ...(reads === null ? [] : [renderPrompt("chat_tools", { project: reads, calls: MAX_LOOKUPS })]), ...more].join("\n\n");
     const { autoCompact, compactAt } = this.#o.config.chat;
-    const free = caps.contextTokens - profile.maxOutputTokens - estimate(system) - SUMMARY_TOKENS - (reads === null ? 0 : Math.floor(caps.contextTokens * TOOL_SHARE));
+    const free = caps.contextTokens - profile.maxOutputTokens - estimate(system) - SUMMARY_TOKENS - (reads === null && !tools ? 0 : Math.floor(caps.contextTokens * TOOL_SHARE));
     const turns = turnsOf(chat);
     const total = turns.reduce((n, [m]) => n + costOf(m), 0);
     const limit = autoCompact ? Math.min(free, Math.floor((caps.contextTokens * compactAt) / 100)) : free;

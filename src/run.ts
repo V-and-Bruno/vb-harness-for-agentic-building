@@ -2,6 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import type { Config } from "./config.ts";
+import type { FigmaTools } from "./figma/tools.ts";
 import { isFile, join, readJson, writeAtomic, writeJson } from "./fsx.ts";
 import { type Comparison, compareGate, isOkComparison } from "./gates/baseline.ts";
 import type { Setup } from "./intake.ts";
@@ -35,6 +36,8 @@ export interface RunOptions {
   stop?: (() => boolean) | undefined;
   /** the context map from planning */
   map?: RepoMap | null | undefined;
+  /** the designs the user linked to */
+  figma?: FigmaTools | null | undefined;
 }
 
 const STOPPED_BY_USER = "stopped by the user; harness resume continues the run";
@@ -51,7 +54,7 @@ export class Run {
     this.#o = options;
     const map = options.map ?? new RepoMap(setup.worktree.root, { cacheDir, protectedPaths: setup.stack.protectedPaths });
     this.#reviewer = config.review === "off" ? null : new Reviewer({ ...setup, client, config, map, cacheDir });
-    this.#ctx = { ...setup, client, config, map, reviewer: this.#reviewer, summarizer: new Summarizer(client) };
+    this.#ctx = { ...setup, client, config, map, reviewer: this.#reviewer, summarizer: new Summarizer(client), figma: options.figma };
   }
 
   /**

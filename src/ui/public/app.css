@@ -89,7 +89,7 @@ button:disabled { cursor: default; }
 /* Buttons and fields */
 /* The shape leans, the words on it do not: it is drawn behind them */
 .btn, .send, .switch, .switch button, .tabs button { position: relative; isolation: isolate; border: 0; background: none; }
-.btn::before, .send::before, .switch::before, .switch button::before, .tabs button::before { content: ""; position: absolute; z-index: -1; inset: 0; border: 1.5px solid var(--line-of, transparent); border-radius: 4px; background: var(--fill, none); transform: var(--lean); transition: background 0.1s, border-color 0.1s, box-shadow 0.1s; }
+.btn::before, .send::before, .switch::before, .tabs button::before { content: ""; position: absolute; z-index: -1; inset: 0; border: 1.5px solid var(--line-of, transparent); border-radius: 4px; background: var(--fill, none); transform: var(--lean); transition: background 0.1s, border-color 0.1s, box-shadow 0.1s; }
 .btn { --fill: var(--raised); --line-of: var(--edge); display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 30px; padding: 0 16px; font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap; }
 .btn:hover:enabled, a.btn:hover { --fill: color-mix(in srgb, var(--raised), var(--text) 8%); }
 /* The next step: one solid colour, so the words read at a glance, with the blend along its leading edge */
@@ -119,11 +119,13 @@ summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-st
 summary::-webkit-details-marker { display: none; }
 summary > .icon:first-child { transition: transform 0.12s; }
 details[open] > summary > .icon:first-child { transform: rotate(90deg); }
-.switch { --fill: var(--hover); display: inline-flex; flex: none; gap: 2px; margin-inline: 6px; padding: 2px; }
-.switch button { height: 24px; padding: 0 13px; color: var(--faint); font-size: 12.5px; font-weight: 600; }
-.switch button::before, .tabs button::before { border-radius: 3px; }
+.switch { --fill: var(--hover); display: inline-grid; grid-template-columns: 1fr 1fr; flex: none; gap: 2px; margin-inline: 6px; padding: 2px; }
+.switch::after { content: ""; position: absolute; z-index: -1; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 3px); border-radius: 3px; background: var(--text); transform: translateX(var(--at, 0)) var(--lean); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none; }
+.switch:has(#mode-build[aria-checked="true"])::after { --at: calc(100% + 2px); }
+.switch button { height: 24px; padding: 0 13px; color: var(--faint); font-size: 12.5px; font-weight: 600; transition: color 0.18s ease; }
+.tabs button::before { border-radius: 3px; }
 .switch button:hover { color: var(--text); }
-.switch [aria-checked="true"], .switch [aria-checked="true"]:hover { --fill: var(--text); color: var(--bg); }
+.switch [aria-checked="true"], .switch [aria-checked="true"]:hover { color: var(--bg); }
 
 /* The strip at the top of each part; in the desktop app it moves the window */
 .bar-top { display: flex; align-items: center; gap: 6px; flex: none; height: var(--bar); }
@@ -170,9 +172,9 @@ body:not(.with-panel) .top { padding-right: max(10px, calc(var(--win-right) + 6p
 .banner { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; padding: 5px 14px; background: color-mix(in srgb, var(--warn) 13%, var(--bg)); font-size: 12.5px; }
 .view { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 18px 4px 28px; } /* 4px and the scrollbar's 10px: as wide as the text box */
 .col, .home, .box, #note, .starters { width: 100%; max-width: var(--col); margin-inline: auto; }
-.col { display: grid; gap: 26px; }
+.col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
 .col > * { min-width: 0; }
-.msg { display: grid; gap: 10px; min-width: 0; font-size: 14px; line-height: 1.65; }
+.msg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; font-size: 14px; line-height: 1.65; }
 .msg > * { min-width: 0; }
 .msg.user { justify-self: end; max-width: 82%; padding: 9px 14px; border-radius: 12px; background: var(--hover); }
 .msg.user .words { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -187,15 +189,17 @@ body:not(.with-panel) .top { padding-right: max(10px, calc(var(--win-right) + 6p
 .thoughts > summary:hover { color: var(--text); }
 .thoughts > div { margin: 6px 0 2px 6px; padding-left: 13px; border-left: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 
-.prose { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.prose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .prose > * { min-width: 0; }
 .prose h2 { font-size: 17px; margin-top: 8px; }
 .prose h3 { font-size: 15px; margin-top: 8px; }
 .prose h4 { font-size: 14px; margin-top: 4px; }
-.prose ul, .prose ol, .stack ol { margin: 0; padding-left: 21px; }
+.prose ul, .prose ol, .stack ol, .item ol { margin: 0; padding-left: 21px; }
 .prose li + li { margin-top: 4px; }
 .prose li::marker { color: var(--faint); }
 .prose :not(pre) > code { padding: 1.5px 5px; border-radius: 4px; background: var(--hover); }
+.prose a { color: var(--at-work); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--at-work) 45%, transparent); overflow-wrap: anywhere; }
+.prose a:hover { text-decoration-color: currentColor; }
 .code { border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--surface) 60%, var(--bg)); overflow: hidden; }
 .code > .row { padding: 2px 4px 0 13px; color: var(--faint); font-size: 12px; }
 .code > .row .btn { min-height: 26px; font-size: 12px; }
@@ -224,6 +228,8 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 .starters button:hover { color: var(--text); }
 .starters button:hover::before { border-color: var(--edge); background: var(--raised); }
 .starters .icon { color: var(--accent); }
+.starters .best { color: var(--text); font-weight: 700; }
+.starters .best::before, .starters .best:hover::before { border-color: transparent; background: linear-gradient(var(--bg), var(--bg)) padding-box, var(--blend) border-box; }
 
 /* Where the user writes */
 .composer { flex: none; padding: 0 14px 14px; container: composer / inline-size; }
@@ -259,7 +265,7 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 #note:not(:empty) { padding-top: 8px; min-height: 28px; }
 #note .btn { min-height: 26px; margin-left: 8px; font-size: 12.5px; }
 
-@container composer (max-width: 600px) {
+@container composer (max-width: 500px) {
   #care .path, #care .icon:last-child, #model .icon:first-child { display: none; }
   .pick .path { max-width: 130px; }
   #project { flex-shrink: 0; }
@@ -428,6 +434,8 @@ details.item > * + * { margin-top: 10px; }
 .choices button { display: grid; align-content: start; gap: 4px; padding: 12px 13px; border: 2px solid var(--line); border-radius: 8px; background: none; text-align: left; }
 .choices button > .icon { margin-bottom: 4px; color: var(--faint); }
 .choices button:hover { background: var(--hover); }
+.choices strong:has(.tag) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.choices .tag { color: var(--accent); font-size: 11.5px; }
 .choices [aria-checked="true"], .choices [aria-checked="true"]:hover { border-color: transparent; background: linear-gradient(var(--bg), var(--bg)) padding-box, var(--blend) border-box; }
 dialog .choices [aria-checked="true"] { background: linear-gradient(var(--pop), var(--pop)) padding-box, var(--blend) border-box; }
 .choices [aria-checked="true"] > .icon { color: var(--accent); }
@@ -458,11 +466,16 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .line[data-kind="h3"] { margin-top: 0.7em; font-size: 1.1em; font-weight: 700; }
 .line:first-child { margin-top: 0; }
 .line:is([data-kind="check"], [data-kind="bullet"], [data-kind="number"]) { padding: 2px 0 2px 32px; }
-.line[data-kind="check"]::before { content: ""; position: absolute; left: 3px; top: calc(0.8em - 7px); width: 14px; height: 14px; border: 1.5px solid var(--faint); border-radius: 4px; cursor: pointer; }
-.line[data-kind="check"]:hover::before { border-color: var(--accent); }
-.line[data-done] { color: var(--faint); text-decoration: line-through; }
-.line[data-done]::before { border-color: var(--success); background: var(--success); }
-.line[data-done]::after { content: ""; position: absolute; left: 9px; top: calc(0.8em - 4px); width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(42deg); pointer-events: none; }
+.line[data-kind="check"]::before { content: ""; position: absolute; left: 2px; top: calc(0.8em - 8px); width: 17px; height: 17px; border: 1.5px solid transparent; border-radius: 5px; background: linear-gradient(var(--bg), var(--bg)) padding-box, linear-gradient(125deg, var(--accent), var(--at-work), var(--success), var(--accent)) border-box; background-size: 100% 100%, 260% 260%; animation: task-shine 4.5s linear infinite; cursor: pointer; transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.25s ease, background 0.2s ease; }
+.line[data-kind="check"]:hover::before { transform: scale(1.08); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+.line[data-done] { color: var(--faint); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--faint) 75%, transparent); transition: color 0.3s ease; }
+.line[data-done]::before { border-color: transparent; background: var(--blend) border-box; background-size: 200% 200%; animation: tick-pop 0.38s cubic-bezier(0.22, 1.4, 0.36, 1) forwards; }
+.line[data-done]::after { content: ""; position: absolute; left: 7.5px; top: calc(0.8em - 5px); width: 5.5px; height: 9.5px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(42deg) scale(1); pointer-events: none; animation: tick-draw 0.26s cubic-bezier(0.22, 1.35, 0.36, 1) both; }
+.line.just-done { text-decoration: none; background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 32px 54%; background-size: 0% 1.5px; animation: strike-sweep 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+@keyframes task-shine { 0% { background-position: 0 0, 0% 50%; } 50% { background-position: 0 0, 100% 50%; } 100% { background-position: 0 0, 0% 50%; } }
+@keyframes tick-pop { 0% { transform: scale(0.85); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); } 45% { transform: scale(1.22); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); } 100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; } }
+@keyframes tick-draw { 0% { opacity: 0; transform: rotate(42deg) scale(0.3); } 100% { opacity: 1; transform: rotate(42deg) scale(1); } }
+@keyframes strike-sweep { from { background-size: 0% 1.5px; } to { background-size: calc(100% - 32px) 1.5px; } }
 .line[data-kind="bullet"]::before { content: ""; position: absolute; left: 9px; top: calc(0.8em); width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .line[data-kind="number"]::before { content: attr(data-no) "."; position: absolute; left: 0; width: 24px; color: var(--faint); text-align: right; font-variant-numeric: tabular-nums; }
 .pad code { padding: 1px 5px; border-radius: 4px; background: var(--hover); font: 0.9em var(--mono); }
@@ -488,18 +501,20 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .provider summary { width: fit-content; color: var(--faint); font-size: 13px; }
 .tick { display: flex; align-items: center; gap: 12px; min-height: 34px; min-width: 0; cursor: pointer; }
 .tick > .icon { flex: none; color: var(--faint); }
-.tick input, .task input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer; }
-.tick input, .task input[type="checkbox"] { position: relative; border: 1.5px solid var(--faint); border-radius: 4px; appearance: none; }
-.tick input:hover, .task input[type="checkbox"]:hover { border-color: var(--accent); }
-.tick input:checked, .task input[type="checkbox"]:checked { border-color: var(--success); background: var(--success); }
-.tick input:checked::after, .task input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 4.5px; top: 1px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(42deg); }
-.today-tasks { width: calc(100% - 20px); margin-top: 8px; padding: 4px 6px 6px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
+.tick input, .task input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer; position: relative; border: 1.5px solid transparent; border-radius: 5px; appearance: none; background: linear-gradient(var(--surface), var(--surface)) padding-box, linear-gradient(125deg, var(--accent), var(--at-work), var(--success), var(--accent)) border-box; background-size: 100% 100%, 260% 260%; animation: task-shine 4.5s linear infinite; transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.25s ease; }
+.tick input:hover, .task input[type="checkbox"]:hover { transform: scale(1.08); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+.tick input:checked, .task input[type="checkbox"]:checked { border-color: transparent; background: var(--blend) border-box; animation: tick-pop 0.38s cubic-bezier(0.22, 1.4, 0.36, 1) forwards; }
+.tick input:checked::after, .task input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 5px; top: 1.5px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(42deg); animation: tick-draw 0.26s cubic-bezier(0.22, 1.35, 0.36, 1) both; }
+.today-tasks { width: calc(100% - 20px); max-width: 100%; overflow: hidden; margin-top: 8px; padding: 4px 6px 6px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
 .tasks-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 8px 0 10px; border: 0; border-radius: 7px; background: none; text-align: left; }
 .tasks-head:hover, .task:hover { background: var(--hover); }
 .tasks-head > .icon { flex: none; color: var(--faint); }
 .tasks-head .next { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .tasks-head .count { padding: 1px 8px; }
-.task { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 7px; }
+.task { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 34px; padding: 0 10px; border-radius: 7px; transition: opacity 0.28s ease, transform 0.28s ease; }
+.task.completing { opacity: 0.45; transform: translateY(4px); }
+.task.completing button { color: var(--faint); background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 52%; background-size: 0% 1.5px; animation: home-strike 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+@keyframes home-strike { from { background-size: 0% 1.5px; } to { background-size: 100% 1.5px; } }
 .task button, .task.add input { flex: 1; min-width: 0; min-height: 32px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 14px; text-align: left; }
 .task.add .icon { flex: none; width: 18px; color: var(--faint); }
 .task.add input::placeholder { color: var(--faint); }
@@ -599,7 +614,7 @@ dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding
   *, ::before, ::after { transition: none !important; }
   .alive { animation: none; color: var(--faint); background: none; }
   .spin { animation-duration: 4s; }
-  dialog[open], .menu, .landing, .landing .stamp, .got, .reached, .level-up > * { animation: none; }
+  dialog[open], .menu, .landing, .landing .stamp, .got, .reached, .level-up > *, .line[data-kind="check"]::before, .line[data-done]::before, .line[data-done]::after, .line.just-done, .tick input, .task input[type="checkbox"], .task input[type="checkbox"]:checked::after, .task.completing button { animation: none; }
   .level-up > i { transform: none; }
 }
 
@@ -698,13 +713,14 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 @keyframes level-out { to { opacity: 0; } }
 
 /* Other models a reply asked */
-.helpers { display: grid; gap: 5px; }
-.helper { border: 1.5px solid var(--line); border-radius: 6px; font-size: 13px; }
-.helper > summary { gap: 8px; min-width: 0; padding: 7px 12px; color: var(--faint); }
+.helpers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+.helper { min-width: 0; max-width: 100%; overflow: hidden; border: 1.5px solid var(--line); border-radius: 6px; font-size: 13px; }
+.helper > summary { gap: 8px; min-width: 0; max-width: 100%; padding: 7px 12px; color: var(--faint); }
 .helper > summary strong { flex: none; color: var(--text); }
 .helper[data-state="done"] > summary > .icon:nth-child(2) { color: var(--success); }
 .helper[data-state="failed"] > summary > .icon:nth-child(2) { color: var(--danger); }
-.helper > div { display: grid; gap: 10px; padding: 4px 14px 13px 34px; }
+.helper > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 4px 14px 13px 34px; }
+.helper > div > * { min-width: 0; }
 .helper > div > .faint { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* On or off */

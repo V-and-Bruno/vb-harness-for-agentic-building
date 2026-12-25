@@ -9,7 +9,17 @@
     "signIn": "claude auth login",
     "env": ["CLAUDE_CONFIG_DIR"],
     "contextTokens": 200000,
-    "models": [{ "id": "default", "label": "Your plan's default" }, { "id": "opus", "label": "Opus" }, { "id": "sonnet", "label": "Sonnet" }, { "id": "haiku", "label": "Haiku" }],
+    "recommendedMode": "quick",
+    "autoTrust": ["*"],
+    "models": [
+      { "id": "default", "label": "Your plan's default" },
+      { "id": "claude-opus-5-6", "label": "Opus 5.6" },
+      { "id": "claude-sonnet-5-6", "label": "Sonnet 5.6" },
+      { "id": "claude-opus-5-5", "label": "Opus 5.5" },
+      { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5" },
+      { "id": "claude-fable-5-2", "label": "Fable 5.2" },
+      { "id": "claude-haiku-5-5", "label": "Haiku 5.5" }
+    ],
     "status": { "argv": ["auth", "status"], "is": { "loggedIn": true } },
     "ask": {
       "argv": ["-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--restricted", "--strict-mcp-config", "--no-session-persistence"],
@@ -54,6 +64,8 @@
     "signIn": "codex login",
     "env": ["CODEX_HOME"],
     "contextTokens": 128000,
+    "recommendedMode": "quick",
+    "autoTrust": ["*"],
     "models": [{ "id": "default", "label": "The tool's own choice" }],
     "status": { "argv": ["login", "status"] },
     "ask": {
@@ -97,7 +109,9 @@
     "signIn": "gemini",
     "env": ["GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT"],
     "contextTokens": 200000,
-    "models": [{ "id": "default", "label": "Automatic" }, { "id": "pro", "label": "Pro" }, { "id": "flash", "label": "Flash" }],
+    "recommendedMode": "quick",
+    "autoTrust": ["gemini-4-neon", "neon"],
+    "models": [{ "id": "default", "label": "Automatic" }, { "id": "gemini-4-neon", "label": "Neon" }, { "id": "pro", "label": "Pro (latest)" }, { "id": "flash", "label": "Flash (latest)" }],
     "ask": {
       "argv": ["--output-format", "stream-json", "--approval-mode", "plan", "--skip-trust"],
       "model": ["--model", "{model}"],

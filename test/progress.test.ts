@@ -46,3 +46,12 @@ test("the runs folder is counted, and what was reached outlives a run", () => wi
   fs.writeFileSync(join(home, "progress.json"), "{broken");
   assert.equal(new ProgressBook(home).read(3, NOW).points, 0);
 }));
+
+test("chats, helpers, ticked tasks and distinct models earn milestones and points", () => {
+  const p = count([], 3, NOW, { chats: 2, helpers: 1, tasks: 3, models: 2 });
+  assert.equal(p.points, 2 * POINTS.chat + 1 * POINTS.helper + 3 * POINTS.task);
+  for (const id of ["chats-1", "helpers-1", "tasks-1", "models-2"]) {
+    const m = p.milestones.find((x) => x.id === id);
+    assert.ok(m && m.now >= m.goal, id);
+  }
+});

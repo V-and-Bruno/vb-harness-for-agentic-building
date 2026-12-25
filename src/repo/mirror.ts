@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import * as fs from "node:fs";
-import { absolute, isDir, isSymlink, join, realpath } from "../fsx.ts";
+import { isDir, isSymlink, join, realpath } from "../fsx.ts";
 
 // Mirrors a git-ignored dependency folder (node_modules) from the user's repository into a worktree, so the project's
 // own tools can run there. Files are hard links where the file system allows them (fast, no extra space) and copies
@@ -26,9 +26,9 @@ export interface MirrorResult {
  * @returns null when there is nothing to mirror or the target already looks complete
  */
 export async function mirror(from: string, to: string): Promise<MirrorResult | null> {
-  if (!isDir(from) || isSymlink(from)) return null;
-  if (fs.existsSync(to) && (!isDir(to) || isSymlink(to) || !isIncomplete(from, to))) return null;
-  const base = absolute(from);
+  if (!isDir(from)) return null;
+  const base = realpath(from);
+  if (fs.existsSync(to) && (!isDir(to) || isSymlink(to) || !isIncomplete(base, to))) return null;
   const result: MirrorResult = { files: 0, skipped: [] };
   const visit = async (rel: string): Promise<void> => {
     const source = rel === "" ? base : join(base, rel);

@@ -28,6 +28,8 @@ export interface ModelChoice {
   keyEnv?: string | null;
   /** write it as the second model, for the planner and reviewers */
   second?: boolean;
+  /** switch the primary model roles to this profile when config already exists */
+  primary?: boolean;
 }
 
 /**
@@ -61,7 +63,11 @@ export function useModel(file: string, choice: ModelChoice): Json {
     cfg["roles"] = Object.fromEntries(Object.keys(isObject(cfg["roles"]) ? cfg["roles"] : {}).map((role) => [role, name]));
     applyMode(cfg, DEFAULT_MODE);
   } else {
+    const previous = primaryProfile(cfg);
     profiles[name] = profile;
+    if (choice.primary && !second && isObject(cfg["roles"])) {
+      for (const [role, current] of Object.entries(cfg["roles"])) if (current === previous) cfg["roles"][role] = name;
+    }
   }
   if (second) assignSecond(cfg, name);
   return write(file, cfg);
@@ -89,7 +95,7 @@ export function updateSettings(file: string, change: { mode?: string | undefined
  * @param change.everything give it every role
  * @throws ParseError
  */
-export function connectAssistant(file: string, id: string, change: { model?: string | undefined; helper?: boolean | undefined; everything?: boolean | undefined }): Json {
+export function connectAssistant(file: string, id: string, change: { model?: string | undefined; helper?: boolean | undefined; everything?: boolean | undefined; recommendedMode?: string | null | undefined }): Json {
   const known = isFile(file) ? readConfigJson(file) : null;
   const existing = known !== null && isObject(known["profiles"]) && isObject(known["profiles"][id]) ? known["profiles"][id] : null;
   if (existing !== null && toolOf(String(existing["baseUrl"])) !== id) throw new ParseError(`the config already has a profile named ${id} for something else: rename it first`);
@@ -97,6 +103,7 @@ export function connectAssistant(file: string, id: string, change: { model?: str
   const helper = change.helper ?? (existing === null || namesIn(cfg["helpers"]).includes(id));
   cfg["helpers"] = [...namesIn(cfg["helpers"]).filter((n) => n !== id), ...(helper ? [id] : [])];
   if (change.everything) cfg["roles"] = Object.fromEntries(ROLES.map((role) => [role, id]));
+  if ((known === null || change.everything) && change.recommendedMode) applyMode(cfg, change.recommendedMode);
   return write(file, cfg);
 }
 

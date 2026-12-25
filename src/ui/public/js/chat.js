@@ -8,7 +8,8 @@ import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } fr
 import { $, alive, announce, button, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
-import { homeProgress } from "./progress.js";
+import { homeProgress, loadProgress } from "./progress.js";
+import { makeWebsite } from "./projects.js";
 import { homeTasks } from "./taskmaster.js";
 import { whatRuns } from "./settings.js";
 
@@ -101,9 +102,9 @@ function lookups(steps = []) {
   const label = el("span");
   let [n, project] = [0, true];
   const add = (s) => {
-    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used" }[s.tool] ?? "Looked at";
-    list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : s.tool === "mcp" ? " (it did not work)" : " (not found)"}` }));
-    project &&= !["skill", "mcp"].includes(s.tool);
+    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:" }[s.tool] ?? "Looked at";
+    list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma"].includes(s.tool) ? " (it did not work)" : " (not found)"}` }));
+    project &&= !["skill", "mcp", "figma"].includes(s.tool);
     label.textContent = `${project ? "Looked at your project" : "Looked things up"} (${n += 1})`;
   };
   steps.forEach(add);
@@ -136,9 +137,7 @@ export function streamReply(id, chat, again) {
   const body = el("div", { class: "prose" });
   const node = el("div", { class: "msg" }, wait, body);
   const source = new EventSource(`/api/streams/${id}`);
-  streams.set(chat.id, { id, node });
-  view().querySelector(".col")?.append(node);
-  let [text, timer, thought, looked, asked] = ["", null, null, null, null];
+  let [text, timer, thought, looked, asked, ended] = ["", null, null, null, null, false];
   const paint = () => {
     timer = null;
     const follow = isAtEnd();
@@ -146,20 +145,33 @@ export function streamReply(id, chat, again) {
     if (follow) toEnd();
   };
   const on = (name, use) => source.addEventListener(name, (ev) => {
+    if (ended) return;
     const follow = isAtEnd();
     use(ev.data === undefined ? {} : JSON.parse(ev.data));
     if (follow && app.chat?.id === chat.id) toEnd();
   });
   const end = async () => {
+    if (ended) return;
+    ended = true;
     source.close();
     clearTimeout(timer);
     wait.remove();
-    streams.delete(chat.id);
+    if (streams.get(chat.id)?.id === id) streams.delete(chat.id);
     if (app.chat?.id === chat.id) app.chat = await get(`/api/chats/${chat.id}`).catch(() => app.chat);
     go("chats");
     go("sync");
     void takeLimits();
+    void loadProgress({ celebrate: true });
   };
+  const cancel = () => {
+    if (ended) return;
+    if (text) paint();
+    thought?.done();
+    node.append(el("p", { class: "remark", text: "Stopped." }));
+    void end();
+  };
+  streams.set(chat.id, { id, node, cancel });
+  view().querySelector(".col")?.append(node);
   on("text", (d) => {
     wait.remove();
     thought?.done();
@@ -183,7 +195,7 @@ export function streamReply(id, chat, again) {
     if (asked === null) node.insertBefore((asked = helperRows()).node, body);
     asked.set(d, d.id);
   });
-  on("notice", (d) => node.insertBefore(el("p", { class: "remark", text: d.text }), body));
+  on("notice", (d) => node.insertBefore(el("p", { class: "remark" }, d.text, " ", d.text.includes("Settings → Models") && !REMOTE && button("Open Settings", () => go("settings", "models"))), body));
   on("done", (d) => {
     thought?.done(d.thinkingMs);
     paint();
@@ -214,8 +226,8 @@ export function drawHome() {
 const ready = () => el("div", { class: "home" }, el("h2", { text: "What should we build?" }), homeProgress(), homeTasks());
 
 function starters() {
-  const card = (sign, text, action, title = null) => {
-    const b = el("button", { type: "button", title, onclick: async () => {
+  const card = (sign, text, action, title = null, best = false) => {
+    const b = el("button", { type: "button", class: best ? "best" : null, title, onclick: async () => {
       b.disabled = true;
       try {
         await action();
@@ -227,13 +239,14 @@ function starters() {
     } }, icon(sign), el("span", { text }));
     return b;
   };
-  if (REMOTE || app.projects.length === 0) return [!REMOTE && app.state.chats.length === 0 && card("chat", "Bring my old chats", () => go("settings", "import"), "From other apps on this computer or an export file"), card("play", "Watch a demo build", runDemo, "It touches none of your files")].filter(Boolean);
+  const site = !REMOTE && !app.state.missing?.includes("npm") && card("globe", "Make a website", () => makeWebsite(), "Say what it is for. VB Scoot asks the rest and writes the code.", true);
+  if (REMOTE || app.projects.length === 0) return [site, !REMOTE && app.state.chats.length === 0 && card("chat", "Bring my old chats", () => go("settings", "import"), "From other apps on this computer or an export file"), card("play", "Watch a demo build", runDemo, "It touches none of your files")].filter(Boolean);
   const askAbout = (text) => () => {
     lookAtProject();
     loadDraft(text);
     $("input").focus();
   };
-  return [card("eye", "Explain how my project works", askAbout("Look at my project and explain in plain words how it works.")), card("sparkles", "Suggest small improvements", askAbout("Look at my project and suggest three small improvements. Say why each one helps."))];
+  return [site, card("eye", "Explain how my project works", askAbout("Look at my project and explain in plain words how it works.")), card("sparkles", "Suggest small improvements", askAbout("Look at my project and suggest three small improvements. Say why each one helps."))].filter(Boolean);
 }
 
 /** After a model was chosen: back to the start page, now ready, and drawn again once it is known what the model can do. */

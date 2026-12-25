@@ -1,6 +1,7 @@
 # Local config and run data (I13)
 config.json
 chats/
+/taskmaster/
 runs/
 logs/
 .cache/

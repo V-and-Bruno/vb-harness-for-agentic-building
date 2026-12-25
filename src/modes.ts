@@ -29,7 +29,7 @@ export const MODES: ReadonlyMap<string, Mode> = new Map([
   }],
   ["quick", {
     label: "Quick",
-    text: "no review and fewer tries, good for trying things out",
+    text: "no extra review passes and fewer tries — saves tokens on strong models",
     settings: { review: "off", requireGreenBaseline: false, maxFixRounds: 2 },
   }],
 ]);

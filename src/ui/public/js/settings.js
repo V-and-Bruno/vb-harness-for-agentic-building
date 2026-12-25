@@ -6,7 +6,7 @@ import { appearanceTab } from "./appearance.js";
 import { careChoices } from "./build.js";
 import { assistantsTab, toolsTab } from "./connections.js";
 import { MOD, enterSends, project } from "./composer.js";
-import { $, button, choices, copy, dropdown, el, icon, problem, remember, working } from "./dom.js";
+import { $, button, choices, confirmed, copy, copyButton, dialog, dropdown, el, icon, problem, remember, remembered, working } from "./dom.js";
 import { progressTab } from "./progress.js";
 import { projectsTab } from "./projects.js";
 import { importTab } from "./import.js";
@@ -26,7 +26,9 @@ export async function drawSettings(tab, back = leave) {
     ...TABS.filter(([id]) => !REMOTE || ON_PHONE.includes(id)).map(([id, name, sign]) => el("button", { type: "button", class: "row-btn", "aria-current": id === shown ? "page" : null, onclick: () => {
       document.body.classList.remove("side-open");
       return drawSettings(id);
-    } }, icon(sign), el("span", { class: "path", text: name }))));
+    } }, icon(sign), el("span", { class: "path", text: name }))),
+    app.state.version && el("span", { class: "grow" }),
+    app.state.version && el("button", { type: "button", class: "row-btn faint", title: "Version and updates", onclick: () => drawSettings("help") }, el("span", { class: "path", text: `VB Harness v${app.state.version}` })));
   const old = $("view").querySelector(".settings");
   const body = el("div", { class: "stack" }, working("Loading"));
   const page = el("div", { class: "settings" }, el("h2", { text: TABS.find(([id]) => id === shown)[1] }), body);
@@ -87,8 +89,23 @@ async function modelsTab(again) {
     !all.some((p) => p.up || p.cli) && el("section", { class: "item" }, el("p", { text: "Nothing found. Install one of these programs, start a model in it, and click Look again." }),
       el("div", { class: "row" }, link("https://lmstudio.ai/", "LM Studio (easiest)"), link("https://ollama.com/download", "Ollama")), el("p", {}, link("https://www.youtube.com/watch?v=396Xg5ZSL80", "Video: set up LM Studio"))),
     otherServer(use),
-    s.figma && el("p", { class: "note", text: s.figma.set ? "Figma links in your messages are read." : `To let the model read Figma links, set the ${s.figma.env} environment variable to a read-only Figma token.` }),
+    s.figma && figma(s.figma),
   ];
+}
+
+/** Connecting Figma: what to do now, in order. The token goes into the computer's own settings, never into this page. */
+function figma({ env, set }) {
+  const windows = navigator.userAgent.includes("Windows");
+  const steps = [
+    el("li", {}, "Make a token: in Figma, click your name at the top left, then Settings, Security, Generate new token. Allow it to read file content and nothing else, and copy it. ", link("https://www.figma.com/settings", "Open Figma settings")),
+    ...(windows ? [el("li", {}, "Press the Windows key, type ", el("strong", { text: "environment variables" }), " and open ", el("strong", { text: "Edit environment variables for your account" }), "."),
+      el("li", {}, "Click New. Name: ", el("code", { text: env }), " ", copyButton(env), " Value: paste the token. Click OK twice.")] :
+      [el("li", {}, "Set the environment variable ", el("code", { text: env }), " ", copyButton(env), " to that token, in the file your terminal reads when it starts.")]),
+    el("li", { text: "Close VB Harness completely and start it again." }),
+  ];
+  return el("section", { class: "item" }, el("div", { class: "row" }, el("h3", { text: "Figma" }), el("span", { class: "grow" }), el("span", { class: set ? "good" : "faint", text: set ? "token found" : "not connected" })),
+    set ? el("p", { class: "note", text: "Paste a link to a frame into a message, and the model reads the design. In Figma: right-click the frame, Copy/Paste as, Copy link to selection." }) :
+      el("details", {}, el("summary", {}, icon("right"), "Connect Figma, so models can read your designs"), el("ol", {}, steps), el("p", { class: "note", text: "Never paste the token into a chat or into this page." })));
 }
 
 function second(s, again) {
@@ -208,11 +225,49 @@ export async function syncLan() {
   else if ($("banner").textContent.startsWith("Phones")) banner(null);
 }
 
+/** The app does not update itself. It shows the download and the steps, for the way this copy was installed. */
+function showUpdate(u) {
+  const steps = u.git
+    ? [["Close VB Harness."], ["Open a terminal in this folder: ", el("code", { text: u.folder })], ["Type this and press Enter: ", el("code", { text: "git pull" }), copyButton("git pull")], ["Start VB Harness again."]]
+    : [["Press ", el("strong", { text: "Download" }), " below, then unzip the file."], ["Close VB Harness."],
+      ["Copy everything inside the new folder into this one, and choose ", el("strong", { text: "Replace" }), ": ", el("code", { text: u.folder }), copyButton(u.folder)], ["Start VB Harness again."]];
+  dialog(`Get version ${u.latest}`, el("div", {}, el("ol", {}, steps.map((step) => el("li", {}, step))), el("p", { class: "note", text: "Your chats, projects and settings stay as they are." })),
+    [link(u.url, "What is new"), !u.git && el("a", { class: "btn primary", href: u.download, target: "_blank", rel: "noopener noreferrer", text: "Download" })]);
+}
+
+/** Quietly prompt once if a newer release of VB Harness is out. */
+export async function syncUpdate() {
+  if (REMOTE) return;
+  const u = await get("/api/update").catch(() => null);
+  if (!u?.available || !u.latest || remembered("dismissedUpdate") === u.latest) return;
+  if (!$("banner").hidden) return;
+  banner(`VB Harness v${u.latest} is available (you have v${u.current}).`,
+    button("Get it", () => showUpdate(u), { primary: true }),
+    el("a", { class: "btn quiet", href: u.url, target: "_blank", rel: "noopener noreferrer" }, "Release notes"),
+    button("Dismiss", () => {
+      remember("dismissedUpdate", u.latest);
+      banner(null);
+    }, { quiet: true }));
+}
+
 // --- check, help, advanced ---
 
 async function helpTab() {
   const list = el("div", { class: "checks" });
+  const updateBox = el("div");
   const alt = MOD === "Cmd" ? "Option" : "Alt";
+  const versionInfo = [app.state.version && `VB Harness v${app.state.version}`, app.state.runtime?.node && `Node ${app.state.runtime.node}`, app.state.runtime?.platform].filter(Boolean).join(" · ");
+  const checkUpdate = button("Check for updates", async () => {
+    updateBox.replaceChildren(working("Checking for updates…"));
+    const u = await get("/api/update?refresh=1").catch(() => null);
+    if (!u || !u.latest) {
+      updateBox.replaceChildren(el("p", { class: "note", text: "Could not check for updates right now (offline or GitHub unreachable)." }));
+    } else if (u.available) {
+      updateBox.replaceChildren(el("div", { class: "row" }, el("strong", { text: `Update available: v${u.latest}` }), el("span", { class: "note", text: `(you have v${u.current})` }), button("Get it", () => showUpdate(u), { primary: true }), link(u.url, "Release notes")));
+    } else {
+      updateBox.replaceChildren(el("p", { class: "good", text: `You are on the latest version (v${u.current}).` }));
+    }
+  });
   const check = button("Check my setup", async () => {
     list.replaceChildren(working("Checking…"));
     const p = project()?.name;
@@ -224,6 +279,11 @@ async function helpTab() {
       ...checks.map((c) => el("p", { class: c.ok ? "good" : "problem" }, icon(c.ok ? "check" : "x"), el("span", {}, el("strong", { text: `${c.area} ` }), c.detail, !c.ok && c.fix && el("span", { class: "note", text: ` ${c.fix}` })))));
   }, { primary: true });
   return [
+    el("section", { class: "item" }, el("h3", { text: "Version" }),
+      el("p", {}, el("strong", { text: versionInfo || "VB Harness" })),
+      el("p", { class: "note", text: "Include this when reporting an issue so we know which version you are running." }),
+      el("div", { class: "row" }, versionInfo && button("Copy version info", (b) => copy(versionInfo, b), { icon: "copy" }), !REMOTE && checkUpdate),
+      updateBox),
     !REMOTE && [el("h3", { text: "Is everything ready?" }), el("p", { text: "Looks for anything that would stop a build. Changes nothing." }), el("div", { class: "row" }, check), list],
     el("h3", { text: "How it works" }), el("ol", {}, ["Add a project, or create a new one.", "Say what you want in Build. The work is split into small parts.", "The model writes each part in a separate copy. A part is kept only if your project's checks pass.", "Look at the changes, edit them if you like, then add them to your project."].map((text) => el("li", { text }))),
     el("p", {}, link("https://vb-harness.vandbruno.net/", "Read the guide")),

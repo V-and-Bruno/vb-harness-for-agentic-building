@@ -3,8 +3,10 @@
 
 import { isUtf8 } from "node:buffer";
 import * as fs from "node:fs";
-import { ContextOverflowError, ModelOutputError, ModelUnavailableError, PathError } from "../errors.ts";
-import { isDir, isFile, isSymlink, join, realpath } from "../fsx.ts";
+import { ConfigError, ContextOverflowError, ModelOutputError, ModelUnavailableError, ParseError, PathError } from "../errors.ts";
+import { PICTURE_FORMATS } from "../figma/source.ts";
+import { FIGMA_READ, type FigmaTools, formatOf } from "../figma/tools.ts";
+import { isDir, isFile, isSymlink, join, realpath, writeAtomic } from "../fsx.ts";
 import type { Gate, Stack } from "../gates/gate.ts";
 import type { GateResult, Runner } from "../gates/runner.ts";
 import { type Json, isObject } from "../parse.ts";
@@ -14,6 +16,7 @@ import type { RepoMap } from "../repo/map.ts";
 import { isProtected, normalizePath, normalizedOrNull, resolveInWorktree } from "../repo/paths.ts";
 import { READ_FILE_BYTES, READ_OUTPUT_BYTES, numberedRange } from "../repo/read.ts";
 import type { Worktree } from "../repo/worktree.ts";
+import { SCOOT_WRITES, ScootTools } from "../scoot/tools.ts";
 import { type Edit, applyEdits } from "../task/edits.ts";
 import { linesOf } from "../text.ts";
 import { fence } from "../untrusted.ts";
@@ -49,8 +52,8 @@ const CHECK_CONFIG = [
  */
 const OPTIONAL_NOTE = "This check is optional: it never blocks the task. Fix it only when the fix is small and certain; otherwise leave it and go on.";
 
-const WRITE_TOOLS = ["edit_file", "write_file", "append_file", "delete_file"];
-export const CHECK_TOOLS = ["run_gate", "run_command"];
+const WRITE_TOOLS = ["edit_file", "write_file", "append_file", "delete_file", "figma_image", ...SCOOT_WRITES];
+export const CHECK_TOOLS = ["run_gate", "run_command", "scoot_check"];
 
 /** @returns whether the tool writes files */
 export function isWriteTool(name: string): boolean {
@@ -99,6 +102,10 @@ export interface ToolboxOptions {
   /** asks the user; null offers no such tool */
   ask?: ((question: string) => Promise<string>) | null;
   /** other models the agent may ask, by name; null offers no such tool */
+  /** designs the user linked to; tools for them are offered once there is a link */
+  figma?: FigmaTools | null;
+  /** a VB Scoot project: its own tools take the place of every tool that reads or writes files or runs checks */
+  scoot?: ScootTools | null;
   helpers?: { names: readonly string[]; ask: (name: string, question: string) => Promise<string> } | null;
 }
 
@@ -152,6 +159,17 @@ export class Toolbox {
     const { writable = false, runner = null, settings, stack, ask = null, helpers = null } = this.#o;
     const tool = (name: string, description: string, properties: Json, required = Object.keys(properties)): ToolDefinition =>
       ({ type: "function", function: { name, description, parameters: { type: "object", properties, required } } });
+    const asking = ask ? [tool("ask_user", this.#o.scoot ? "Ask the user one short question, when only they can know the answer. It may take minutes." : "Ask the user one short question when the task is ambiguous and the code cannot tell you the answer (at most " +
+      `${QUESTION_CHARS} characters). Their trusted answer comes back directly; it may take minutes.`, { question: STR })] : [];
+    const design = [
+      ...(this.#o.figma?.hasLinks || (this.#o.figma && this.#o.scoot) ? [tool(FIGMA_READ.name, FIGMA_READ.description, FIGMA_READ.properties, []), ...(!writable ? [] : [this.#o.scoot
+        ? tool("figma_image", "Save a picture, icon or logo of the design; node is its id from figma_read. Then give the file to scoot_image or scoot_logo.", { node: STR })
+        : tool("figma_image", `Save a picture or icon of the design as a new file; node is its id from figma_read. The path's ending decides the format: ${PICTURE_FORMATS.join(", ")}. Use svg for icons.`, { node: STR, path: STR })])] : []),
+    ];
+    if (this.#o.scoot) {
+      return [...ScootTools.tools.map(([name, description, properties, required]) => tool(name, description, properties, required)), ...design, ...asking,
+        tool("finish", "Say you are done, when scoot_next says the site is ready and scoot_check finds nothing to repair. Name what is still missing from the user.", { summary: STR })];
+    }
     const gates = [...stack.gates.values()].map((g) => `${g.name} (${g.blocking ? "blocking" : "optional"}, scope: ${g.scope})`).join(", ");
     const commands = [...settings.commands.values()].map((c) => `${signature(c)}: ${c.description}`).join("; ");
     const removable = this.#deletable.size === 0 ? "" : ` (${[...this.#deletable].join(", ")})`;
@@ -174,8 +192,8 @@ export class Toolbox {
       ...(runner ? [tool("run_gate", `Run one of the project's checks on your changes: ${gates}. Returns pass or fail, the problems found and the end of the output.`, { name: STR })] : []),
       ...(runner && commands !== "" ? [tool("run_command", `Run a command the project allows: ${commands}. Give its name and its parameters.`,
         { name: STR, params: { type: "object" } }, ["name"])] : []),
-      ...(ask ? [tool("ask_user", "Ask the user one short question when the task is ambiguous and the code cannot tell you the answer (at most " +
-        `${QUESTION_CHARS} characters). Their trusted answer comes back directly; it may take minutes.`, { question: STR })] : []),
+      ...design,
+      ...asking,
       ...(helpers ? [tool("ask_model", "Ask another model for a second opinion or help with one part. It sees only your question: put the code and errors it needs in it. It only answers.",
         { model: { type: "string", enum: helpers.names }, question: STR })] : []),
       tool("finish", writable ? "Say you are done, with a short summary of what you changed and why. The harness then runs the project's checks itself." : "Hand in your findings.",
@@ -191,7 +209,9 @@ export class Toolbox {
     try {
       result = await this.#dispatch(name, args);
     } catch (error) {
-      if (!(error instanceof ToolError || error instanceof PathError)) throw error;
+      // Designs and VB Scoot say what is wrong with errors of their own.
+      const told = error instanceof ToolError || error instanceof PathError || (/^(?:figma|scoot)_/.test(name) && (error instanceof ConfigError || error instanceof ParseError));
+      if (!told) throw error;
       result = `error: ${error.message}`;
       ok = false;
     }
@@ -205,7 +225,18 @@ export class Toolbox {
     if (isWriteTool(name) || name === "view_diff") {
       if (!this.#o.writable) throw new ToolError("this agent only reads; it cannot change files");
     }
+    const { scoot, figma } = this.#o;
+    if (scoot && !["figma_read", "figma_image", "ask_user", "finish"].includes(name)) {
+      if (!name.startsWith("scoot_")) throw new ToolError(`there is no tool ${JSON.stringify(name.slice(0, 40))} here: VB Scoot writes the code and the files. Go on with scoot_next`);
+      const { ok, text } = await scoot.call(name, a);
+      if (!ok) throw new ToolError(text);
+      return text;
+    }
     switch (name) {
+      case "figma_read":
+        if (!figma) throw new ToolError("there is no design to read");
+        return figma.read(a);
+      case "figma_image": return this.#picture(a);
       case "read_file": return this.#readFile(path, Number(a["start_line"]) || 0, Number(a["end_line"]) || 0);
       case "list_dir": return this.#listDir(path);
       case "search": return this.#search(textOf(a["text"]), path);
@@ -411,6 +442,26 @@ export class Toolbox {
     if (!this.touched.has(rel) && this.touched.size >= max) {
       throw new ToolError(`this task may change at most ${max} files (${[...this.touched].sort().join(", ")}); finish, and leave the rest to another task`);
     }
+  }
+
+  // A picture of a design as a new file: never over another one, and only where the task may write.
+  async #picture(a: Json): Promise<string> {
+    const { figma, scoot } = this.#o;
+    if (!figma) throw new ToolError("there is no design to take pictures from");
+    const rel = normalizePath(scoot ? scoot.pictureFile(textOf(a["node"]), "png") : a["path"]);
+    const format = formatOf(rel);
+    if (format === null) throw new ToolError(`path must end in ${PICTURE_FORMATS.map((f) => `.${f}`).join(", ")}`);
+    const full = this.#resolve(rel);
+    if (this.#only !== null) this.#refuse(rel);
+    if (fs.existsSync(full)) {
+      if (this.created.has(rel)) return `${rel}: saved before; use it`;
+      throw new ToolError(`${rel} exists already; choose another name`);
+    }
+    const data = await figma.picture(a, format);
+    writeAtomic(full, data);
+    // Not "touched": checks of touched files are for code.
+    this.created.add(rel);
+    return `${rel}: saved (${Math.ceil(data.length / 1024)} KB)${scoot ? ". Now give this file to scoot_image or scoot_logo" : ""}`;
   }
 
   async #viewDiff(): Promise<string> {
