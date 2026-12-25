@@ -86,8 +86,12 @@ export function markdown(text) {
       const code = [];
       for (i += 1; i < lines.length && !lines[i].trim().startsWith(fence[1]); i += 1) code.push(lines[i]);
       i += 1;
-      root.append(el("div", { class: "code" }, el("div", { class: "row" }, el("span", { text: fence[2] || "code" }), el("span", { class: "grow" }), copyButton(code.join("\n"))),
-        el("pre", {}, el("code", {}, highlight(code.join("\n"), langOf(fence[2]))))));
+      const rawLang = fence[2] || "";
+      const isDesign = /^(?:design|design-directions?|theme)$/i.test(rawLang);
+      const label = isDesign ? (/^theme$/i.test(rawLang) ? "Theme" : "Design directions") : (rawLang || "code");
+      const syntax = isDesign ? (/^\s*[:.]/.test(code.join("\n")) ? "css" : "json") : langOf(rawLang);
+      root.append(el("div", { class: `code${isDesign ? " design-block" : ""}` }, el("div", { class: "row" }, el("span", { text: label }), el("span", { class: "grow" }), copyButton(code.join("\n"))),
+        el("pre", {}, el("code", {}, highlight(code.join("\n"), syntax)))));
     } else if (heading) {
       flush();
       root.append(el(`h${Math.min(heading[1].length + 1, 4)}`, {}, inline(heading[2])));

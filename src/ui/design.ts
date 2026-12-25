@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { ParseError, PathError } from "../errors.ts";
-import { basename, isDir, isFile, join, readJson } from "../fsx.ts";
+import { basename, isDir, isFile, join, readJson, writeJson } from "../fsx.ts";
 import { type Json, isObject } from "../parse.ts";
 import { isProtected, normalizePath, resolveInWorktree } from "../repo/paths.ts";
 import { inkOn } from "./appearance.ts";
@@ -514,4 +514,275 @@ function titleCase(raw: string): string {
 /** Export basename helper for v3 stylesheet display. */
 export function stylesheetLabel(rel: string | null): string {
   return rel ? basename(rel) : "";
+}
+
+// --- v2: Compare 3 Directions store & validation ---
+
+export const MAX_DIRECTIONS = 3;
+const DIRECTIONS_FILE = "design-directions.json";
+const DIRECTION_KEY = /^(?:chat:[\w-]{1,64}|project:[A-Za-z0-9._-]{1,64})$/;
+const SPACING_CHOICES = ["compact", "balanced", "airy"] as const;
+const FONT_PRESETS = ["sans", "editorial", "serif", "geometric", "mono"] as const;
+const SAFE_RADIUS = /^(?:0|\d{1,2}(?:\.\d+)?(?:px|rem|em)|999px)$/;
+
+export interface DesignDirection {
+  id: string;
+  label: string;
+  notes: string;
+  palette: string;
+  accent: string;
+  bg?: string;
+  surface?: string;
+  text?: string;
+  look: string;
+  font: string;
+  radius: string;
+  spacing: string;
+  motion?: string;
+  header?: string;
+  footer?: string;
+  background?: string;
+  cssVars: Record<string, string>;
+}
+
+export function directionKey(project?: string, chat?: string): string {
+  const c = (chat ?? "").trim();
+  if (c !== "") {
+    const key = `chat:${c}`;
+    if (!DIRECTION_KEY.test(key)) throw new ParseError("invalid chat id for design directions");
+    return key;
+  }
+  const p = (project ?? "").trim();
+  if (p !== "") {
+    const key = `project:${p}`;
+    if (!DIRECTION_KEY.test(key)) throw new ParseError("invalid project name for design directions");
+    return key;
+  }
+  throw new ParseError("provide project or chat for design directions");
+}
+
+export function directionToCssVars(d: Omit<DesignDirection, "cssVars"> & { cssVars?: Record<string, string> }): Record<string, string> {
+  const pal = PALETTE_SURFACES[d.palette] ?? PALETTE_SURFACES["light"]!;
+  const look = LOOK_STYLES[d.look] ?? LOOK_STYLES["soft"]!;
+  const bg = d.bg && HEX_COLOR.test(d.bg) ? d.bg : pal.bg;
+  const surface = d.surface && HEX_COLOR.test(d.surface) ? d.surface : pal.surface;
+  const text = d.text && HEX_COLOR.test(d.text) ? d.text : pal.text;
+  const accent = HEX_COLOR.test(d.accent) ? d.accent : "#2563eb";
+  const font = d.font === "editorial" || d.font === "serif"
+    ? "Georgia, 'Times New Roman', serif"
+    : d.font === "mono"
+      ? '"Cascadia Code", ui-monospace, Menlo, Consolas, monospace'
+      : "Inter, system-ui, sans-serif";
+  const radius = SAFE_RADIUS.test(d.radius) ? d.radius : look.radius;
+  const btnRadius = d.look === "pill" ? "999px" : radius;
+  const space = d.spacing === "compact" ? "12px" : d.spacing === "airy" ? "26px" : "18px";
+  return {
+    ...(d.cssVars ?? {}),
+    "--pg-bg": bg,
+    "--pg-surface": surface,
+    "--pg-text": text,
+    "--pg-muted": pal.muted,
+    "--pg-border": pal.border,
+    "--pg-accent": accent,
+    "--pg-on-accent": inkOn(accent),
+    "--pg-radius": radius,
+    "--pg-btn-radius": btnRadius,
+    "--pg-font": font,
+    "--pg-heading-weight": look.headingWeight,
+    "--pg-space": space,
+  };
+}
+
+export function parseDirection(raw: unknown, index: number): DesignDirection {
+  if (!isObject(raw)) throw new ParseError(`directions[${index}]: expected an object`);
+  const label = cleanShortText(raw["label"] ?? raw["name"] ?? raw["title"], `Direction ${index + 1}`, 60);
+  const notes = cleanShortText(raw["notes"] ?? raw["description"] ?? raw["summary"], "Visual theme direction", 300);
+
+  const rawPalette = typeof raw["palette"] === "string" && SCOOT_VALUE.test(raw["palette"].trim()) ? raw["palette"].trim().toLowerCase() : "light";
+  const palette = rawPalette in PALETTE_SURFACES ? rawPalette : "light";
+
+  const rawAccent = typeof raw["accent"] === "string" ? raw["accent"].trim() : "#2563eb";
+  if (!HEX_COLOR.test(rawAccent)) throw new ParseError(`directions[${index}].accent: expected a 6-digit hex colour such as #2563eb`);
+  const accent = rawAccent.toLowerCase();
+
+  const optHex = (field: string): string | undefined => {
+    if (raw[field] === undefined || raw[field] === null || raw[field] === "") return undefined;
+    if (typeof raw[field] !== "string" || !HEX_COLOR.test(raw[field].trim())) {
+      throw new ParseError(`directions[${index}].${field}: expected a 6-digit hex colour`);
+    }
+    return raw[field].trim().toLowerCase();
+  };
+
+  const bg = optHex("bg");
+  const surface = optHex("surface");
+  const text = optHex("text");
+
+  const rawLook = typeof raw["look"] === "string" && SCOOT_VALUE.test(raw["look"].trim()) ? raw["look"].trim().toLowerCase() : "soft";
+  const look = rawLook in LOOK_STYLES ? rawLook : "soft";
+
+  const rawFont = typeof raw["font"] === "string" ? raw["font"].trim().toLowerCase() : (look === "editorial" ? "editorial" : "sans");
+  const font = (FONT_PRESETS as readonly string[]).includes(rawFont) ? rawFont : "sans";
+
+  const rawRadius = typeof raw["radius"] === "string" ? raw["radius"].trim() : (LOOK_STYLES[look]?.radius ?? "10px");
+  const radius = SAFE_RADIUS.test(rawRadius) ? rawRadius : (LOOK_STYLES[look]?.radius ?? "10px");
+
+  const rawSpacing = typeof raw["spacing"] === "string" ? raw["spacing"].trim().toLowerCase() : "balanced";
+  const spacing = (SPACING_CHOICES as readonly string[]).includes(rawSpacing) ? rawSpacing : "balanced";
+
+  const optScoot = (field: keyof typeof SCOOT_CHOICES): string | undefined => {
+    if (typeof raw[field] !== "string" || raw[field].trim() === "") return undefined;
+    const v = raw[field].trim().toLowerCase();
+    if (!SCOOT_VALUE.test(v)) throw new ParseError(`directions[${index}].${field}: invalid value`);
+    return v;
+  };
+
+  const extraVars: Record<string, string> = {};
+  if (isObject(raw["cssVars"])) {
+    for (const [k, v] of Object.entries(raw["cssVars"]).slice(0, 20)) {
+      if (!CSS_VAR_NAME.test(k) || typeof v !== "string" || v.trim() === "" || v.length > 160 || UNSAFE_CSS_VALUE.test(v)) {
+        throw new ParseError(`directions[${index}].cssVars.${k.slice(0, 40)}: invalid CSS custom property`);
+      }
+      extraVars[k] = v.trim();
+    }
+  }
+
+  const id = typeof raw["id"] === "string" && /^[a-z0-9-]{1,32}$/i.test(raw["id"].trim()) ? raw["id"].trim() : `dir-${index + 1}`;
+  const motion = optScoot("motion");
+  const header = optScoot("header");
+  const footer = optScoot("footer");
+  const background = optScoot("background");
+
+  const base: Omit<DesignDirection, "cssVars"> = {
+    id,
+    label,
+    notes,
+    palette,
+    accent,
+    ...(bg ? { bg } : {}),
+    ...(surface ? { surface } : {}),
+    ...(text ? { text } : {}),
+    look,
+    font,
+    radius,
+    spacing,
+    ...(motion ? { motion } : {}),
+    ...(header ? { header } : {}),
+    ...(footer ? { footer } : {}),
+    ...(background ? { background } : {}),
+  };
+  return { ...base, cssVars: directionToCssVars({ ...base, cssVars: extraVars }) };
+}
+
+export function defaultDirections(): DesignDirection[] {
+  const presets = [
+    {
+      id: "dir-studio",
+      label: "Crisp Studio",
+      notes: "Clean daylight canvas with focused cobalt accent and balanced geometry.",
+      palette: "light",
+      accent: "#2563eb",
+      look: "soft",
+      font: "sans",
+      radius: "10px",
+      spacing: "balanced",
+      header: "clean",
+      background: "subtle",
+      motion: "calm",
+    },
+    {
+      id: "dir-editorial",
+      label: "Warm Editorial",
+      notes: "Tactile warm paper surface, classic serif headlines, and burnt terracotta accents.",
+      palette: "warm",
+      accent: "#c2410c",
+      look: "editorial",
+      font: "editorial",
+      radius: "4px",
+      spacing: "airy",
+      header: "centered",
+      background: "plain",
+      motion: "calm",
+    },
+    {
+      id: "dir-midnight",
+      label: "Midnight Contrast",
+      notes: "High-contrast obsidian surfaces with luminous emerald accents and crisp edges.",
+      palette: "ink",
+      accent: "#10b981",
+      look: "bold",
+      font: "geometric",
+      radius: "8px",
+      spacing: "compact",
+      header: "split",
+      background: "grid",
+      motion: "crisp",
+    },
+  ];
+  return presets.map((p, i) => parseDirection(p, i));
+}
+
+/** Persistent store for up to 3 design directions per chat or project. */
+export class DesignDirections {
+  readonly #file: string;
+
+  constructor(home: string) {
+    this.#file = join(home, DIRECTIONS_FILE);
+  }
+
+  get(key: string): { key: string; directions: DesignDirection[]; custom: boolean } {
+    const all = this.#readAll();
+    const saved = all[key];
+    if (Array.isArray(saved) && saved.length > 0) {
+      return { key, directions: saved.slice(0, MAX_DIRECTIONS), custom: true };
+    }
+    return { key, directions: defaultDirections(), custom: false };
+  }
+
+  save(key: string, rawDirections: unknown): { key: string; directions: DesignDirection[]; custom: boolean } {
+    if (!Array.isArray(rawDirections) || rawDirections.length === 0 || rawDirections.length > MAX_DIRECTIONS) {
+      throw new ParseError(`directions: provide between 1 and ${MAX_DIRECTIONS} design directions`);
+    }
+    const directions = rawDirections.map((item, i) => parseDirection(item, i));
+    const all = this.#readAll();
+    all[key] = directions;
+    writeJson(this.#file, all);
+    return { key, directions, custom: true };
+  }
+
+  reset(key: string): { key: string; directions: DesignDirection[]; custom: boolean } {
+    const all = this.#readAll();
+    if (key in all) {
+      delete all[key];
+      writeJson(this.#file, all);
+    }
+    return { key, directions: defaultDirections(), custom: false };
+  }
+
+  #readAll(): Record<string, DesignDirection[]> {
+    if (!isFile(this.#file)) return {};
+    try {
+      const parsed = readJson(this.#file);
+      if (!isObject(parsed)) return {};
+      const out: Record<string, DesignDirection[]> = {};
+      for (const [k, list] of Object.entries(parsed)) {
+        if (!DIRECTION_KEY.test(k) || !Array.isArray(list)) continue;
+        const valid: DesignDirection[] = [];
+        for (const [idx, item] of list.slice(0, MAX_DIRECTIONS).entries()) {
+          try {
+            valid.push(parseDirection(item, idx));
+          } catch { /* skip malformed stored entry */ }
+        }
+        if (valid.length > 0) out[k] = valid;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+}
+
+function cleanShortText(raw: unknown, fallback: string, maxLen: number): string {
+  if (typeof raw !== "string") return fallback;
+  const cleaned = raw.replace(/\s+/g, " ").trim().slice(0, maxLen);
+  return cleaned === "" ? fallback : cleaned;
 }

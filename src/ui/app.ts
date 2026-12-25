@@ -52,7 +52,7 @@ import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
 import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
-import { inspectDesignState, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
+import { DesignDirections, directionKey, inspectDesignState, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
@@ -117,6 +117,7 @@ export class App {
   /** the demo has its own folder and config, so the user's config and runs are never touched */
   readonly #demos: Builds;
   readonly #previews = new Previews();
+  readonly #directions: DesignDirections;
   readonly #static = new Map<string, { at: number; body: Buffer; etag: string }>();
   #loaded: Loaded | null = null;
   /** the last model check: probing, done or error */
@@ -170,6 +171,8 @@ export class App {
 
     ["GET", /^\/api\/design\/state$/, async (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(await this.#designState(r.query)))],
     ["POST", /^\/api\/design\/tokens$/, async (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : this.#designTokens(bodyOf(r)))],
+    ["GET", /^\/api\/design\/directions$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designDirectionsGet(r.query)))],
+    ["POST", /^\/api\/design\/directions$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designDirectionsSave(bodyOf(r))))],
 
     ["GET", /^\/api\/providers$/, async () => jsonReply(await this.#providers())],
     ["POST", /^\/api\/providers\/custom$/, async (r) => jsonReply(await this.#custom(bodyOf(r)))],
@@ -233,6 +236,7 @@ export class App {
     this.#progress = new ProgressBook(this.#home);
     this.#notepad = new Notepad(this.#home);
     this.#trust = new TrustList(this.#home);
+    this.#directions = new DesignDirections(this.#home);
     this.#chats = new Chats(join(this.#home, "chats"));
     const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
     this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });
@@ -717,6 +721,17 @@ export class App {
       }
     }
     return jsonReply({ ok: true, applied: "preview", kind: state.kind, ...validated });
+  }
+
+  #designDirectionsGet(query: Request["query"]): Json {
+    const key = directionKey(query["project"], query["chat"]);
+    return this.#directions.get(key) as unknown as Json;
+  }
+
+  #designDirectionsSave(data: Json): Json {
+    const key = directionKey(typeof data["project"] === "string" ? data["project"] : undefined, typeof data["chat"] === "string" ? data["chat"] : undefined);
+    if (data["reset"] === true) return this.#directions.reset(key) as unknown as Json;
+    return this.#directions.save(key, data["directions"]) as unknown as Json;
   }
 
   // --- projects ---

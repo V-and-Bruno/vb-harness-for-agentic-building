@@ -89,7 +89,64 @@ function said(text) {
   return el("div", {}, words, more);
 }
 
-const after = (text, isLast) => text?.trim() ? el("div", { class: "row after" }, copyButton(text), isLast && !app.chat?.reminder && button("Build this", () => go("build", text), { icon: "build", quiet: true, title: "Put this in the box, ready to build" })) : null;
+const DESIGN_FENCE = /^(`{3,}|~{3,})\s*(design|design-directions?|theme|json)\s*\n([\s\S]*?)\n\1/gim;
+
+/** Extract up to 3 design direction objects from fenced design/theme/json blocks in a model reply. */
+function extractDesignDirections(text) {
+  if (typeof text !== "string" || !text.includes("```") && !text.includes("~~~")) return [];
+  const found = [];
+  const looksLikeDirection = (item) => item && typeof item === "object" && !Array.isArray(item) &&
+    (typeof item.accent === "string" || typeof item.palette === "string" || typeof item.look === "string" || typeof item.bg === "string");
+  for (const m of text.matchAll(DESIGN_FENCE)) {
+    const lang = (m[2] || "").toLowerCase();
+    const body = (m[3] || "").trim();
+    if (!body.startsWith("{") && !body.startsWith("[")) continue;
+    try {
+      const parsed = JSON.parse(body);
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.directions)
+          ? parsed.directions
+          : looksLikeDirection(parsed) ? [parsed] : [];
+      if (lang === "json" && !Array.isArray(parsed?.directions) && !list.every((d) => looksLikeDirection(d) && (typeof d.label === "string" || typeof d.name === "string"))) {
+        continue;
+      }
+      for (const item of list) {
+        if (!looksLikeDirection(item)) continue;
+        const accent = typeof item.accent === "string" && /^#[0-9a-f]{6}$/i.test(item.accent.trim()) ? item.accent.trim() : "#2563eb";
+        found.push({
+          ...item,
+          label: typeof item.label === "string" ? item.label : (typeof item.name === "string" ? item.name : `Direction ${found.length + 1}`),
+          notes: typeof item.notes === "string" ? item.notes : (typeof item.description === "string" ? item.description : "Proposed in Chat"),
+          accent,
+        });
+        if (found.length >= 3) return found;
+      }
+    } catch { /* ignore non-JSON blocks */ }
+  }
+  return found;
+}
+
+const after = (text, isLast) => {
+  if (!text?.trim()) return null;
+  const directions = !REMOTE && !app.chat?.reminder ? extractDesignDirections(text) : [];
+  return el("div", { class: "row after" },
+    copyButton(text),
+    directions.length > 0 && button("Open in Design Playground", async () => {
+      const proj = app.projects[0]?.name;
+      const chatId = app.chat?.id ?? null;
+      if (chatId || proj) {
+        await post("/api/design/directions", {
+          ...(proj ? { project: proj } : {}),
+          ...(chatId ? { chat: chatId } : {}),
+          directions,
+        }).catch(() => {});
+      }
+      await go("design", { view: directions.length > 1 ? "compare" : "canvas", directions, chatId });
+    }, { icon: "palette", quiet: true, title: "Compare these design directions live in the Design Playground" }),
+    isLast && !app.chat?.reminder && button("Build this", () => go("build", text), { icon: "build", quiet: true, title: "Put this in the box, ready to build" }),
+  );
+};
 
 function thoughts(text = "", ms = null) {
   const body = el("div", { text });

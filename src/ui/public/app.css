@@ -818,3 +818,35 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 .pg-cta-box { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
 .pg-footer-box { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 13px; }
 .pg-footer-box.pg-footer-centered { flex-direction: column; text-align: center; }
+
+/* v2: Compare 3 Directions & Chat design block */
+.code.design-block { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.pg-mode-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--edge); border-radius: 7px; background: var(--surface); }
+.pg-mode-switch button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--faint); font-size: 12px; font-weight: 600; }
+.pg-mode-switch button:hover { color: var(--text); }
+.pg-mode-switch button[aria-selected="true"] { background: var(--text); color: var(--bg); }
+.pg-viewport.compare-mode { cursor: default; padding: 16px; }
+.pg-viewport.compare-mode .pg-stage { width: 100%; }
+.pg-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; width: 100%; }
+.pg-dir-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1.5px solid var(--edge); border-radius: 10px; background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); }
+.pg-dir-card.kept { border-color: var(--success); box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 25%, transparent); }
+.pg-dir-head { gap: 8px; }
+.pg-dir-num { padding: 1px 6px; border-radius: 4px; background: var(--hover); color: var(--faint); font: 11px var(--mono); font-weight: 700; }
+.pg-dir-swatches { display: inline-flex; gap: 3px; }
+.pg-dir-swatch { width: 13px; height: 13px; border-radius: 3px; border: 1px solid var(--edge); }
+.pg-dir-notes { min-height: 36px; line-height: 1.45; }
+.pg-dir-tags { gap: 4px; }
+.pg-dir-foot { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
+.pg-mini-board { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--pg-border, var(--edge)); border-radius: 8px; background: var(--pg-bg, #ffffff); color: var(--pg-text, #14161a); font-family: var(--pg-font, Inter, system-ui, sans-serif); overflow: hidden; }
+.pg-mini-nav { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; padding-bottom: 6px; border-bottom: 1px solid var(--pg-border); }
+.pg-mini-pill { padding: 2px 8px; border-radius: var(--pg-btn-radius, 6px); background: var(--pg-accent); color: var(--pg-on-accent); font-size: 10.5px; font-weight: 650; }
+.pg-mini-hero { display: grid; gap: 6px; padding: 8px 2px; }
+.pg-mini-eyebrow { width: fit-content; padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--pg-accent) 16%, transparent); color: var(--pg-accent); font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.pg-mini-title { font-size: 16px; line-height: 1.2; font-weight: var(--pg-heading-weight, 700); }
+.pg-mini-sub { font-size: 11.5px; color: var(--pg-muted); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pg-mini-actions { display: flex; gap: 6px; margin-top: 2px; }
+.pg-mini-cta { padding: 4px 10px; border-radius: var(--pg-btn-radius, 6px); background: var(--pg-accent); color: var(--pg-on-accent); font-size: 11px; font-weight: 650; }
+.pg-mini-ghost { padding: 4px 9px; border-radius: var(--pg-btn-radius, 6px); border: 1px solid var(--pg-border); font-size: 11px; }
+.pg-mini-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pg-mini-card { display: grid; gap: 5px; padding: 8px; border-radius: var(--pg-radius, 8px); border: 1px solid var(--pg-border); background: var(--pg-surface); font-size: 10.5px; color: var(--pg-muted); }
+.pg-mini-card i { display: block; width: 22px; height: 4px; border-radius: 2px; background: var(--pg-accent); }

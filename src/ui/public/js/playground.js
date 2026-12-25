@@ -120,9 +120,53 @@ function buildDesignPrompt(state, tokens, fontStyle) {
   return `Update the theme tokens in ${state.stylesheet ?? "the main stylesheet"} for ${state.project}:\n\n\`\`\`css\n${formatSnippet(state, tokens)}\`\`\``;
 }
 
+function buildDirectionPrompt(state, dir) {
+  const specs = [
+    dir.palette && `palette=${dir.palette}`,
+    dir.accent && `accent=${dir.accent}`,
+    dir.look && `look=${dir.look}`,
+    dir.font && `font=${dir.font}`,
+    dir.radius && `radius=${dir.radius}`,
+    dir.spacing && `spacing=${dir.spacing}`,
+    dir.header && `header=${dir.header}`,
+    dir.background && `background=${dir.background}`,
+    dir.motion && `motion=${dir.motion}`,
+  ].filter(Boolean).join(", ");
+  if (state.kind === "scoot") {
+    return `Apply the "${dir.label}" design direction to ${state.project}: ${specs}. Notes: ${dir.notes}. Use scoot_design and verify with doctor and build.`;
+  }
+  const vars = dir.cssVars ?? {};
+  const css = `:root {\n${Object.entries(vars).map(([k, v]) => `  ${k}: ${v};`).join("\n")}\n}`;
+  return `Apply the "${dir.label}" design direction to ${state.project} (${dir.notes}).\nTokens: ${specs}.\n\n\`\`\`css\n${css}\n\`\`\``;
+}
+
+function directionToTokens(state, dir) {
+  if (state.kind === "scoot") {
+    const out = { ...state.tokens };
+    for (const k of ["palette", "accent", "look", "header", "footer", "background", "motion"]) {
+      if (typeof dir[k] === "string" && dir[k]) out[k] = dir[k];
+    }
+    return out;
+  }
+  const roles = state.roles ?? {};
+  const out = { ...state.tokens };
+  const mapRole = (role, val) => {
+    const prop = roles[role];
+    if (prop && val) out[prop] = val;
+  };
+  const vars = dir.cssVars ?? {};
+  mapRole("bg", dir.bg ?? vars["--pg-bg"]);
+  mapRole("surface", dir.surface ?? vars["--pg-surface"]);
+  mapRole("text", dir.text ?? vars["--pg-text"]);
+  mapRole("accent", dir.accent ?? vars["--pg-accent"]);
+  mapRole("radius", dir.radius ?? vars["--pg-radius"]);
+  mapRole("font", vars["--pg-font"]);
+  return out;
+}
+
 /**
  * Render the Live Design Playground inside the panel body.
- * @param {object} opts { project, runId, card, onApplied }
+ * @param {object} opts { project, runId, chatId, card, view, directions, onApplied }
  */
 export async function renderPlayground(opts = {}) {
   const root = el("div", { class: "pg-root" }, working("Loading Design Playground"));
@@ -148,12 +192,21 @@ export async function renderPlayground(opts = {}) {
     return [root];
   }
 
+  const dirQuery = new URLSearchParams();
+  if (state.project) dirQuery.set("project", state.project);
+  if (opts.chatId || app.chat?.id) dirQuery.set("chat", opts.chatId || app.chat.id);
+  const initialDirections = await get(`/api/design/directions?${dirQuery}`).catch(() => ({ directions: [], custom: false }));
+
   // Mutable live playground session state (never touches disk until user confirms).
   const pg = {
     state,
     baseTokens: { ...state.tokens },
     tokens: { ...state.tokens },
     fontStyle: state.tokens.look === "editorial" ? "editorial" : "sans",
+    viewMode: opts.view === "compare" ? "compare" : "canvas",
+    directions: Array.isArray(opts.directions) && opts.directions.length > 0 ? opts.directions : (initialDirections.directions ?? []),
+    customDirections: Boolean(initialDirections.custom || (opts.directions && opts.directions.length > 0)),
+    keptDirectionId: null,
     zoom: 0.72,
     panX: 0,
     panY: 0,
@@ -419,6 +472,13 @@ export async function renderPlayground(opts = {}) {
   };
 
   const drawCanvas = () => {
+    if (pg.viewMode === "compare") {
+      stage.replaceChildren(renderCompareGrid());
+      stage.style.transform = "none";
+      viewport.classList.add("compare-mode");
+      return;
+    }
+    viewport.classList.remove("compare-mode");
     const boards = [];
     if (pg.showDesktop) boards.push(renderArtboard("desktop", 1280, 760));
     if (pg.showMobile) boards.push(renderArtboard("mobile", 390, 760));
@@ -429,6 +489,100 @@ export async function renderPlayground(opts = {}) {
     updateTransform();
   };
 
+  const renderCompareGrid = () => {
+    const dirs = pg.directions.slice(0, 3);
+    if (dirs.length === 0) {
+      return el("div", { class: "empty" }, icon("columns"), el("p", { text: "No design directions loaded yet." }));
+    }
+    const cards = dirs.map((dir, index) => {
+      const vars = dir.cssVars ?? computeCssVars(pg.state, directionToTokens(pg.state, dir), dir.font ?? "sans");
+      const kept = pg.keptDirectionId === dir.id;
+      const mini = el("div", { class: `pg-mini-board pg-bg-${dir.background ?? "plain"}` });
+      applyVars(mini, vars);
+      mini.append(
+        el("div", { class: "pg-mini-nav" },
+          el("strong", { text: pg.state.siteName }),
+          el("span", { class: "pg-mini-pill", text: "Start" }),
+        ),
+        el("div", { class: "pg-mini-hero" },
+          el("span", { class: "pg-mini-eyebrow", text: dir.palette ?? "theme" }),
+          el("h4", { class: "pg-mini-title", text: dir.label }),
+          el("p", { class: "pg-mini-sub", text: dir.notes }),
+          el("div", { class: "pg-mini-actions" },
+            el("span", { class: "pg-mini-cta", text: "Primary" }),
+            el("span", { class: "pg-mini-ghost", text: "Secondary" }),
+          ),
+        ),
+        el("div", { class: "pg-mini-cards" },
+          el("div", { class: "pg-mini-card" }, el("i"), el("span", { text: "Surface" })),
+          el("div", { class: "pg-mini-card" }, el("i"), el("span", { text: "Contrast" })),
+        ),
+      );
+
+      const swatchStrip = el("div", { class: "pg-dir-swatches" },
+        [vars["--pg-bg"], vars["--pg-surface"], vars["--pg-text"], vars["--pg-accent"]].filter(Boolean).map((hex) => {
+          const s = el("span", { class: "pg-dir-swatch", title: hex });
+          s.style.backgroundColor = hex;
+          return s;
+        }),
+      );
+
+      const previewInCanvas = () => {
+        pg.tokens = directionToTokens(pg.state, dir);
+        pg.fontStyle = dir.font ?? "sans";
+        pg.viewMode = "canvas";
+        pg.statusText = `Previewing "${dir.label}" (not saved)`;
+        drawAll();
+        requestAnimationFrame(fitCanvas);
+      };
+
+      const keepDirection = async () => {
+        const nextTokens = directionToTokens(pg.state, dir);
+        pg.tokens = nextTokens;
+        pg.fontStyle = dir.font ?? "sans";
+        pg.keptDirectionId = dir.id;
+        if (opts.runId) {
+          const res = await post("/api/design/tokens", {
+            project: pg.state.project,
+            run: opts.runId,
+            tokens: nextTokens,
+            apply: "run",
+            confirm: true,
+          });
+          pg.baseTokens = { ...nextTokens };
+          pg.statusText = res.commit ? `Kept "${dir.label}" on build branch (${res.commit.slice(0, 7)})` : `Kept "${dir.label}" on build branch`;
+          announce(`Applied ${dir.label} to build branch.`);
+          await opts.onApplied?.();
+          drawAll();
+          return;
+        }
+        const prompt = buildDirectionPrompt(pg.state, dir);
+        pg.statusText = `Selected "${dir.label}" — ready to build`;
+        drawAll();
+        go("askDesign", prompt, { targetMode: "build", projectName: pg.state.project });
+      };
+
+      return el("article", { class: `pg-dir-card${kept ? " kept" : ""}` },
+        el("div", { class: "row pg-dir-head" },
+          el("span", { class: "pg-dir-num", text: `0${index + 1}` }),
+          el("strong", { class: "grow", text: dir.label }),
+          swatchStrip,
+        ),
+        mini,
+        el("p", { class: "note pg-dir-notes", text: dir.notes }),
+        el("div", { class: "row pg-dir-tags" },
+          [dir.palette, dir.look, dir.font, dir.radius, dir.spacing].filter(Boolean).map((t) => el("span", { class: "tag", text: t })),
+        ),
+        el("div", { class: "row pg-dir-foot" },
+          button("Preview in canvas", previewInCanvas, { quiet: true }),
+          el("span", { class: "grow" }),
+          button(kept ? "Kept" : "Keep this direction", keepDirection, { primary: true, icon: kept ? "check" : "sparkles" }),
+        ),
+      );
+    });
+    return el("div", { class: "pg-compare-grid" }, cards);
+  };
+
   const drawZoomBar = () => {
     const toggleBtn = (label, sign, on, toggle) => el("button", {
       type: "button",
@@ -437,7 +591,89 @@ export async function renderPlayground(opts = {}) {
       onclick: toggle,
     }, icon(sign), label);
 
+    const viewSwitch = el("div", { class: "pg-mode-switch", role: "tablist", "aria-label": "Playground mode" },
+      el("button", {
+        type: "button",
+        role: "tab",
+        "aria-selected": String(pg.viewMode === "canvas"),
+        onclick: () => {
+          pg.viewMode = "canvas";
+          drawAll();
+          requestAnimationFrame(fitCanvas);
+        },
+      }, icon("layers"), "Canvas"),
+      el("button", {
+        type: "button",
+        role: "tab",
+        "aria-selected": String(pg.viewMode === "compare"),
+        onclick: () => {
+          pg.viewMode = "compare";
+          pg.selectedSectionId = null;
+          drawAll();
+        },
+      }, icon("columns"), "Compare 3 directions"),
+    );
+
+    if (pg.viewMode === "compare") {
+      const saveCurrentSlot = async () => {
+        const cur = {
+          id: `dir-custom-${Date.now().toString(36).slice(-4)}`,
+          label: `Custom (${pg.tokens.palette ?? pg.state.project})`,
+          notes: "Captured from your live Theme Bar tweaks.",
+          palette: pg.tokens.palette ?? "light",
+          accent: /^#[0-9a-f]{6}$/i.test(pg.tokens.accent ?? pg.tokens[pg.state.roles?.accent] ?? "") ? (pg.tokens.accent ?? pg.tokens[pg.state.roles?.accent]) : "#2563eb",
+          look: pg.tokens.look ?? "soft",
+          font: pg.fontStyle ?? "sans",
+          radius: pg.tokens[pg.state.roles?.radius] ?? (LOOK_MAP[pg.tokens.look]?.radius ?? "10px"),
+          spacing: "balanced",
+          header: pg.tokens.header,
+          footer: pg.tokens.footer,
+          background: pg.tokens.background,
+          motion: pg.tokens.motion,
+        };
+        const nextList = [...pg.directions.slice(0, 2), cur];
+        const saved = await post("/api/design/directions", {
+          project: pg.state.project,
+          ...(opts.chatId || app.chat?.id ? { chat: opts.chatId || app.chat.id } : {}),
+          directions: nextList,
+        });
+        pg.directions = saved.directions;
+        pg.customDirections = true;
+        pg.statusText = "Saved current theme as direction 3";
+        drawAll();
+      };
+
+      const askForDirections = () => {
+        const prompt = `Propose 3 distinct visual design directions for ${pg.state.project}. Reply with a fenced \`\`\`design-directions JSON array of 3 objects, each with label, notes, palette (light/dark/warm/cool/ink/sand/forest/slate/mono), accent (#rrggbb), look (sharp/soft/rounded/pill/editorial/minimal/bold), font (sans/editorial/geometric/mono), radius, and spacing (compact/balanced/airy).`;
+        go("askDesign", prompt, { targetMode: "chat", projectName: pg.state.project });
+      };
+
+      const resetDirections = async () => {
+        const res = await post("/api/design/directions", {
+          project: pg.state.project,
+          ...(opts.chatId || app.chat?.id ? { chat: opts.chatId || app.chat.id } : {}),
+          reset: true,
+        });
+        pg.directions = res.directions;
+        pg.customDirections = false;
+        pg.keptDirectionId = null;
+        pg.statusText = "Restored starter directions";
+        drawAll();
+      };
+
+      zoomBar.replaceChildren(
+        viewSwitch,
+        el("span", { class: "grow" }),
+        pg.statusText && el("span", { class: "note pg-status", text: pg.statusText }),
+        button("Save current", saveCurrentSlot, { quiet: true, title: "Capture your active Theme Bar settings into slot 3" }),
+        button("Ask Chat for 3", askForDirections, { icon: "sparkles", quiet: true }),
+        pg.customDirections && button("Reset presets", resetDirections, { quiet: true }),
+      );
+      return;
+    }
+
     zoomBar.replaceChildren(
+      viewSwitch,
       toggleBtn("Desktop", "computer", pg.showDesktop, () => {
         pg.showDesktop = !pg.showDesktop;
         drawZoomBar();
