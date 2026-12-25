@@ -178,8 +178,23 @@ export class Conversation {
 
   /** @returns whether there was such a stream */
   stop(id: string): boolean {
-    this.#jobs.get(id)?.abort.abort();
-    return this.#jobs.has(id);
+    const job = this.#jobs.get(id);
+    if (job === undefined) return false;
+    job.abort.abort();
+    if (!job.started) this.#jobs.delete(id);
+    return true;
+  }
+
+  /** Stop any active streams for one chat (used when the user steers with a new message). */
+  stopChat(chatId: string): boolean {
+    let any = false;
+    for (const [id, job] of this.#jobs) {
+      if (job.chat !== chatId) continue;
+      job.abort.abort();
+      if (!job.started) this.#jobs.delete(id);
+      any = true;
+    }
+    return any;
   }
 
   /** Write the next message of a reminder's chat with no page watching. @returns why it did not work, or null */
@@ -220,6 +235,7 @@ export class Conversation {
     if (chat.reminder !== undefined) await this.#o.guard?.(chat);
     const { profile, model } = this.#choiceOf(chat);
     const caps = await this.#o.probe.call({ ...profile, model });
+    if (signal.aborted) return events.event("done", { finish: "stopped" });
     const last = chat.messages.findLast((m) => m.role === "user");
     if (last?.designError !== undefined) events.event("notice", { text: last.designError });
     const reminder = chat.reminder !== undefined;
@@ -227,6 +243,7 @@ export class Conversation {
     const assistant = toolOf(profile.baseUrl) === null || reminder ? null : await this.#assistantExtras(last?.reads, events);
     const trusted = !remote && this.#o.desk !== undefined && this.#o.trusts?.(profile, model === "auto" ? caps.modelId : model) === true;
     const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(profile, caps, reading, assistant, this.#designsOf(chat, caps), trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events);
+    if (signal.aborted) return events.event("done", { finish: "stopped" });
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
     const messages = await this.#fit(chat, profile, caps, reminder ? { system: this.#reminderSystem(chat, profile, caps, tools !== null, trusted, events) } :

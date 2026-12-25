@@ -96,10 +96,10 @@ export function sync() {
   input().placeholder = reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
   input().style.height = "auto";
   input().style.height = `${Math.min(input().scrollHeight, 260)}px`;
-  $("send").title = building ? "Start building" : "Send";
-  $("send").hidden = live !== null;
-  $("stop").hidden = live === null;
   const empty = input().value.trim() === "" && (building || pictures.length + documents.length === 0);
+  $("send").title = live !== null ? "Steer (stop current reply and send)" : building ? "Start building" : "Send";
+  $("send").hidden = live !== null && empty;
+  $("stop").hidden = live === null;
   $("send").disabled = !configured || empty || sending || (building && (p === null ? REMOTE || lacks("git") : p.error !== null));
   $("attached").hidden = pictures.length + documents.length === 0;
   $("attached").replaceChildren(...pictures.map((src, i) => chip(el("img", { src, alt: `Picture ${i + 1}` }), () => pictures.splice(i, 1))),
@@ -255,8 +255,10 @@ export function pickModel(anchor = $("model")) {
 }
 
 export async function send() {
-  if ($("send").disabled || !$("stop").hidden) return;
+  if ($("send").disabled) return;
   dropGuess();
+  const live = streamOf(app.chat);
+  if (live !== null) await stop(true);
   const text = input().value;
   const command = /^\/(compact|clear)$/.exec(text.trim())?.[1];
   if (command && app.chat) {
@@ -307,9 +309,12 @@ async function show(chat, sent, body) {
   go("chats");
 }
 
-export async function stop() {
+export async function stop(immediate = false) {
   const live = streamOf(app.chat);
-  if (live) await post(`/api/streams/${live.id}/stop`);
+  if (!live) return;
+  const res = await post(`/api/streams/${live.id}/stop`).catch(() => ({ stopped: false }));
+  if (immediate || !res?.stopped) live.cancel?.();
+  else setTimeout(() => { if (streamOf(app.chat)?.id === live.id) live.cancel?.(); }, 1200);
 }
 
 export function loadDraft(text = remembered(draftKey())) {

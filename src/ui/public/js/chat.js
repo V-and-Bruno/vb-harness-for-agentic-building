@@ -8,7 +8,7 @@ import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } fr
 import { $, alive, announce, button, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
-import { homeProgress } from "./progress.js";
+import { homeProgress, loadProgress } from "./progress.js";
 import { makeWebsite } from "./projects.js";
 import { homeTasks } from "./taskmaster.js";
 import { whatRuns } from "./settings.js";
@@ -137,9 +137,7 @@ export function streamReply(id, chat, again) {
   const body = el("div", { class: "prose" });
   const node = el("div", { class: "msg" }, wait, body);
   const source = new EventSource(`/api/streams/${id}`);
-  streams.set(chat.id, { id, node });
-  view().querySelector(".col")?.append(node);
-  let [text, timer, thought, looked, asked] = ["", null, null, null, null];
+  let [text, timer, thought, looked, asked, ended] = ["", null, null, null, null, false];
   const paint = () => {
     timer = null;
     const follow = isAtEnd();
@@ -147,20 +145,33 @@ export function streamReply(id, chat, again) {
     if (follow) toEnd();
   };
   const on = (name, use) => source.addEventListener(name, (ev) => {
+    if (ended) return;
     const follow = isAtEnd();
     use(ev.data === undefined ? {} : JSON.parse(ev.data));
     if (follow && app.chat?.id === chat.id) toEnd();
   });
   const end = async () => {
+    if (ended) return;
+    ended = true;
     source.close();
     clearTimeout(timer);
     wait.remove();
-    streams.delete(chat.id);
+    if (streams.get(chat.id)?.id === id) streams.delete(chat.id);
     if (app.chat?.id === chat.id) app.chat = await get(`/api/chats/${chat.id}`).catch(() => app.chat);
     go("chats");
     go("sync");
     void takeLimits();
+    void loadProgress({ celebrate: true });
   };
+  const cancel = () => {
+    if (ended) return;
+    if (text) paint();
+    thought?.done();
+    node.append(el("p", { class: "remark", text: "Stopped." }));
+    void end();
+  };
+  streams.set(chat.id, { id, node, cancel });
+  view().querySelector(".col")?.append(node);
   on("text", (d) => {
     wait.remove();
     thought?.done();

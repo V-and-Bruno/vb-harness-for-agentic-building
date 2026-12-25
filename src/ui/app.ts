@@ -423,6 +423,7 @@ export class App {
     const named = /^\/([\w-]+)(?=\s|$)/.exec(text.trim())?.[1];
     const skill = named !== undefined && this.#skills.read(named) !== null ? { skill: named } : {};
     this.#chats.append(id, { role: "user", content: text, mode: "chat", ...skill, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}), ...(reads === null ? {} : { reads }), ...design });
+    conversation.stopChat(id);
     return jsonReply({ stream: conversation.prepare(id) });
   }
 
