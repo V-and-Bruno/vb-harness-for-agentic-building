@@ -29,7 +29,7 @@ export async function loadProgress({ celebrate = false } = {}) {
 function reached(before, after) {
   const has = (p, id) => p.milestones.some((m) => m.id === id && m.now >= m.goal);
   const news = after.milestones.filter((m) => m.now >= m.goal && !has(before, m.id)).map((m) => [m.name, m.text, badgeOf(m)]);
-  if (after.today >= after.goal && before.today < after.goal) news.unshift(["Goal reached", `${many(after.today, "part")} checked today`, badge("goal")]);
+  if (after.today >= after.goal && before.today < after.goal) news.unshift(["Goal reached", `${many(after.today, "piece")} checked today`, badge("goal")]);
   if (after.level > before.level) levelUp(after.level, news);
   else news.slice(0, 3).forEach((n, i) => setTimeout(() => toast(...n), i * 900));
   if (after.sound && (news.length > 0 || after.level > before.level)) chime(after.level > before.level ? [523, 659, 784, 1047] : [659, 880]);
@@ -71,7 +71,7 @@ function drawLevel() {
   const row = $("level");
   row.hidden = !isOn();
   if (row.hidden) return;
-  row.title = `${now.into.toLocaleString()} of ${now.need.toLocaleString()} points to level ${now.level + 1}. ${now.today} of ${now.goal} parts today. ${many(now.streak, "day")} in a row.`;
+  row.title = `${now.into.toLocaleString()} of ${now.need.toLocaleString()} points to level ${now.level + 1}. ${now.today} of ${now.goal} pieces today. ${many(now.streak, "day")} in a row.`;
   row.replaceChildren(pennant(now.level), slant(share(now.into, now.need), { tone: "points", label: `Level ${now.level}` }), el("span", { class: "today", "data-met": now.today >= now.goal }, sign("goal"), `${now.today}/${now.goal}`), ...(now.streak > 0 ? [el("span", { class: "days-on", "data-met": now.streakToday }, sign("streak"), now.streak)] : []));
 }
 
@@ -95,8 +95,8 @@ function stats() {
   const next = nearest();
   return [
     card(pennant(now.level), "Level", now.level, slant(share(now.into, now.need), { tone: "points", label: "To the next level" }), `${(now.need - now.into).toLocaleString()} points to go`),
-    card(badge("goal", { met: now.today >= now.goal }), "Today", `${now.today} of ${now.goal}`, slant(share(now.today, now.goal), { tone: now.today >= now.goal ? "met" : "points", label: "Today's goal" }), now.today >= now.goal ? "Goal reached" : `${many(now.goal - now.today, "part")} to go`),
-    card(badge("streak", { met: now.streakToday }), "Streak", many(now.streak, "day"), slant(now.streakToday ? 100 : 0, { tone: "met", label: "Today counts" }), now.streakToday ? "Safe for today" : now.streak > 0 ? "1 part keeps it going" : "Starts with 1 part"),
+    card(badge("goal", { met: now.today >= now.goal }), "Today", `${now.today} of ${now.goal}`, slant(share(now.today, now.goal), { tone: now.today >= now.goal ? "met" : "points", label: "Today's goal" }), now.today >= now.goal ? "Goal reached" : `${many(now.goal - now.today, "piece")} to go`),
+    card(badge("streak", { met: now.streakToday }), "Streak", many(now.streak, "day"), slant(now.streakToday ? 100 : 0, { tone: "met", label: "Today counts" }), now.streakToday ? "Safe for today" : now.streak > 0 ? "1 piece keeps it going" : "Starts with 1 piece"),
     next && card(badgeOf(next), "Next", next.name, slant(share(next.now, next.goal), { tone: "points", label: next.name }), `${next.now.toLocaleString()} of ${next.goal.toLocaleString()}`, next.text),
   ];
 }
@@ -116,7 +116,7 @@ export function pointsOf({ done, first, complete }) {
 export function earned({ done, first, complete }) {
   if (!isOn() || done === 0) return null;
   const slab = (kind, points, text) => el("span", { class: "slab" }, sign(kind), el("strong", { text: `+${points}` }), text);
-  return [slab("parts", done * POINTS.part, many(done, "checked part")), first > 0 && slab("row", first * POINTS.firstTry, `${first === done && done > 1 ? "all " : ""}at the first try`), complete && slab("builds", POINTS.build, "nothing left out"), el("span", { class: "grow" }),
+  return [slab("parts", done * POINTS.part, many(done, "checked piece")), first > 0 && slab("row", first * POINTS.firstTry, `${first === done && done > 1 ? "all " : ""}at the first try`), complete && slab("builds", POINTS.build, "nothing left out"), el("span", { class: "grow" }),
     now.row > 1 && el("span", { class: "note", text: `${now.row} first tries in a row` })];
 }
 
@@ -127,20 +127,24 @@ export async function progressTab(again) {
     await post("/api/connections", { rewards });
     await again();
   };
-  const settings = !app.state.configured ? [] : [el("h3", { text: "Daily goal" }), choices("Daily goal", [["1", "1 part", "Keep it moving."], ["3", "3 parts", "A solid day."], ["5", "5 parts", "A big day."], ["10", "10 parts", "All in."]], String(now.goal), (goal) => save({ goal: Number(goal) })),
-    el("h3", { text: "Points and levels" }), choices("Points and levels", [["on", "On", "Show points, levels and the streak."], ["sound", "On, with sound", "A short sound when you reach something."], ["off", "Off", "Hide all of it. Your progress is still counted."]], now.on ? (now.sound ? "sound" : "on") : "off", (v) => save({ on: v !== "off", sound: v === "sound" }))];
+  const settings = !app.state.configured ? [] : [
+    el("h3", { text: "Daily goal" }),
+    el("p", { class: "note", text: "How many finished pieces of work do you want each day? A piece counts when it passes its checks." }),
+    choices("Daily goal", [["1", "1 piece", "Keep it moving."], ["3", "3 pieces", "A solid day."], ["5", "5 pieces", "A big day."], ["10", "10 pieces", "All in."]], String(now.goal), (goal) => save({ goal: Number(goal) })),
+    el("h3", { text: "Points and levels" }), choices("Points and levels", [["on", "On", "Show points, levels and the streak."], ["sound", "On, with sound", "A short sound when you reach something."], ["off", "Off", "Hide all of it. Your progress is still counted."]], now.on ? (now.sound ? "sound" : "on") : "off", (v) => save({ on: v !== "off", sound: v === "sound" })),
+  ];
   if (!now.on) return settings;
   const top = Math.max(now.goal, ...now.days.map((d) => d.parts));
   const day = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
   return [
     el("div", { class: "stats flat" }, stats()),
     el("h3", { text: "The last 14 days" }),
-    el("div", { class: "days", role: "img", "aria-label": now.days.map((d) => `${day(d.day)}: ${many(d.parts, "part")}`).join(", ") }, now.days.map((d, i) => el("div", { class: "day", title: `${day(d.day)}: ${many(d.parts, "checked part")}` },
+    el("div", { class: "days", role: "img", "aria-label": now.days.map((d) => `${day(d.day)}: ${many(d.parts, "piece")}`).join(", ") }, now.days.map((d, i) => el("div", { class: "day", title: `${day(d.day)}: ${many(d.parts, "checked piece")}` },
       el("span", { class: "day-no", text: d.parts || "" }), barOf(d.parts, top, d.parts >= now.goal), el("small", { text: i === now.days.length - 1 ? "today" : day(d.day).slice(0, 2) })))),
-    el("p", { class: "note", text: `${many(now.parts, "part")} checked, ${many(now.builds, "build")} with nothing left out, ${many(now.caught, "wrong answer")} caught before you saw ${now.caught === 1 ? "it" : "them"}. Best run of first tries: ${now.bestRow}.` }),
+    el("p", { class: "note", text: `${many(now.parts, "piece")} checked, ${many(now.builds, "build")} with nothing left out, ${many(now.caught, "wrong answer")} caught before you saw ${now.caught === 1 ? "it" : "them"}. Best run of first tries: ${now.bestRow}.` }),
     el("h3", { text: "Milestones" }),
     el("div", { class: "milestones" }, now.milestones.map((m) => el("div", { class: "milestone", "data-met": m.now >= m.goal }, badgeOf(m), el("strong", { text: m.name }), el("small", { text: m.text }), slant(share(m.now, m.goal), { tone: m.now >= m.goal ? "met" : "points", label: m.name }), el("small", { text: `${m.now.toLocaleString()} of ${m.goal.toLocaleString()}` })))),
     ...settings,
-    el("p", { class: "note", text: "Points come only from parts that passed your project's own checks. Nothing is random, nothing runs out, and a day off does not end a streak. Demos do not count." }),
+    el("p", { class: "note", text: "Points come only from pieces that passed your project's own checks. Nothing is random, nothing runs out, and a day off does not end a streak. Demos do not count." }),
   ];
 }

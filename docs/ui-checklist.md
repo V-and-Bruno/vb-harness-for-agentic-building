@@ -33,7 +33,7 @@ before a release, with a model server running, and note the browser and date.
 
 ## Build
 
-- [ ] The card says in plain words what is happening and ticks off each part. **Details** is folded.
+- [ ] The card says in plain words what is happening and ticks off each piece. **Details** is folded.
 - [ ] A question from the planner or the agent is asked in the card, and answering it continues the build.
 - [ ] A failed build says why in one sentence and offers **Try again** or **Continue**.
 - [ ] Reloading the page during a build shows it without gaps or duplicates. Closing the app mid-build and opening it
@@ -43,7 +43,7 @@ before a release, with a model server running, and note the browser and date.
 
 ## Changes and files
 
-- [ ] A build whose every part passed gets the stamp; a click opens the picture, and copying and saving it work.
+- [ ] A build whose every piece passed gets the stamp; a click opens the picture, and copying and saving it work.
 - [ ] **Review changes** lists every changed file with added and removed lines, new and deleted files included.
 - [ ] **Files** opens any text file of the build. An edit is saved with **Save** and Ctrl+S, and shows up in **Changes**.
 - [ ] Leaving a file with unsaved edits asks first.
@@ -62,7 +62,7 @@ before a release, with a model server running, and note the browser and date.
 
 ## Progress
 
-- [ ] Each part of a build shows its points once it passes, and the finished build adds them up. A demo shows none.
+- [ ] Each piece of a build shows its points once it passes, and the finished build adds them up. A demo shows none.
 - [ ] A new level and a milestone are announced once. With "reduce motion" on, nothing moves.
 - [ ] Turned off in **Settings → Progress**, nothing of it is left on the other pages.
 

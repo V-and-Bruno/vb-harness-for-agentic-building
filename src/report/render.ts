@@ -56,12 +56,12 @@ export function plainSummary(data: RunFiles): PlainSummary {
   const made = all.filter((t) => isDone(t.id)).map((t) => t.title);
   const open = all.filter((t) => !isDone(t.id)).map((t) => `${t.title} (${plainState(data.states.get(t.id))})`);
   const noPlan = status === "dry_run" ? "Nothing was started: this was a dry run." : status === "failed" ? "The build ended before a plan was made." : "No plan has been made yet.";
-  const left = all.length === 0 ? [noPlan] : open.length === 0 ? ["Nothing: every part of the plan is finished."] : open;
+  const left = all.length === 0 ? [noPlan] : open.length === 0 ? ["Nothing: every piece of the plan is finished."] : open;
   const next: string[] = [];
   if (stringsOf(run["questions"]).length > 0) next.push(`Answer the questions in the app (or with ${code(`harness answer ${data.runId}`)}): the build waits for you.`);
   if (status === "stopped") next.push(`Resume the build in the app (or with ${code(`harness resume ${data.runId}`)}): it continues where it stopped.`);
   if (["running", "planning", "starting"].includes(status)) next.push("Wait for the build to finish.");
-  else if (open.length > 0 && status !== "stopped") next.push("Some parts were not finished. Build again, or describe the missing part in a new request.");
+  else if (open.length > 0 && status !== "stopped") next.push("Some pieces were not finished. Build again, or describe the missing piece in a new request.");
   if (typeof run["branch"] === "string" && made.length > 0) {
     next.push(`Look over the changes in the app. To put them into your project, run ${code(`git merge ${run["branch"]}`)} in its folder.`);
   }
@@ -73,7 +73,7 @@ export function plainSummary(data: RunFiles): PlainSummary {
 
 function plainState(s: TaskStatus | undefined): string {
   if (s?.state === "blocked" && s.reason === "task.no_changes") return "it made no changes";
-  const words: Record<string, string> = { blocked: "it could not pass your project's checks", skipped: "it waits for a part that was not finished", pending: "not started yet" };
+  const words: Record<string, string> = { blocked: "it could not pass your project's checks", skipped: "it waits for a piece that was not finished", pending: "not started yet" };
   return words[s?.state ?? "pending"] ?? "in progress";
 }
 

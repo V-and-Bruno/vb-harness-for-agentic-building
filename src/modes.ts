@@ -19,12 +19,12 @@ export interface Mode {
 export const MODES: ReadonlyMap<string, Mode> = new Map([
   ["careful", {
     label: "Careful",
-    text: "reviews every part, and stops if your project's own checks already fail",
+    text: "reviews every piece, and stops if your project's own checks already fail",
     settings: { review: "full", requireGreenBaseline: true, maxFixRounds: 3 },
   }],
   ["balanced", {
     label: "Balanced",
-    text: "reviews the whole result, and only the larger parts on the way",
+    text: "reviews the whole result, and only the larger pieces on the way",
     settings: { review: "light", requireGreenBaseline: false, maxFixRounds: 3 },
   }],
   ["quick", {
