@@ -173,6 +173,21 @@ export function dropdown(label, options, current, choose) {
 export const remember = (key, value) => { try { localStorage.setItem(`harness.${key}`, value); } catch { /* not remembered then */ } };
 export const remembered = (key) => { try { return localStorage.getItem(`harness.${key}`) ?? ""; } catch { return ""; } };
 
+const lastPart = new Map(); // which part of each page was open last
+/** A long page in short parts. parts: [name, draw] with draw giving the part's elements; the one open last opens again */
+export function tabbed(label, parts) {
+  const body = el("div", { class: "stack", role: "tabpanel" });
+  const show = (name) => {
+    lastPart.set(label, name);
+    for (const tab of tabs.children) tab.setAttribute("aria-selected", String(tab.textContent === name));
+    body.setAttribute("aria-label", name);
+    body.replaceChildren(...parts.find(([n]) => n === name)[1]().filter(Boolean));
+  };
+  const tabs = el("div", { class: "tabs", role: "tablist", "aria-label": label }, parts.map(([name]) => el("button", { type: "button", role: "tab", onclick: () => show(name) }, name)));
+  show(lastPart.get(label) ?? parts[0][0]);
+  return [tabs, body];
+}
+
 /** One of a few choices, as cards with an explanation. options: [value, name, text, icon] */
 export function choices(label, options, current, choose) {
   return el("div", { class: "choices", role: "radiogroup", "aria-label": label }, options.map(([value, name, text, sign, mark]) =>

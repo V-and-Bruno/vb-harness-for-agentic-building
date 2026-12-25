@@ -8,7 +8,7 @@ import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } fr
 import { $, alive, announce, button, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
-import { homeProgress, loadProgress } from "./progress.js";
+import { homeNote, homeProgress, loadProgress } from "./progress.js";
 import { makeWebsite } from "./projects.js";
 import { homeTasks } from "./taskmaster.js";
 import { whatRuns } from "./settings.js";
@@ -279,10 +279,11 @@ export function drawHome() {
   const { configured } = app.state;
   place(true);
   view().replaceChildren(configured ? ready() : REMOTE ? el("div", { class: "home" }, el("h2", { text: "Not set up yet" }), el("p", { text: "Set up a model on the computer first." })) : setup());
+  $("starters").toggleAttribute("data-quiet", app.state.chats.length > 0); // who has chats knows the way
   $("starters").replaceChildren(...starters());
 }
 
-const ready = () => el("div", { class: "home" }, el("h2", { text: "What should we build?" }), homeProgress(), homeTasks());
+const ready = () => el("div", { class: "home" }, el("h2", { text: "What should we build?" }), homeNote(), el("div", { class: "hub" }, homeTasks(), homeProgress()));
 
 function starters() {
   const card = (sign, text, action, title = null, best = false) => {

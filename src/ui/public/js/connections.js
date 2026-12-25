@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { app, get, go, loadState, post } from "./api.js";
-import { button, choices, confirmed, copyButton, dropdown, el, icon, problem } from "./dom.js";
+import { button, choices, confirmed, copyButton, dropdown, el, icon, problem, tabbed } from "./dom.js";
 import { limitGraph, loadLimits } from "./limits.js";
 
 // Settings, Assistants: the tools the user signed in to. Settings, Skills and tools: tool servers, skills, and when a long
@@ -69,22 +69,25 @@ export async function toolsTab(again) {
     await loadState();
     await again();
   };
-  return [
-    el("h3", { text: "Writing" }), el("section", { class: "item" },
+  return tabbed("Skills and tools", [["Writing", () => [
+    el("section", { class: "item" },
       setting("Suggest what comes next", c.canSuggest ? "Grey words appear while you write; press Tab to take them. Only a model on this computer makes them, never an assistant or an online one." : "Needs a model that runs on this computer. Open Models to add one.",
         c.canSuggest && toggle("Suggest what comes next", c.chat.suggest, (suggest) => save({ chat: { suggest } })))),
-    el("h3", { text: "Long chats" }), el("section", { class: "item" },
+    el("section", { class: "item" },
       setting("Shorten by itself", "The older part becomes a summary, so the model keeps up. You can always do it by hand with /compact.", toggle("Shorten by itself", c.chat.autoCompact, (autoCompact) => save({ chat: { autoCompact } }))),
       c.chat.autoCompact && setting("When", "How full the model's memory may get first.", dropdown("When to shorten", [50, 60, 70, 80, 90, 95].map((n) => [n, `At ${n}%`]), c.chat.compactAt, (compactAt) => save({ chat: { compactAt } })))),
-    el("h3", { text: "Models that others may ask" }), el("p", { text: "In a chat, and in Build with Agent on, a model can ask these for help. Questions in one reply run at the same time." }),
+  ]], ["Helpers", () => [
+    el("p", { text: "In a chat, and in Build with Agent on, a model can ask these for help. Questions in one reply run at the same time." }),
     el("section", { class: "item" }, c.profiles.map((p) => setting(p.model, p.assistant ? "Counts toward your plan" : p.name, toggle(`Others may ask ${p.name}`, c.helpers.includes(p.name), (on) => save({ helpers: on ? [...c.helpers, p.name] : c.helpers.filter((n) => n !== p.name) }))))),
-    el("h3", { text: "Skills" }), el("p", { text: "Instructions for one kind of work. A model reads one when your request fits it, or when you start a message with its name, such as /review." }),
+  ]], ["Skills", () => [
+    el("p", { text: "Instructions for one kind of work. A model reads one when your request fits it, or when you start a message with its name, such as /review." }),
     c.skills.length > 0 ? el("section", { class: "item" }, c.skills.map((s) => setting(`/${s.name}`, `${s.description.length > 130 ? `${s.description.slice(0, 128).trim()}…` : s.description || "No description"} (${s.from})`, toggle(`Skill ${s.name}`, s.on, (on) => save({ skill: { name: s.name, on } }))))) :
       el("p", { class: "note", text: "None found yet." }),
     el("p", { class: "note" }, "To add one, make a folder with a SKILL.md in ", el("code", { text: c.skillsFolder }), "."),
-    el("h3", { text: "Tool servers (MCP)" }), el("p", { text: "Connect chats to other programs and services, such as a design tool or an issue tracker." }),
+  ]], ["Tool servers", () => [
+    el("p", { text: "Connect chats to other programs and services, such as a design tool or an issue tracker." }),
     ...c.servers.map((s) => server(s, save)), addServer(save),
-  ];
+  ]]]);
 }
 
 function server(s, save) {

@@ -60,6 +60,7 @@ import { RELEASE_API, updateView } from "./update.ts";
 import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
 import { Previews } from "./previews.ts";
 import { PUBLIC_DIR, page } from "./server.ts";
+import { pageFolder, stillReply } from "./still.ts";
 
 const SCRIPT = "text/javascript; charset=utf-8";
 // What other sessions start to reach Taskmaster.
@@ -156,6 +157,10 @@ export class App {
     ["POST", /^\/api\/runs\/([\w-]+)\/note$/, (r, [id = ""]) => jsonReply({ note: this.#buildsOf(id).note(id, bodyOf(r)["text"]) })],
     ["POST", /^\/api\/runs\/([\w-]+)\/fix$/, (r, [id = ""]) => this.#runFix(id, bodyOf(r))],
     ["GET", /^\/api\/runs\/([\w-]+)\/changes$/, async (_, [id = ""]) => jsonReply(await this.#diff(id))],
+    ["GET", /^\/api\/runs\/([\w-]+)\/still$/, (_, [id = ""]) => {
+      const dir = this.#pageOf(id);
+      return dir === null ? errorReply(404, "this build has no page to show") : stillReply(dir);
+    }],
     ["GET", /^\/api\/runs\/([\w-]+)\/files$/, async (_, [id = ""]) => jsonReply(await this.#changes(id).files())],
     ["GET", /^\/api\/runs\/([\w-]+)\/file$/, async (r, [id = ""]) => jsonReply(await this.#changes(id).read(r.query["path"]))],
     ["POST", /^\/api\/runs\/([\w-]+)\/file$/, async (r, [id = ""]) => {
@@ -208,6 +213,7 @@ export class App {
     }],
     ["POST", /^\/api\/reminders\/([0-9a-f]{12})\/(pause|resume|delete|seen|run|tell)$/, (_, [id = "", action]) => jsonReply(this.#remind(id, action))],
     ["GET", /^\/api\/progress$/, () => jsonReply(this.#progressNow())],
+    ["GET", /^\/api\/collection$/, () => jsonReply(this.#progress.collection().map((k) => ({ ...k, page: this.#pageOf(k.id) !== null, chat: this.#chats.list().find((c) => c.run === k.id)?.id ?? null })))],
     ["GET", /^\/api\/settings$/, () => jsonReply(this.#settings())],
     ["POST", /^\/api\/settings$/, (r) => this.#saveSettings(bodyOf(r))],
     ["GET", /^\/api\/config$/, () => jsonReply({ text: isFile(this.#file) ? fs.readFileSync(this.#file, "utf8") : "" })],
@@ -498,7 +504,7 @@ export class App {
     if (this.#loaded === null) return {};
     const [repo, tree] = [String(run["repo"] ?? ""), String(run["worktree"] ?? "")];
     const setup = run["status"] === "failed" && isDir(repo) ? { setupFixes: (await this.#runFixes(repo, run)).map(fixView) } : {};
-    return { ...setup, canPreview: tree !== "" && isDir(tree) && (isPlainSite(tree) || (this.#loaded.projects.stackFor(repo)?.preview ?? null) !== null) };
+    return { ...setup, page: pageFolder(tree) !== null, canPreview: tree !== "" && isDir(tree) && (isPlainSite(tree) || (this.#loaded.projects.stackFor(repo)?.preview ?? null) !== null) };
   }
 
   // When the project's only uncommitted changes are dependency files, committing them is the fix: a build cannot start
@@ -929,7 +935,7 @@ export class App {
   }
 
   #progressNow(): Json {
-    const rewards = this.#loaded?.config.rewards ?? { on: true, goal: 3, sound: false };
+    const rewards = this.#loaded?.config.rewards ?? { on: true, goal: 3, sound: false, rest: [] };
     let [chats, helpers, messages, longestChat] = [0, 0, 0, 0];
     const models = new Set<string>();
     for (const s of this.#chats.list()) {
@@ -945,8 +951,30 @@ export class App {
         }
       } catch { /* unreadable chat file */ }
     }
-    const tasks = (this.#notepad.text().match(/^\s*[-*]\s+\[[xX]\]/gm) ?? []).length;
-    return { ...rewards, ...this.#progress.read(rewards.goal, new Date(), { chats, helpers, tasks, models: models.size, messages, longestChat, projects: this.#loaded?.projects.list().length ?? 0 }) };
+    const pad = this.#notepad.text();
+    const tasks = (pad.match(/^[ \t]*[-*][ \t]+\[[xX]\]/gm) ?? []).length;
+    const nextTask = /^[ \t]*[-*] \[ \][ \t]+(\S.*)$/m.exec(pad)?.[1]?.trim() ?? null;
+    return { ...rewards, nextTask, last: this.#lastBuild(), ...this.#progress.read(rewards.goal, new Date(), { chats, helpers, tasks, models: models.size, messages, longestChat, projects: this.#loaded?.projects.list().length ?? 0 }, rewards.rest) };
+  }
+
+  // The user's latest build, to go on with. Demos and builds that went wrong are not worth coming back to.
+  #lastBuild(): Json | null {
+    for (const c of this.#chats.list()) {
+      if (c.run === undefined || this.#demos.has(c.run)) continue;
+      const status = this.#builds.status(c.run);
+      return ["done", "stopped", "waiting"].includes(status ?? "") ? { chat: c.id, title: c.title, status, at: c.updated } : null;
+    }
+    return null;
+  }
+
+  // The folder with the page a build made, while the build's copy is still there.
+  #pageOf(id: string): string | null {
+    try {
+      return pageFolder(String(this.#builds.info(id)["worktree"] ?? ""));
+    } catch (error) {
+      if (error instanceof ConfigError) return null;
+      throw error;
+    }
   }
 
   // Nothing secret is in it: a profile's key variable is left out, even though it is only a name (I12).

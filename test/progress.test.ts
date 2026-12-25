@@ -78,3 +78,61 @@ test("milestones count days, weeks, months, perfect days and returns", () => {
     [4, 2, 3, 4, 1, 1, 5, 7, 1, 3, 4, 0, 2, 12, 6]);
   assert.equal(now("all-300") ?? now("all-290"), p.milestones.filter((m) => !m.id.startsWith("all-") && m.now >= m.goal).length);
 });
+
+test("days off never end a streak, and a good day goes on with one after a longer break", () => {
+  const read = (days: [number, number][], rest: number[] = [], goal = 2): { now: number; mend: unknown; rest: boolean } => {
+    const p = count([run(days.flatMap(([d, n]) => Array.from({ length: n }, (): [number, boolean] => [d, true])))], goal, NOW, {}, rest);
+    return { now: p.streak, mend: p.mend, rest: p.restToday };
+  };
+  // NOW is a Tuesday: 1 day ago is Monday, 2 Sunday, 3 Saturday.
+  assert.equal(read([[0, 1], [4, 1], [5, 1]]).now, 1, "three missed days end it");
+  assert.equal(read([[0, 1], [4, 1], [5, 1]], [0, 6]).now, 3, "a free weekend leaves one missed day");
+  assert.equal(read([[1, 1]], [2]).rest, true);
+  assert.deepEqual(read([[4, 1], [5, 1]]), { now: 0, mend: { days: 2, need: 2 }, rest: false });
+  assert.deepEqual(read([[0, 1], [4, 1], [5, 1]]).mend, { days: 2, need: 1 }, "one piece more today");
+  assert.deepEqual(read([[0, 2], [4, 1], [5, 1]]), { now: 3, mend: null, rest: false });
+  assert.deepEqual(read([[6, 1], [7, 1]]), { now: 0, mend: null, rest: false }, "five missed days are too long");
+  assert.equal(read([[0, 2], [6, 1], [7, 1]]).now, 1);
+  assert.equal(read([[0, 2], [4, 2], [8, 1]]).now, 1, "one repair in two weeks");
+  assert.equal(read([[4, 2], [8, 1]]).mend, null, "none is offered either");
+});
+
+test("a week, and the best day, are counted as they were", () => {
+  const p = count([run([[1, true], [0, true], [0, false], [0, true]], { complete: true }), run([[2, true], [2, true], [7, false]], { complete: true })], 3, NOW);
+  assert.deepEqual(p.thisWeek, { from: "2026-10-19", pieces: 4, first: 3, builds: 1, days: 2, best: { day: "2026-10-20", pieces: 3 } });
+  assert.deepEqual(p.lastWeek, { from: "2026-10-12", pieces: 3, first: 2, builds: 1, days: 2, best: { day: "2026-10-18", pieces: 2 } });
+  assert.equal(p.record, "ever");
+  assert.equal(count([run([[0, true], [1, true], [2, true]])], 3, NOW).record, null, "a tie is no record");
+  assert.equal(count([run([[0, true], [0, true], [1, true], [2, true], [40, true], [40, true]])], 3, NOW).record, "month");
+  assert.equal(count([run([[0, true]])], 3, NOW).record, null, "nothing to compare with");
+});
+
+test("a finished build keeps its name in the collection after its run is gone", () => withDir((home) => {
+  const dir = join(home, "runs", "r20261020-100000-abcd");
+  fs.mkdirSync(dir, { recursive: true });
+  writeJson(join(dir, "run.json"), { status: "done", repo: "/somewhere/private/bakery" });
+  writeJson(join(dir, "plan.json"), { tasks: [{ id: "T1" }] });
+  fs.writeFileSync(join(dir, "request.md"), "\n# A page for the bakery\nwith prices\n");
+  fs.writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ seq: 1, at: ago(0), stage: "task.commit", subject: "task", kind: "done", task: "T1" })}\n`);
+  new ProgressBook(home).read(3, NOW);
+  fs.rmSync(dir, { recursive: true });
+  const book = new ProgressBook(home);
+  book.read(3, NOW);
+  assert.deepEqual(book.collection(), [{ id: "r20261020-100000-abcd", title: "A page for the bakery", project: "bakery", at: ago(0), pieces: [true], caught: 0 }]);
+  assert.ok(!fs.readFileSync(join(home, "progress.json"), "utf8").includes("private"), "only the folder's name is kept");
+}));
+
+test("a new goal or new days off count from the day they are chosen", () => withDir((home) => {
+  const on = (day: number): Date => new Date(2026, 9, day, 12);
+  // Monday 5 to Friday 9 and Monday 12 to Friday 16 October, one piece a day, weekends off.
+  const days = [5, 6, 7, 8, 9, 12, 13, 14, 15, 16].map((d): [number, boolean] => [20 - d, true]);
+  writeJson(join(home, "progress.json"), { runs: { "r20261005-100000-abcd": run(days) } });
+  const best = (p: ReturnType<ProgressBook["read"]>): boolean => p.milestones.some((m) => m.id.startsWith("streak-") && m.now >= 10);
+  const before = new ProgressBook(home).read(1, on(17), {}, [6, 0]);
+  assert.deepEqual([before.streak, best(before)], [10, true]);
+  const after = new ProgressBook(home).read(5, on(17), {}, [3]);
+  assert.deepEqual([after.streak, best(after), after.points], [10, true, before.points], "the days before keep their own goal and days off");
+  assert.equal(new ProgressBook(home).read(5, on(19), {}, [3]).streak, 0, "from today on the new days off count: Saturday and Sunday were missed");
+  assert.equal(count([run(days)], 5, on(17), {}, [3]).streak, 5, "without that memory half of the streak would be gone");
+  assert.deepEqual(JSON.parse(fs.readFileSync(join(home, "progress.json"), "utf8")).rules, [{ from: "", goal: 1, rest: [6, 0] }, { from: "2026-10-17", goal: 5, rest: [3] }]);
+}));

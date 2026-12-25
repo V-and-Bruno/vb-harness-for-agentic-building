@@ -140,6 +140,7 @@ build would not start, each with what to do, without changing anything or asking
 - [Evaluation](#evaluation)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
+- [Making work as rewarding as it can be](#making-work-as-rewarding-as-it-can-be)
 - [Why TypeScript](#why-typescript)
 - [Development](#development)
 - [License](#license)
@@ -268,7 +269,7 @@ the text box. The first time, it asks you to choose a model.
 
 [![Video: the welcome screen, one click on Start, then the demo build running to the end (sample data)](docs/media/first-run-preview.webp)](docs/media/first-run.mp4)
 
-![The start page: "What should we build?", your progress, your next tasks from Taskmaster, and the text box with Chat and Build, and the model](docs/media/app-home.png)
+![The start page: "What should we build?", your next tasks from Taskmaster with your progress below them, and the text box with Chat and Build, and the model](docs/media/app-home.png)
 
 **The screen has three parts.** On the left, your chats, with a mark on
 one that is building, waits for you or stopped (Ctrl+B hides this part). In
@@ -410,7 +411,7 @@ at the top make headings, bold and italic text, tickets to tick off, bullets and
 
 <img src="docs/media/taskmaster.png" alt="Taskmaster: requests of two other sessions with Approve and Decline, above the page they want to change" width="760">
 
-**On the start screen** you see your next three tasks, below your progress. Tick one off, add one, or click one to put it in the
+**On the start screen** you see your next four tasks, above your progress. Tick one off, add one, or click one to put it in the
 text box, ready to build. Your next reminder and the requests that wait for you show there too.
 
 Other AI sessions can use the same page. Click **Share**, then **Copy invitation**, and paste it into the other
@@ -494,10 +495,11 @@ nothing left out earns 200, and reaching your daily goal 100. Points add up to l
 your last 14 days, your streak and the milestones closest to you. There are more than 300, from your first chat to ten years
 of work.
 
-![Settings, Progress: level, daily goal, streak and next milestone, the last 14 days, and the milestones with their badges](docs/media/app-progress.png)
+![Settings, Progress: level, daily goal, streak and next milestone, and the last 14 days, with the tabs Collection, Milestones and Settings](docs/media/app-progress.png)
 
-It is meant to pull you forward, not to trap you: nothing is random, nothing runs out, a day off does not end a streak, and
-demos do not count. Choose your daily goal, add a sound, or turn all of it off in the same place.
+Nothing is random, nothing runs out, and demos do not count. Choose your daily goal and your days off, add a sound, or turn
+all of it off in the same place. [Making work as rewarding as it can be](#making-work-as-rewarding-as-it-can-be) says what
+else happens when you finish something, and why.
 
 ## Help, settings and shortcuts
 
@@ -511,7 +513,7 @@ demos do not count. Choose your daily goal, add a sound, or turn all of it off i
 | **Import chats** | Bring your chats from Claude, ChatGPT or Gemini: from this computer with one click, or from an export file. |
 | **Projects** | Your projects: add, preview, or take one off the list. |
 | **Building** | How careful a build is, step by step or agent, and which key sends a message. |
-| **Progress** | Your level, daily goal, streak and milestones, and the switch to turn them off. |
+| **Progress** | Your level, daily goal, streak, days off, collection and milestones, and the switch to turn them off. |
 | **Look** | Light, dark or your computer's setting, and the colours. |
 | **Phone** | [LAN mode](#use-it-from-your-phone-lan-mode). |
 | **Check and help** | **Check my setup**, how it works, and the keys. |
@@ -955,7 +957,7 @@ what **Settings → Skills and tools** and **Progress** change:
 "skills": ["review"],                           // skills that are on
 "mcp": { "tickets": { "url": "https://example.com/mcp", "tools": "read", "keyEnv": "TICKETS_KEY" } },
 "chat": { "autoCompact": true, "compactAt": 80, "suggest": false },   // suggest: guess what you write next
-"rewards": { "on": true, "goal": 3, "sound": false }
+"rewards": { "on": true, "goal": 3, "sound": false, "rest": [0, 6] }   // rest: up to 3 days off, 0 is Sunday
 ```
 
 **Stacks** say how to check a project. The Astro stack in the example (each command runs as
@@ -1197,6 +1199,34 @@ rounds, tokens and time, plus tokens and time per role. Preparing the starting r
 - Review evidence uses a local docs checkout only; online docs are not fetched.
 - Gates run your tools on your machine: a gate is as trustworthy as the command you configure.
 - The harness never pushes or merges a branch; use `git` for that.
+
+## Making work as rewarding as it can be
+
+Finishing something should feel like it. VB Harness celebrates real, checked work, and never the time you spend in the app.
+
+1. **The finish.** When a build ends, its pieces light up one after the other and the finished page appears, with one true
+   sentence about it, such as "4 pieces, all right at the first try." A click skips the show.
+2. **One next step.** Below it is the first task on your list, or the milestone you are closest to, with one button.
+3. **Your collection.** Every build with nothing left out gets a card, with a picture of its page while the build's copy is
+   there. Your work, on one shelf.
+4. **Your week.** Once a week the start page offers a look back. You can share it as a picture, which never names a project.
+5. **Kinder streaks.** One missed day never ends a streak. Choose up to 3 days off a week. After a break of up to 4 days, a
+   day that reaches your goal brings the streak back, once every two weeks.
+6. **Welcome back.** The start page offers to go on where you stopped.
+7. **A good place to stop.** When you reach your daily goal, it says so, and tells you what is first tomorrow.
+
+![Your collection: finished builds as cards, each with a picture of its page or a bar for each piece (sample data)](docs/media/app-collection.png)
+
+**What you will not find:** random prizes, offers that run out, points you can buy or lose, public rankings, or messages that
+make you feel guilty. All of it is in **Settings → Progress**, where one switch turns it off. Your progress stays on your
+computer.
+
+**Why these seven.** Studies suggest that small, visible steps forward are what
+[good workdays have in common](https://www.library.hbs.edu/working-knowledge/how-small-wins-unleash-creativity), that people
+[try harder close to a goal](https://business.columbia.edu/faculty/research/goal-gradient-hypothesis-resurrected-purchase-acceleration-illusionary-goal),
+and that a streak helps until it breaks, [less so when it can be repaired](https://doi.org/10.1093/jcr/ucac029). When GitHub
+removed its streak counters, [weekend work went down](https://arxiv.org/abs/2006.02371): a counter can push people to work on
+days they would rather rest. That is why days off are built in.
 
 ## Why TypeScript
 

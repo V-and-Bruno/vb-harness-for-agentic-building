@@ -1404,3 +1404,13 @@ its last step. The harness now tries once more as the computer's user. A name th
 - **The app does not update itself.** When GitHub has a newer release, **Get it** shows the download and the steps, or `git pull` in a Git
   copy; the app runs nothing. VB Harness is not on npm, so an install by that name would fail, or run the code of whoever takes the name.
   Copying the new files over the old folder keeps chats, projects and settings, because no release contains them.
+- **Rewards follow checked work, never time in the app.** No random prizes, nothing that runs out or is taken away, no rankings and no
+  guilt. A streak forgives one missed day, the user's days off, and a break of up to 4 missed days once in two weeks.
+- **A finished page is shown as a still (I15).** `src/ui/still.ts` puts the page's own styles, pictures and fonts into one document without
+  its scripts. It is framed with an empty `sandbox` and a policy that starts with `sandbox; default-src 'none'`, so what a model wrote
+  runs nothing, loads nothing, and cannot reach the app. The app's own page still never parses it. Paired phones do not get it.
+- **The collection keeps a build's title and its project folder's name** in `progress.json`, so a card outlives its run. No path is kept.
+- **Taskmaster leads the start page.** It shares one panel with the achievements, and the first task has the only button. What else there is to
+  say is one line. A settings page longer than about one screen is split with `tabbed` (`dom.js`).
+- **A new goal or new days off count from the day they are chosen.** `progress.json` keeps which ones applied from when (`rules`), so no
+  change can end or shorten an old streak.

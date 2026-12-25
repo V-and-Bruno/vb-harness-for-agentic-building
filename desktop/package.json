@@ -1,7 +1,7 @@
 {
   "name": "vb-harness-desktop",
   "productName": "VB Harness",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "VB Harness as a desktop app: the harness and its page in a window of its own.",
   "license": "SEE LICENSE IN LICENSE",

@@ -18,7 +18,7 @@ export const stamp = (open) => el("button", { type: "button", class: "stamp", ti
 const [WIDTH, HEIGHT] = [1200, 630];
 const LEAN = -0.382;
 
-function paint(canvas, { facts, request, demo }) {
+function paint(canvas, { facts, request, demo, head = demo ? "Demo build." : "Built. Checked.", line = "Every piece passed the checks" }) {
   const g = canvas.getContext("2d");
   const blend = (x1, x2, y2) => {
     const fill = g.createLinearGradient(x1, 0, x2, y2);
@@ -64,25 +64,25 @@ function paint(canvas, { facts, request, demo }) {
   g.fill(middle, "evenodd");
   g.restore();
 
-  words(demo ? "Demo build." : "Built. Checked.", 640, 176, 68, "#f1f2f4", { weight: 850, lean: true });
-  words("Every piece passed the checks", 618, 236, 30, "#b6bbc4");
+  words(head, 640, 176, 68, "#f1f2f4", { weight: 850, lean: true });
+  words(line, 618, 236, 30, "#b6bbc4");
   facts.forEach((fact, i) => words(fact, 594 - i * 18, 316 + i * 48, 35, "#f1f2f4", { weight: 650 }));
   if (request) words(request.length > 36 ? `“${request.slice(0, 35).trim()}…”` : `“${request}”`, 558, 424, 28, "#b6bbc4");
   words("VB Harness", 522, 560, 36, "#f1f2f4", { weight: 850, lean: true });
   words(demo ? "vb-harness.vandbruno.net · demo with a scripted model" : "vb-harness.vandbruno.net", 507, 598, 24, "#b6bbc4");
 }
 
-/** Show the build as a picture to copy or save. about: {facts, request, demo} */
+/** Show a build, or a week, as a picture to copy or save. about: {facts, request, demo}, and for a week {title, head, line} */
 export function share(about) {
-  const canvas = el("canvas", { width: WIDTH, height: HEIGHT, class: "share", role: "img", "aria-label": `Every piece passed the checks. ${about.facts.join(". ")}` });
+  const canvas = el("canvas", { width: WIDTH, height: HEIGHT, class: "share", role: "img", "aria-label": `${about.head ?? "Every piece passed the checks."} ${about.facts.join(". ")}` });
   const asked = el("input", { type: "checkbox", onchange: () => draw() });
   const draw = () => paint(canvas, { ...about, request: asked.checked ? about.request?.replace(/\s+/g, " ").trim() : null });
   draw();
   const picture = () => new Promise((done, fail) => canvas.toBlob((blob) => blob ? done(blob) : fail(new Error("The picture could not be made.")), "image/png"));
-  dialog("Share this build", el("div", { class: "stack" }, canvas, about.request && el("label", { class: "row faint" }, asked, "Also show what I asked for")), [
+  dialog(about.title ?? "Share this build", el("div", { class: "stack" }, canvas, about.request && el("label", { class: "row faint" }, asked, "Also show what I asked for")), [
     button("Save picture", async () => {
       const url = URL.createObjectURL(await picture());
-      el("a", { href: url, download: "vb-harness-build.png" }).click();
+      el("a", { href: url, download: about.head ? "vb-harness-week.png" : "vb-harness-build.png" }).click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     }, { icon: "download" }),
     button("Copy picture", async (b) => {
