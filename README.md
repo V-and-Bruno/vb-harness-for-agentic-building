@@ -192,8 +192,7 @@ still has to get past code that can say no. Checks don't catch everything, so a 
 
 None of that is special to writing code. If your AI is good in the demo and wrong in front of customers, it is the same problem.
 
-VB Harness is made by V and Bruno, a studio of two in Sharjah. V does the engineering, Gabriela the design. We build tools like
-this for companies:
+VB Harness is made by V and Bruno, an engineering and design company. We build tools like this for other businesses:
 
 - **AI you can depend on:** checks, limits and tests around the model you have, or a smaller one that is enough.
 - **The product around it:** from the first sketch to the finished app, so that people understand it without a manual.
