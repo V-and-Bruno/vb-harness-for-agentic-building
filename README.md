@@ -16,7 +16,8 @@ unzip it and double-click **Start VB Harness**. It asks before it installs anyth
 - **[VBH Taskmaster](#taskmaster-a-notepad-you-and-your-ai-sessions-share).** One page for what needs doing, shared by you, your
   reminders and your AI sessions. It is on the start screen, next to your progress.
 
-[Documentation](https://vb-harness.vandbruno.net) · early development, so expect rough edges.
+[Documentation](https://vb-harness.vandbruno.net) · [How it works](#how-it-works) · [Who makes it](#we-make-unreliable-ai-reliable) · early
+development, so expect rough edges.
 
 ## Never coded? Build your own website
 
@@ -116,6 +117,7 @@ build would not start, each with what to do, without changing anything or asking
 - [Never coded? Build your own website](#never-coded-build-your-own-website)
 - [Fastest path](#fastest-path)
 - [How it works](#how-it-works)
+- [We make unreliable AI reliable](#we-make-unreliable-ai-reliable)
 - [Requirements](#requirements)
 - [Install](#install)
 - [Quick start: the app](#quick-start-the-app)
@@ -178,6 +180,23 @@ The [safety model](#safety-model) has every rule behind this.
    open questions, blocked tasks with their patch, every rejected model output counted by reason, and cost per role.
 
 Your checkout is never changed. The work stays on the `harness/<runId>` branch until you merge it.
+
+## We make unreliable AI reliable
+
+[![A drawing of the idea. Left: crooked and broken bars, the answers of a model. Middle: one bright line, the check. Right: only straight, equal bars](docs/media/reliable.svg)](https://vandbruno.net/)
+
+**[Tell us what your AI keeps getting wrong.](https://vandbruno.net/)**
+
+Not by making the model smarter, but by not trusting it. The model may be wrong as often as it likes; a wrong answer
+still has to get past code that can say no. Checks don't catch everything, so a person has the last word. You can read
+[every rule](#safety-model) and [why we chose it](docs/decisions.md).
+
+None of that is special to writing code. If your AI is good in the demo and wrong in front of customers, it is the same problem.
+
+VB Harness is made by V and Bruno, an engineering and design company. We build tools like this for other businesses:
+
+- **AI you can depend on:** checks, limits and tests around the model you have, or a smaller one that is enough.
+- **The product around it:** from the first sketch to the finished app, so that people understand it without a manual.
 
 ## Requirements
 
