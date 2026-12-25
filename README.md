@@ -492,7 +492,8 @@ that runs on this computer makes them. What you have typed but not sent is never
 
 A piece that passes your project's own checks earns 100 points, and 50 more when it passed at the first try. A build with
 nothing left out earns 200, and reaching your daily goal 100. Points add up to levels. **Settings → Progress** shows
-your last 14 days, your streak and the milestones ahead.
+your last 14 days, your streak and the milestones closest to you. There are more than 300, from your first chat to ten years
+of work.
 
 ![Settings, Progress: level, daily goal, streak and next milestone, the last 14 days, and the milestones with their badges](docs/media/app-progress.png)
 

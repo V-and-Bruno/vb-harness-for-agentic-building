@@ -55,3 +55,26 @@ test("chats, helpers, ticked tasks and distinct models earn milestones and point
     assert.ok(m && m.now >= m.goal, id);
   }
 });
+
+test("there are milestones for years: each has its own name, a badge and steps that grow", () => {
+  const all = count([], 3, NOW).milestones;
+  assert.ok(all.length >= 300, String(all.length));
+  assert.equal(new Set(all.map((m) => m.name)).size, all.length);
+  assert.equal(new Set(all.map((m) => m.id)).size, all.length);
+  assert.deepEqual(all.filter((m) => m.now >= m.goal), [], "nothing is reached before anything is done");
+  const badges = fs.readFileSync(new URL("../src/ui/public/js/badges.js", import.meta.url), "utf8");
+  for (const kind of new Set(all.map((m) => m.id.split("-")[0] ?? ""))) {
+    const goals = all.filter((m) => m.id.startsWith(`${kind}-`)).map((m) => m.goal);
+    assert.deepEqual(goals, [...new Set(goals)].sort((a, b) => a - b), kind);
+    assert.ok(/^on[a-z]+day$/.test(kind) || new RegExp(`\\b${kind}: ["\`]`).test(badges), `${kind} has no badge`);
+  }
+});
+
+test("milestones count days, weeks, months, perfect days and returns", () => {
+  // NOW is a Tuesday. 0 and 1 days ago are one week, 2 days ago (Sunday) the week before, 30 days ago another month.
+  const p = count([run([[30, true], [30, true], [30, false]], { complete: true }), run([[2, true], [1, true], [0, true], [0, true], [0, true]], { complete: true })], 3, NOW, { projects: 2, messages: 12, longestChat: 6 });
+  const now = (id: string): number | undefined => p.milestones.find((m) => m.id === id)?.now;
+  assert.deepEqual(["days-1000", "months-120", "day-150", "week-500", "perfect-100", "clean-1000", "size-20", "first-25000", "back-10", "ontuesday-500", "onsunday-500", "allweek-1", "projects-3", "messages-50", "talk-10"].map(now),
+    [4, 2, 3, 4, 1, 1, 5, 7, 1, 3, 4, 0, 2, 12, 6]);
+  assert.equal(now("all-300") ?? now("all-290"), p.milestones.filter((m) => !m.id.startsWith("all-") && m.now >= m.goal).length);
+});
