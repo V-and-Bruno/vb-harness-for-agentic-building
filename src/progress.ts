@@ -96,6 +96,7 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
   const caught = runs.reduce((n, r) => n + r.caught, 0);
   const goalDays = [...perDay.values()].filter((n) => n >= goal).length;
   const [chats, helpers, tasks, models] = [activity.chats ?? 0, activity.helpers ?? 0, activity.tasks ?? 0, activity.models ?? 0];
+  // Distinct models unlock explorer milestones without inflating per-reply points.
   const points = parts.length * POINTS.part + parts.filter((p) => p.first).length * POINTS.firstTry + builds * POINTS.build + goalDays * POINTS.goal
     + chats * POINTS.chat + helpers * POINTS.helper + tasks * POINTS.task;
   let [level, into] = [1, points];

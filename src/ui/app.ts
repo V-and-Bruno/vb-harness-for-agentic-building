@@ -117,7 +117,7 @@ export class App {
   #loaded: Loaded | null = null;
   /** the last model check: probing, done or error */
   #probing: Json | null = null;
-  #updateCache: { at: number; result: Json } | null = null;
+  #updateCache: { at: number; ttl: number; result: Json } | null = null;
 
   readonly #routes: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
     ["GET", /^\/$/, () => this.#index()],
@@ -284,7 +284,7 @@ export class App {
   }
 
   async #state(remote = false): Promise<Json> {
-    return { version: VERSION, runtime: { node: process.version, platform: process.platform }, configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(remote), models: await this.#modelList(),
+    return { version: VERSION, ...(remote ? {} : { runtime: { node: process.version, platform: process.platform } }), configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(remote), models: await this.#modelList(),
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }
@@ -851,22 +851,25 @@ export class App {
 
   async #updateCheck(refresh = false): Promise<Json> {
     const now = Date.now();
-    if (!refresh && this.#updateCache !== null && now - this.#updateCache.at < 6 * 60 * 60 * 1000) return this.#updateCache.result;
+    if (!refresh && this.#updateCache !== null && now - this.#updateCache.at < this.#updateCache.ttl) return this.#updateCache.result;
     const url = "https://github.com/V-and-Bruno/vb-harness-for-agentic-building/releases/latest";
+    const miss = (): Json => {
+      const result: Json = { current: VERSION, latest: null, available: false, url };
+      this.#updateCache = { at: now, ttl: 15 * 60 * 1000, result };
+      return result;
+    };
     try {
       const res = await this.#http.get("https://api.github.com/repos/V-and-Bruno/vb-harness-for-agentic-building/releases/latest", {
         headers: { Accept: "application/vnd.github+json", "User-Agent": `vb-harness/${VERSION}` }, timeoutSec: 5,
       });
-      if (!isOk(res) || !isObject(res.json) || typeof res.json["tag_name"] !== "string") {
-        return { current: VERSION, latest: null, available: false, url };
-      }
+      if (!isOk(res) || !isObject(res.json) || typeof res.json["tag_name"] !== "string") return miss();
       const latest = res.json["tag_name"].replace(/^v/i, "").trim();
       const page = typeof res.json["html_url"] === "string" && /^https:\/\/github\.com\//.test(res.json["html_url"]) ? res.json["html_url"] : url;
       const result: Json = { current: VERSION, latest, available: isNewer(latest, VERSION), url: page };
-      this.#updateCache = { at: now, result };
+      this.#updateCache = { at: now, ttl: 6 * 60 * 60 * 1000, result };
       return result;
     } catch {
-      return { current: VERSION, latest: null, available: false, url };
+      return miss();
     }
   }
 

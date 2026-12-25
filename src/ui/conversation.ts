@@ -176,12 +176,16 @@ export class Conversation {
     return id;
   }
 
+  #stopJob(id: string, job: Job): void {
+    job.abort.abort();
+    if (!job.started) this.#jobs.delete(id);
+  }
+
   /** @returns whether there was such a stream */
   stop(id: string): boolean {
     const job = this.#jobs.get(id);
     if (job === undefined) return false;
-    job.abort.abort();
-    if (!job.started) this.#jobs.delete(id);
+    this.#stopJob(id, job);
     return true;
   }
 
@@ -190,8 +194,7 @@ export class Conversation {
     let any = false;
     for (const [id, job] of this.#jobs) {
       if (job.chat !== chatId) continue;
-      job.abort.abort();
-      if (!job.started) this.#jobs.delete(id);
+      this.#stopJob(id, job);
       any = true;
     }
     return any;
