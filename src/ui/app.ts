@@ -52,6 +52,7 @@ import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
 import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
+import { DesignDirections, directionKey, inspectDesignState, patchCssRootTokens, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
@@ -117,6 +118,7 @@ export class App {
   /** the demo has its own folder and config, so the user's config and runs are never touched */
   readonly #demos: Builds;
   readonly #previews = new Previews();
+  readonly #directions: DesignDirections;
   readonly #static = new Map<string, { at: number; body: Buffer; etag: string }>();
   #loaded: Loaded | null = null;
   /** the last model check: probing, done or error */
@@ -171,6 +173,11 @@ export class App {
     ["GET", /^\/api\/previews$/, async () => jsonReply(await this.#previews.list())],
     ["POST", /^\/api\/previews\/start$/, (r) => this.#preview(bodyOf(r))],
     ["POST", /^\/api\/previews\/stop$/, async (r) => jsonReply({ stopped: await this.#previews.stop(String(bodyOf(r)["key"])) })],
+
+    ["GET", /^\/api\/design\/state$/, async (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(await this.#designState(r.query)))],
+    ["POST", /^\/api\/design\/tokens$/, async (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : this.#designTokens(bodyOf(r)))],
+    ["GET", /^\/api\/design\/directions$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designDirectionsGet(r.query)))],
+    ["POST", /^\/api\/design\/directions$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designDirectionsSave(bodyOf(r))))],
 
     ["GET", /^\/api\/providers$/, async () => jsonReply(await this.#providers())],
     ["POST", /^\/api\/providers\/custom$/, async (r) => jsonReply(await this.#custom(bodyOf(r)))],
@@ -235,6 +242,7 @@ export class App {
     this.#progress = new ProgressBook(this.#home);
     this.#notepad = new Notepad(this.#home);
     this.#trust = new TrustList(this.#home);
+    this.#directions = new DesignDirections(this.#home);
     this.#chats = new Chats(join(this.#home, "chats"));
     const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
     this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });
@@ -599,6 +607,146 @@ export class App {
     await Promise.all(stack.dependencyDirs.map((d) => mirror(join(top, d), join(dir, d))));
     if (isScoot(stack)) await new ScootTools({ root: dir, runner: new Runner(dir, env), protectedPaths: stack.protectedPaths }).makeSecret();
     return dir;
+  }
+
+  // --- design playground ---
+
+  async #designTarget(query: { project?: string; run?: string }): Promise<{ root: string; project: string; runId: string | null; stack: Stack | null; previewUrl: string | null }> {
+    const { projects } = this.#ready();
+    const running = await this.#previews.list();
+    const runId = (query.run ?? "").trim();
+    if (runId !== "") {
+      const run = this.#buildsOf(runId).info(runId);
+      const repo = String(run["repo"] ?? "");
+      const tree = String(run["worktree"] ?? "");
+      const root = tree !== "" && isDir(tree) ? tree : repo;
+      if (!isDir(root)) throw new ConfigError("this build has no folder to inspect");
+      const found = projects.list().find((p) => p.path === repo);
+      const project = (query.project ?? "").trim() || found?.name || "build";
+      const stack = isDir(repo) ? projects.stackFor(repo) : null;
+      const preview = running.find((p) => p.ready && (p.key === `run:${runId}` || p.key === `project:${project}`));
+      return { root, project, runId, stack, previewUrl: preview?.url ?? null };
+    }
+    const wanted = (query.project ?? "").trim();
+    const proj = wanted === "" ? projects.list()[0] : projects.find(wanted);
+    if (proj === undefined) throw new ConfigError("no project available for the Design Playground");
+    const stack = projects.stackFor(proj.path);
+    const preview = running.find((p) => p.ready && p.key === `project:${proj.name}`);
+    return { root: proj.path, project: proj.name, runId: null, stack, previewUrl: preview?.url ?? null };
+  }
+
+  async #designState(query: Request["query"]): Promise<Json> {
+    const target = await this.#designTarget({ project: query["project"], run: query["run"] });
+    return inspectDesignState({
+      root: target.root,
+      project: target.project,
+      stackName: target.stack?.name ?? null,
+      runId: target.runId,
+      previewUrl: target.previewUrl,
+      protectedPaths: target.stack?.protectedPaths ?? [],
+      stylesheet: query["stylesheet"] ?? null,
+    }) as unknown as Json;
+  }
+
+  async #designTokens(data: Json): Promise<Reply> {
+    const project = typeof data["project"] === "string" ? data["project"] : undefined;
+    const run = typeof data["run"] === "string" ? data["run"] : undefined;
+    const stylesheet = typeof data["stylesheet"] === "string" ? data["stylesheet"] : null;
+    const apply = typeof data["apply"] === "string" ? data["apply"] : "live";
+    if (!["live", "run", "preview"].includes(apply)) throw new ParseError("apply: expected live, run, or preview");
+
+    const target = await this.#designTarget({ project, run });
+    const state = inspectDesignState({
+      root: target.root,
+      project: target.project,
+      stackName: target.stack?.name ?? null,
+      runId: target.runId,
+      previewUrl: target.previewUrl,
+      protectedPaths: target.stack?.protectedPaths ?? [],
+      stylesheet,
+    });
+    const validated = validateDesignTokens(state.kind, data["tokens"], state.roles);
+
+    if (apply === "live") {
+      return jsonReply({ ok: true, applied: "live", kind: state.kind, ...validated });
+    }
+    if (data["confirm"] !== true) {
+      return askFirst({
+        action: apply === "run" ? "Apply design tokens to build branch" : "Apply design tokens to preview copy",
+        command: validated.commands.length > 0 ? validated.commands.join(" && ") : validated.cssText.trim(),
+        target: apply === "run" ? `build ${target.runId ?? ""}` : `preview copy of ${target.project}`,
+      });
+    }
+    if (apply === "run") {
+      if (target.runId === null) throw new ParseError("apply=run requires a build run id (your main checkout is never edited directly)");
+      const changes = this.#changes(target.runId, true);
+      if (state.kind === "scoot") {
+        const builds = this.#buildsOf(target.runId);
+        const home = builds === this.#demos ? this.#demoDir : this.#home;
+        const config = builds === this.#demos ? loadConfig(join(home, "config.json"), this.#o.env) : this.#ready().config;
+        const env = gateEnv(builds === this.#demos ? demoEnv(this.#o.env) : this.#o.env, config.gateEnvAllow);
+        const setup = reattach({ config, store: builds.store(target.runId), env, cacheDir: join(home, ".cache") });
+        const hasPkg = isFile(join(setup.worktree.root, "node_modules/vb-scoot/package.json"));
+        if (hasPkg) {
+          const scoot = new ScootTools({ root: setup.worktree.root, runner: setup.runner, protectedPaths: setup.stack.protectedPaths });
+          for (const [name, value] of Object.entries(validated.tokens)) {
+            const out = await scoot.call("scoot_design", { name, value });
+            if (!out.ok) throw new ParseError(out.text);
+          }
+          if (await setup.worktree.isDirty()) {
+            const commit = await setup.worktree.commit("design: update theme tokens\n\nUpdated from the Design Playground.");
+            return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated, commit });
+          }
+        } else if (isFile(join(setup.worktree.root, "vbs.json"))) {
+          const open = await changes.read("vbs.json");
+          const nextText = patchScootJsonText(open.text, validated.tokens);
+          await changes.save("vbs.json", nextText, open.version);
+        }
+        return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated });
+      }
+      if (state.stylesheet === null) throw new ParseError("no stylesheet detected in this build to update");
+      const open = await changes.read(state.stylesheet);
+      const nextCss = patchCssRootTokens(open.text, validated.tokens);
+      await changes.save(state.stylesheet, nextCss, open.version);
+      return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated });
+    }
+    // apply === "preview": only ever mutates the detached preview copy (never the user's main checkout, I11).
+    if (!target.project || !/^[\w.-]+$/.test(target.project) || target.project === "." || target.project === "..") {
+      throw new ParseError("invalid project name for preview");
+    }
+    const workspacesRoot = join(this.#home, "workspaces");
+    const previewDir = join(workspacesRoot, `preview-${target.project}`);
+    if (!isDir(previewDir) || !realpath(previewDir).startsWith(`${realpath(workspacesRoot)}/`)) {
+      throw new ConfigError("start a preview first before applying tokens to the preview copy");
+    }
+    if (state.kind === "scoot") {
+      const full = resolveSafeDesignPath(previewDir, "vbs.json", target.stack?.protectedPaths ?? []);
+      if (isFile(join(previewDir, "node_modules/vb-scoot/package.json"))) {
+        const env = gateEnv(this.#o.env, this.#ready().config.gateEnvAllow);
+        const scoot = new ScootTools({ root: previewDir, runner: new Runner(previewDir, env), protectedPaths: target.stack?.protectedPaths ?? [] });
+        for (const [name, value] of Object.entries(validated.tokens)) {
+          const out = await scoot.call("scoot_design", { name, value });
+          if (!out.ok) throw new ParseError(out.text);
+        }
+      } else if (isFile(full)) {
+        fs.writeFileSync(full, patchScootJsonText(fs.readFileSync(full, "utf8"), validated.tokens));
+      }
+    } else if (state.stylesheet !== null) {
+      const full = resolveSafeDesignPath(previewDir, state.stylesheet, target.stack?.protectedPaths ?? []);
+      if (isFile(full)) fs.writeFileSync(full, patchCssRootTokens(fs.readFileSync(full, "utf8"), validated.tokens));
+    }
+    return jsonReply({ ok: true, applied: "preview", kind: state.kind, ...validated });
+  }
+
+  #designDirectionsGet(query: Request["query"]): Json {
+    const key = directionKey(query["project"], query["chat"]);
+    return this.#directions.get(key) as unknown as Json;
+  }
+
+  #designDirectionsSave(data: Json): Json {
+    const key = directionKey(typeof data["project"] === "string" ? data["project"] : undefined, typeof data["chat"] === "string" ? data["chat"] : undefined);
+    if (data["reset"] === true) return this.#directions.reset(key) as unknown as Json;
+    return this.#directions.save(key, data["directions"]) as unknown as Json;
   }
 
   // --- projects ---

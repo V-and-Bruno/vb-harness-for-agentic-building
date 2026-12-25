@@ -266,7 +266,7 @@ function drawHomeTasks() {
           return next;
         }), 360);
       } });
-      row.append(box, el("button", { type: "button", class: "path", title: "Put it in the box below", text: t.words, onclick: () => go("build", t.words) }));
+      row.append(box, el("button", { type: "button", class: "path", title: "Put it in the box below", onclick: () => go("build", t.words) }, el("span", { text: t.words })));
       if (i === 0) row.append(button("Build it", () => go("build", t.words), { icon: "build" }));
       return row;
     }),
