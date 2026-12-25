@@ -36,7 +36,7 @@ const withSite = (body: (s: { root: string; toolbox: Toolbox; call(name: string,
 });
 
 test("a model gets the steps of VB Scoot and nothing that reads or writes files", withSite(async ({ toolbox, call, root }) => {
-  assert.deepEqual(toolbox.definitions().map((d) => d.function.name), ["scoot_next", "scoot_answer", "scoot_say", "scoot_move", "scoot_docs", "scoot_image", "scoot_logo", "scoot_check",
+  assert.deepEqual(toolbox.definitions().map((d) => d.function.name), ["scoot_next", "scoot_answer", "scoot_say", "scoot_move", "scoot_docs", "scoot_image", "scoot_design", "scoot_logo", "scoot_check",
     "figma_read", "figma_image", "ask_user", "finish"]);
   for (const [name, args] of [["read_file", { path: ".dev.vars" }], ["search", { text: "hush" }], ["list_dir", { path: "." }], ["write_file", { path: "x.html", content: "x" }], ["run_gate", { name: "doctor" }],
     ["run_command", { name: "x" }], ["ask_model", {}], ["scoot_run", {}]] as const) {
@@ -59,6 +59,9 @@ test("each step becomes one fixed command, and an answer cannot turn into an opt
   assert.deepEqual(await ran("scoot_move", { to: "pages" }), ["go", "pages"]);
   assert.deepEqual([await ran("scoot_docs"), await ran("scoot_docs", { item: "hero" })], [["docs"], ["docs", "hero"]]);
   assert.deepEqual(await ran("scoot_image", { file: "public/photo.png", alt: "Two loaves" }), ["image", "public/photo.png", "--alt", "Two loaves"]);
+  assert.deepEqual(await ran("scoot_image", { file: "public/photo.png", alt: "Two loaves", at: "home/team/items.0.image" }), ["image", "public/photo.png", "--alt", "Two loaves", "--at", "home/team/items.0.image"]);
+  assert.deepEqual([await ran("scoot_design", { name: "accent", value: "#1f6feb" }), await ran("scoot_design", { name: "hero:home" })], [["set", "accent", "#1f6feb"], ["set", "hero:home"]]);
+  for (const args of [{ name: "url", value: "https" }, { name: "forms", value: "whatsapp" }, { name: "gtm" }, { name: "stage", value: "production" }, { name: "palette", value: "--help" }, { name: "accent", value: "red; rm" }]) assert.match(await call("scoot_design", args), /^error: /, JSON.stringify(args));
   assert.deepEqual(await ran("scoot_logo", { file: "./public/photo.png" }), ["logo", "public/photo.png"]);
   assert.equal(await call("scoot_check", { what: "doctor" }), "All good.");
   for (const [name, args] of [["scoot_move", { to: "--help" }], ["scoot_docs", { item: "../../x" }], ["scoot_docs", { item: "-v" }], ["scoot_check", { what: "deploy" }], ["scoot_say", { facts: "--" }], ["scoot_answer", {}],

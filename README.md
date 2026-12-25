@@ -840,7 +840,7 @@ even a small model can build a whole site with it.
 4. Click **Preview** to look at the site, and keep the result when you like it.
 
 A project with a `vbs.json` is recognised by itself, so you can also add a folder you have. A build there needs no plan and no review,
-whatever is set in Settings: the model gets only `scoot_next`, `scoot_answer`, `scoot_say`, `scoot_move`, `scoot_docs`, `scoot_image`, `scoot_logo`
+whatever is set in Settings: the model gets only `scoot_next`, `scoot_answer`, `scoot_say`, `scoot_move`, `scoot_docs`, `scoot_image`, `scoot_design`, `scoot_logo`
 and `scoot_check`, next to the two Figma tools and a way to ask you. It has no tool that reads or writes files. The site is done when
 `vbs doctor` and `vbs build` pass, not when the model says so.
 

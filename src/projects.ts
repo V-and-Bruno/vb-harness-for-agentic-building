@@ -41,9 +41,11 @@ export interface ProjectPlan { action: string; command: string; target: string }
 
 export const TEMPLATES = ["scoot", "scoot-web", "astro", "nextjs", "vite", "blank"] as const;
 export type Template = (typeof TEMPLATES)[number];
+/** Its own repository: VB Scoot is not on npm. */
+const SCOOT = "github:V-and-Bruno/vb-scoot";
 const CREATE: Record<Exclude<Template, "blank">, (name: string) => string[]> = {
-  scoot: (name) => ["npx", "--yes", "vb-scoot@latest", "new", name, "--mode", "static"],
-  "scoot-web": (name) => ["npx", "--yes", "vb-scoot@latest", "new", name, "--mode", "web"],
+  scoot: (name) => ["npx", "--yes", SCOOT, "new", name, "--mode", "static"],
+  "scoot-web": (name) => ["npx", "--yes", SCOOT, "new", name, "--mode", "web"],
   astro: (name) => ["npm", "create", "astro@latest", name, "--", "--template", "minimal", "--install", "--no-git", "--yes"],
   nextjs: (name) => ["npx", "--yes", "create-next-app@latest", name, "--ts", "--eslint", "--app", "--no-tailwind", "--src-dir", "--import-alias", "@/*", "--use-npm", "--yes"],
   vite: (name) => ["npm", "create", "vite@latest", name, "--", "--template", "react-ts"],

@@ -18,6 +18,8 @@ const PACKAGE = "node_modules/vb-scoot";
 const PICTURE = /\.(?:png|jpe?g|webp|avif|gif|tiff?|svg)$/i;
 /** A step or an item of the manual: never an option, a path upwards or anything a shell knows. */
 const WORD = /^[A-Za-z0-9](?:[A-Za-z0-9 ._:/-]{0,78}[A-Za-z0-9])?$/;
+const DESIGN = /^(?:palette|look|header|footer|background|motion|accent|hero:[a-z][a-z0-9-]{0,39})$/;
+const VALUE = /^(?:#[0-9a-f]{6}|[a-z][a-z0-9-]{0,39})$/i;
 const MAX_ANSWER = 24_000;
 const MAX_FACTS = 6000;
 const MOVES = ["back", "forward", "where"];
@@ -30,13 +32,14 @@ const TOOLS: readonly Tool[] = [
   ["scoot_say", "Write down facts the user gave, in their words, so later questions can use them.", { facts: STR }],
   ["scoot_move", "Go to another step: back, forward, where (shows the steps), or the name of a step.", { to: STR }],
   ["scoot_docs", "Read the manual about one thing; without item, what there is.", { item: STR }, []],
-  ["scoot_image", "Add a picture that is in the project. alt says in a few words what it shows.", { file: STR, alt: STR }],
+  ["scoot_image", "Add a picture that is in the project. alt says in a few words what it shows. at, if you know it, is the place it belongs, such as home/hero; scoot_check doctor lists places without one.", { file: STR, alt: STR, at: STR }, ["file", "alt"]],
+  ["scoot_design", "Change one thing about the design: palette, look, header, footer, background, motion, accent, or hero:home for the top of a page. Without value, shows the choices.", { name: STR, value: STR }, ["name"]],
   ["scoot_logo", "Use a picture that is in the project as the logo.", { file: STR }],
   ["scoot_check", "doctor finds what is still wrong; build makes the finished site.", { what: { type: "string", enum: ["doctor", "build"] } }],
 ];
 export const SCOOT_TOOLS = TOOLS.map(([name]) => name);
 /** Those that change the project. */
-export const SCOOT_WRITES = ["scoot_answer", "scoot_say", "scoot_image", "scoot_logo"];
+export const SCOOT_WRITES = ["scoot_answer", "scoot_say", "scoot_image", "scoot_design", "scoot_logo"];
 
 /** What a model may do in a VB Scoot project. Every command is fixed here; a model gives only checked values (I3). */
 export class ScootTools {
@@ -63,7 +66,8 @@ export class ScootTools {
         return this.#run(MOVES.includes(to) ? [to] : ["go", to]);
       }
       case "scoot_docs": return this.#run(textOf(args["item"]).trim() === "" ? ["docs"] : ["docs", word(args["item"], "item")]);
-      case "scoot_image": return this.#run(["image", this.#picture(args["file"]), "--alt", words(args["alt"], "alt", 300)]);
+      case "scoot_image": return this.#run(["image", this.#picture(args["file"]), "--alt", words(args["alt"], "alt", 300), ...(textOf(args["at"]).trim() === "" ? [] : ["--at", word(args["at"], "at")])]);
+      case "scoot_design": return this.#design(args);
       case "scoot_logo": return this.#run(["logo", this.#picture(args["file"])]);
       case "scoot_check": return this.#run([parse.oneOf(args["what"], "what", ["doctor", "build"])], 900);
       default: throw new ParseError(`there is no tool ${JSON.stringify(name.slice(0, 40))}`);
@@ -72,6 +76,14 @@ export class ScootTools {
 
   /** Where a picture from a design is put until scoot_image takes it. */
   pictureFile(node: string, ending: string): string { return `${SCRATCH}/figma/${node.replace(/[^A-Za-z0-9]+/g, "-")}.${ending}`; }
+
+  // Where the site lives, who gets its messages and what is measured stay the user's.
+  #design(args: Json): Promise<{ ok: boolean; text: string }> {
+    const name = word(args["name"], "name"), value = textOf(args["value"]).trim();
+    if (!DESIGN.test(name)) throw new ParseError("name: one of palette, look, header, footer, background, motion, accent, or hero: and the name of a page");
+    if (value !== "" && !VALUE.test(value)) throw new ParseError("value: one of the choices, or a colour such as #1f6feb for accent");
+    return this.#run(["set", name, ...(value === "" ? [] : [value])]);
+  }
 
   // Through a file: an answer is long, and could look like an option.
   async #answer(answer: string): Promise<{ ok: boolean; text: string }> {
