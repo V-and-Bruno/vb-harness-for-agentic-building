@@ -7,16 +7,18 @@ import { fileDiff } from "./diff.js";
 import { $, announce, button, confirmed, copyButton, dialog, el, icon, problem, redraw, remember, remembered, working } from "./dom.js";
 import { highlight, langOf } from "./highlight.js";
 import { markdown } from "./markdown.js";
+import { renderPlayground } from "./playground.js";
 
-// The panel beside the chat: whether the result is good, what changed, and the files, which can be edited. An edit is
+// The panel beside the chat: whether the result is good, what changed, the files, and the live Design Playground. An edit is
 // saved as a commit on the build's own branch; the user's project stays as it is until they merge the branch.
 
-const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"]];
+const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"], ["design", "Design"]];
 const MIN_WIDTH = 360;
-let open = null; // {card, tab, file, changes}
+let open = null; // {card, tab, file, changes, designOpts}
 let editor = null; // {path, version, saved, text(), saving: a promise while a save runs}
 
 export const isOpen = (card) => open !== null && open.card === card;
+export const isDesignOpen = () => open !== null && open.tab === "design";
 export const isEdited = () => editor !== null && editor.text() !== editor.saved;
 async function mayLeave() {
   await editor?.saving;
@@ -24,29 +26,34 @@ async function mayLeave() {
 }
 
 /** @param file the file to show: scrolled to in Changes, opened in Files */
-export async function openPanel(card, tab, file = null) {
+export async function openPanel(card, tab, file = null, designOpts = null) {
   if (!await mayLeave()) return;
+  if (REMOTE && tab === "design") return;
   editor = null;
-  const here = open = { card, tab, file, changes: null };
+  const here = open = { card, tab, file, changes: null, designOpts };
   const body = el("div", { class: "body plain" }, working("Loading"));
   const verdict = el("div");
   const count = el("span", { class: "count" });
-  const tabs = el("div", { class: "tabs", role: "tablist" }, (REMOTE ? TABS.slice(2) : TABS).map(([id, name]) =>
-    el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id) }, name, id === "changes" && count)));
+  const visibleTabs = card === null
+    ? [["design", "Design"]]
+    : (REMOTE ? [["summary", "Summary"]] : TABS);
+  const tabs = el("div", { class: "tabs", role: "tablist" }, visibleTabs.map(([id, name]) =>
+    el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id, null, id === "design" ? designOpts : null) }, name, id === "changes" && count)));
+  $("panel").classList.toggle("is-design", tab === "design");
   $("panel").replaceChildren(grip(), el("div", { class: "bar-top" }, tabs, el("span", { class: "grow" }), el("button", { type: "button", class: "icon-btn", title: "Close", "aria-label": "Close", onclick: closePanel }, icon("x"))), verdict, body);
   $("panel").hidden = false;
   document.body.classList.add("with-panel");
   go("title");
   try {
-    if (!REMOTE) {
+    if (!REMOTE && card !== null) {
       here.changes = await get(`/api/runs/${card.runId}/changes`);
       if (open !== here) return;
       count.textContent = here.changes.files.length;
-      drawVerdict(verdict, here);
+      if (tab !== "design") drawVerdict(verdict, here);
     }
-    const shown = (await { summary, changes, files }[tab](here)).filter(Boolean);
+    const shown = (await { summary, changes, files, design }[tab](here, verdict, count)).filter(Boolean);
     if (open !== here) return;
-    body.className = `body${tab === "changes" ? "" : tab === "files" ? " fill" : " plain"}`;
+    body.className = `body${tab === "changes" ? "" : tab === "files" || tab === "design" ? " fill" : " plain"}`;
     body.replaceChildren(...shown);
     if (tab === "files") await showFile(here, file);
     else if (file) body.querySelector(`[data-path="${CSS.escape(file)}"]`)?.scrollIntoView();
@@ -55,11 +62,19 @@ export async function openPanel(card, tab, file = null) {
   }
 }
 
+/** Open the Design Playground in the right-hand panel, with or without an active build card. */
+export async function openDesignPanel(opts = {}) {
+  if (REMOTE) return;
+  const card = opts.card ?? null;
+  await openPanel(card, "design", null, opts);
+}
+
 /** @returns false when the user stays with an unsaved edit */
 export async function closePanel() {
   if (!await mayLeave()) return false;
   if (open === null) return true;
   [editor, open] = [null, null];
+  $("panel").classList.remove("is-design");
   $("panel").hidden = true;
   $("panel").replaceChildren();
   document.body.classList.remove("with-panel");
@@ -132,6 +147,27 @@ function keep(card, branch) {
 async function summary({ card }) {
   const text = await get(`/api/runs/${card.runId}/report`);
   return [el("div", { class: "prose" }, markdown(text)), el("div", { class: "row" }, copyButton(text, "Copy the summary"))];
+}
+
+async function design(here, verdict, count) {
+  const { card, designOpts } = here;
+  const project = designOpts?.project || card?.project || undefined;
+  const runId = designOpts?.runId || card?.runId || undefined;
+  return renderPlayground({
+    ...(designOpts ?? {}),
+    card,
+    project,
+    runId,
+    onApplied: async () => {
+      if (!card) return;
+      const changed = await get(`/api/runs/${card.runId}/changes`).catch(() => null);
+      if (changed && open === here) {
+        here.changes = changed;
+        count.textContent = changed.files.length;
+        setResult(card, changed.files);
+      }
+    },
+  });
 }
 
 function changes({ card, changes: { files: changed } }) {

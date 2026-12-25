@@ -4,10 +4,10 @@
 import { REMOTE, app, banner, get, go, loadState, post, probed } from "./api.js";
 import { DEMO, isOver, latest, resultOf } from "./build.js";
 import { drawChat, drawHome, runDemo, streamOf } from "./chat.js";
-import { MOD, buildFrom, chooseProject, loadAbilities, loadDraft, pickModel, setMode, sync, toggleMode, wireComposer } from "./composer.js";
+import { MOD, askDesign, buildFrom, chooseProject, loadAbilities, loadDraft, pickModel, project as selectedProject, setMode, sync, toggleMode, wireComposer } from "./composer.js";
 import { $, button, confirmed, dialog, el, icon, menu, remember, remembered } from "./dom.js";
 import { loadLimits } from "./limits.js";
-import { closePanel, isEdited, isOpen, openPanel } from "./panel.js";
+import { closePanel, isDesignOpen, isEdited, isOpen, openDesignPanel, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
 import { addProject } from "./projects.js";
 import { loadReminders } from "./reminders.js";
@@ -93,8 +93,13 @@ function drawPanelButton(chat) {
   const card = chat && latest();
   const result = card && resultOf(card);
   $("open-panel").hidden = !card || !isOver(card) || isOpen(card) || !(REMOTE || result?.files.length > 0);
-  if ($("open-panel").hidden) return;
-  $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
+  if (!$("open-panel").hidden) {
+    $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
+  }
+  const activeProj = selectedProject() ?? app.projects.find((p) => p.name === chat?.messages.findLast((m) => m.role === "build")?.project) ?? app.projects[0] ?? null;
+  const canDesign = !REMOTE && app.state.configured && !settingsOpen && !padOpen && activeProj !== null && !isDesignOpen();
+  $("open-design").hidden = !canDesign;
+  if (canDesign) $("open-design").replaceChildren(icon("palette"), "Design");
 }
 
 // Shown only once it matters: the chat is filling the model's memory.
@@ -253,13 +258,21 @@ function toggleSide() {
 }
 
 app.views = {
-  home: openHome, taskmaster: openTaskmaster, find: finder, chat: openChat, settings: openSettings, panel: openPanel, chats: drawChats, title: drawTop, sync: () => {
+  home: openHome, taskmaster: openTaskmaster, find: finder, chat: openChat, settings: openSettings, panel: openPanel,
+  design: (opts = {}) => {
+    const card = opts.card ?? (app.chat ? latest() : null);
+    const activeProj = opts.project ?? selectedProject()?.name ?? card?.project ?? app.projects[0]?.name;
+    return openDesignPanel({ ...opts, card: card && isOver(card) ? card : null, project: activeProj, chatId: opts.chatId ?? app.chat?.id ?? null });
+  },
+  askDesign: (text, opts) => askDesign(text, opts),
+  chats: drawChats, title: drawTop, sync: () => {
     sync();
     void drawContext();
   }, compact: shorten, clear: empty, build: buildFrom,
   project: (name) => {
     chooseProject(name);
     if (app.chat === null && !settingsOpen) drawHome();
+    drawTop();
   },
   model: () => {
     drawTop();
@@ -281,6 +294,7 @@ $("open-settings").addEventListener("click", () => openSettings());
 $("level").addEventListener("click", () => openSettings("progress"));
 for (const b of document.querySelectorAll(".side-toggle")) b.addEventListener("click", toggleSide);
 $("context").addEventListener("click", shorten);
+$("open-design").addEventListener("click", () => go("design"));
 $("open-panel").addEventListener("click", () => openPanel(latest(), REMOTE ? "summary" : "changes"));
 $("view").addEventListener("scroll", () => document.querySelector(".main").classList.toggle("scrolled", $("view").scrollTop > 4), { passive: true });
 $("chat-menu").addEventListener("click", () => menu($("chat-menu"), [{ label: "Rename", icon: "edit", action: rename }, { label: "Hand over to another model", icon: "people", action: () => pickModel($("chat-menu")) }, { label: "Shorten older messages", icon: "shrink", action: shorten }, { line: true }, { label: "Empty", icon: "x", action: empty }, { label: "Delete", icon: "trash", danger: true, action: remove }]));
