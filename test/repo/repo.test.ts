@@ -173,6 +173,10 @@ test("dependencies are mirrored, without tool caches, and never over what is the
   assert.deepEqual([await mirror(from, to), await mirror(join(tmp, "missing"), join(tmp, "x"))], [null, null]);
   fs.mkdirSync(join(tmp, "partial/node_modules"), { recursive: true });
   assert.deepEqual(await mirror(from, join(tmp, "partial/node_modules")), { files: 2, skipped: [] }, "an empty folder is filled");
+  const linked = join(tmp, "wt2/node_modules");
+  fs.mkdirSync(join(tmp, "wt2"), { recursive: true });
+  fs.symlinkSync(from, linked, process.platform === "win32" ? "junction" : "dir");
+  assert.deepEqual(await mirror(linked, join(tmp, "wt3/node_modules")), { files: 2, skipped: [] }, "a linked dependency folder is mirrored");
 }));
 
 const DEPS: { stack: Json; files: Record<string, string> } = { stack: { dependencyDirs: ["node_modules"] }, files: { ".gitignore": "node_modules/\n" } };

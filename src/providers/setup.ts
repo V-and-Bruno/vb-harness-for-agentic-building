@@ -28,6 +28,8 @@ export interface ModelChoice {
   keyEnv?: string | null;
   /** write it as the second model, for the planner and reviewers */
   second?: boolean;
+  /** switch the primary model roles to this profile when config already exists */
+  primary?: boolean;
 }
 
 /**
@@ -61,7 +63,11 @@ export function useModel(file: string, choice: ModelChoice): Json {
     cfg["roles"] = Object.fromEntries(Object.keys(isObject(cfg["roles"]) ? cfg["roles"] : {}).map((role) => [role, name]));
     applyMode(cfg, DEFAULT_MODE);
   } else {
+    const previous = primaryProfile(cfg);
     profiles[name] = profile;
+    if (choice.primary && !second && isObject(cfg["roles"])) {
+      for (const [role, current] of Object.entries(cfg["roles"])) if (current === previous) cfg["roles"][role] = name;
+    }
   }
   if (second) assignSecond(cfg, name);
   return write(file, cfg);

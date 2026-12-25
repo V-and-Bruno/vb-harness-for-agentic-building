@@ -658,7 +658,7 @@ export class App {
     const second = data["as"] === "second";
     const baseUrl = kind === "custom" ? stripSlash(String(data["baseUrl"] ?? "")) : (await this.#providers()).find((p) => p.kind === kind)?.baseUrl ?? "";
     if (!/^https?:\/\//.test(baseUrl)) throw new ParseError("an http(s) URL");
-    useModel(this.#file, { name: kind, baseUrl, model, keyEnv: keyName(data["keyEnv"]), second });
+    useModel(this.#file, { name: kind, baseUrl, model, keyEnv: keyName(data["keyEnv"]), second, primary: !second });
     this.#load();
     const { config, probe } = this.#ready();
     const name = second ? SECOND_PROFILE : kind;

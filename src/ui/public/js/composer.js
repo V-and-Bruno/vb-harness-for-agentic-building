@@ -66,7 +66,7 @@ function pick(id, sign, text, { bad = false, title = null } = {}) {
   $(id).classList.toggle("bad", bad);
   $(id).title = title ?? "";
 }
-const shortName = (name) => name.split("/").at(-1);
+const shortName = (name) => name.split("/").at(-1).replace(/\.gguf$/i, "");
 /** The assistant behind a model of the list, or null for a model server. */
 const assistantOf = (m) => app.state.assistants?.find((a) => a.profile === m?.profile) ?? null;
 /** What the user calls a model: an assistant with its model, or a model's own name. */

@@ -254,7 +254,8 @@ export class Conversation {
       if (filter !== null) show((filter as RequestFilter).flush(answer.finish === "length"));
       return answer;
     };
-    let off: ThinkingControl | null = null;
+    const startOff = profile.thinking.effort === "none" || profile.thinking.budgetTokens === 0;
+    let off: ThinkingControl | null = startOff && caps.thinkingControl !== "none" ? caps.thinkingControl : null;
     let finish: string;
     let kept = "";
     for (let round = 0; ; round += 1) {
@@ -303,7 +304,7 @@ export class Conversation {
     const read = [...bench.steps, ...(assistant?.steps ?? [])];
     if (finish !== "stopped" || text.trim() !== "" || thinking !== "") {
       this.#o.chats.append(chat.id, { role: "assistant", content: text, model: `${profile.name} · ${model}`, finish, ...(thinking === "" ? {} : { thinking }),
-        ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),
+        ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null || startOff ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),
         ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }) });
     }
     events.event("done", { finish, ...(ms === null ? {} : { thinkingMs: ms }) });

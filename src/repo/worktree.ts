@@ -80,7 +80,14 @@ export class Worktree {
     fs.mkdirSync(dirname(dir), { recursive: true });
     if (fs.existsSync(dir)) throw new GitError(`worktree for run ${runId} already exists`);
     const branch = branchOf(runId);
-    await git.run(["worktree", "add", "-b", branch, dir, "HEAD"], top);
+    try {
+      await git.run(["worktree", "add", "-b", branch, dir, "HEAD"], top);
+    } catch (error) {
+      if (error instanceof GitError && /GIT_DIR.*too big|Filename too long/i.test(error.message)) {
+        throw new GitError(`${error.message} (move config.json to a shorter folder path so workspaces/${runId} fits Windows path limits)`);
+      }
+      throw error;
+    }
     return new Worktree({ repo: top, root: realpath(dir), branch, baseSha, git });
   }
 

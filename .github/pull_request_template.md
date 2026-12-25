@@ -2,6 +2,12 @@
 
 <!-- One or two sentences. Link the issue if there is one. -->
 
+## Reviews (2 models)
+
+Every PR must be independently reviewed and signed with a verdict comment by:
+- [ ] A capable local model (comment signed with model name and verdict)
+- [ ] A cloud model (comment signed with model name and verdict)
+
 ## Checks
 
 There is no hosted CI. Run `npm run check` and paste its three lines:

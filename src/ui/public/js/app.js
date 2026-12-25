@@ -291,8 +291,13 @@ setInterval(() => {
   void syncLan();
   void loadLimits();
 }, 15_000);
-setInterval(() => { if (!document.hidden) void loadTaskmaster(); }, 4000);
-setInterval(() => void loadReminders(), 4000); // also while the window is out of sight: that is when a notification helps
+setInterval(() => { if (!document.hidden) void loadTaskmaster(); }, 15_000);
+setInterval(() => void loadReminders(), 15_000); // also while the window is out of sight: that is when a notification helps
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  void loadTaskmaster();
+  void loadReminders();
+});
 
 try {
   await loadState();
