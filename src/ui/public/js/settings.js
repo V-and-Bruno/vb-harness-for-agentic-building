@@ -6,7 +6,7 @@ import { appearanceTab } from "./appearance.js";
 import { careChoices } from "./build.js";
 import { assistantsTab, toolsTab } from "./connections.js";
 import { MOD, enterSends, project } from "./composer.js";
-import { $, button, choices, copy, dropdown, el, icon, problem, remember, working } from "./dom.js";
+import { $, button, choices, copy, copyButton, dropdown, el, icon, problem, remember, working } from "./dom.js";
 import { progressTab } from "./progress.js";
 import { projectsTab } from "./projects.js";
 import { importTab } from "./import.js";
@@ -87,8 +87,23 @@ async function modelsTab(again) {
     !all.some((p) => p.up || p.cli) && el("section", { class: "item" }, el("p", { text: "Nothing found. Install one of these programs, start a model in it, and click Look again." }),
       el("div", { class: "row" }, link("https://lmstudio.ai/", "LM Studio (easiest)"), link("https://ollama.com/download", "Ollama")), el("p", {}, link("https://www.youtube.com/watch?v=396Xg5ZSL80", "Video: set up LM Studio"))),
     otherServer(use),
-    s.figma && el("p", { class: "note", text: s.figma.set ? "Figma links in your messages are read." : `To let the model read Figma links, set the ${s.figma.env} environment variable to a read-only Figma token.` }),
+    s.figma && figma(s.figma),
   ];
+}
+
+/** Connecting Figma: what to do now, in order. The token goes into the computer's own settings, never into this page. */
+function figma({ env, set }) {
+  const windows = navigator.userAgent.includes("Windows");
+  const steps = [
+    el("li", {}, "Make a token: in Figma, click your name at the top left, then Settings, Security, Generate new token. Allow it to read file content and nothing else, and copy it. ", link("https://www.figma.com/settings", "Open Figma settings")),
+    ...(windows ? [el("li", {}, "Press the Windows key, type ", el("strong", { text: "environment variables" }), " and open ", el("strong", { text: "Edit environment variables for your account" }), "."),
+      el("li", {}, "Click New. Name: ", el("code", { text: env }), " ", copyButton(env), " Value: paste the token. Click OK twice.")] :
+      [el("li", {}, "Set the environment variable ", el("code", { text: env }), " ", copyButton(env), " to that token, in the file your terminal reads when it starts.")]),
+    el("li", { text: "Close VB Harness completely and start it again." }),
+  ];
+  return el("section", { class: "item" }, el("div", { class: "row" }, el("h3", { text: "Figma" }), el("span", { class: "grow" }), el("span", { class: set ? "good" : "faint", text: set ? "token found" : "not connected" })),
+    set ? el("p", { class: "note", text: "Paste a link to a frame into a message, and the model reads the design. In Figma: right-click the frame, Copy/Paste as, Copy link to selection." }) :
+      el("details", {}, el("summary", {}, icon("right"), "Connect Figma, so models can read your designs"), el("ol", {}, steps), el("p", { class: "note", text: "Never paste the token into a chat or into this page." })));
 }
 
 function second(s, again) {

@@ -27,7 +27,12 @@ export interface RequestOptions {
   timeoutSec?: number;
   /** aborting it closes the connection */
   signal?: AbortSignal | undefined;
+  /** a longer answer is given up */
+  maxBytes?: number;
 }
+
+/** The answer was longer than the caller takes. */
+export class AnswerTooLargeError extends ModelUnavailableError {}
 
 /** What the probe and the client need of HTTP; tests give their own. */
 export interface HttpLike {
@@ -89,10 +94,11 @@ export class Http implements HttpLike {
   async #whole(method: string, url: string, body: string | null, options: RequestOptions): Promise<HttpResponse> {
     try {
       const res = await this.#send(method, url, body, options);
-      const text = await readText(res);
+      const text = await readText(res, options.maxBytes);
       return { status: res.statusCode ?? 0, body: text, json: tryJson(text), retryAfter: res.headers["retry-after"] ?? null, session: [res.headers["mcp-session-id"]].flat()[0] ?? null };
     } catch (error) {
       if (options.signal?.aborted) throw options.signal.reason;
+      if (error instanceof AnswerTooLargeError) throw error;
       const { protocol, host, pathname } = new URL(url);
       // A server that stops when its client goes away stops here; one that does not may keep generating.
       const why = error instanceof TimeoutError
@@ -143,11 +149,21 @@ export class Http implements HttpLike {
   }
 }
 
-/** @returns the whole body as text */
-export async function readText(stream: AsyncIterable<unknown>): Promise<string> {
+/** @returns the whole body as text. @throws AnswerTooLargeError */
+export async function readText(stream: AsyncIterable<unknown>, maxBytes = Infinity): Promise<string> {
+  return (await readBytes(stream, maxBytes)).toString("utf8");
+}
+
+/** @throws AnswerTooLargeError as soon as there is more than maxBytes; the connection is then closed */
+export async function readBytes(stream: AsyncIterable<unknown>, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
+  let size = 0;
+  for await (const chunk of stream) {
+    size += (chunk as Buffer).length;
+    if (size > maxBytes) throw new AnswerTooLargeError(`the answer is larger than ${Math.floor(maxBytes / 1024 / 1024)} MB`);
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
 }
 
 class TimeoutError extends Error {

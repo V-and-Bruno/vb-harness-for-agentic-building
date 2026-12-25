@@ -8,26 +8,61 @@ const MAX_TEXT = 200;
 /** Their children are drawing detail, not structure. */
 const LEAVES = ["VECTOR", "BOOLEAN_OPERATION", "LINE", "ELLIPSE", "STAR", "REGULAR_POLYGON"];
 
+/** Longer texts for a model that reads a design piece by piece, and the largest group of shapes that is still one icon. */
+const DETAIL_TEXT = 400;
+const ONE_TEXT = 3000;
+const ICON_SIZE = 128;
+
 /**
  * A Figma node tree as short indented text: what a model needs to build it (structure, sizes, spacing, colours, type and
  * wording) without the raw JSON, which is many times longer and mostly drawing data.
  * @param node a node from the Figma API
+ * @param detail for figma_read: each line starts with its node id, places are given where no layout decides them, and an
+ *   icon is one line
  * @returns one line per visible node
  */
-export function outlineLines(node: unknown, depth = 0): string[] {
+export function outlineLines(node: unknown, depth = 0, detail = false, within: Json | null = null): string[] {
   if (!isObject(node) || node["visible"] === false) return [];
-  const own = `${"  ".repeat(depth)}${describe(node)}`;
-  if (LEAVES.includes(String(node["type"])) || !Array.isArray(node["children"])) return [own];
-  return [own, ...node["children"].flatMap((child) => outlineLines(child, depth + 1))];
+  const icon = detail && isIcon(node);
+  const own = `${"  ".repeat(depth)}${detail ? `[${idOf(node)}] ` : ""}${describe(node, detail ? (depth === 0 ? ONE_TEXT : DETAIL_TEXT) : MAX_TEXT, detail ? within : null)}${icon ? " (icon)" : ""}`;
+  if (icon || LEAVES.includes(String(node["type"])) || !Array.isArray(node["children"])) return [own];
+  return [own, ...node["children"].flatMap((child) => outlineLines(child, depth + 1, detail, node))];
 }
 
-function describe(node: Json): string {
-  const kind = asciiCapitalize(String(node["type"] ?? "").replaceAll("_", " "));
+const idOf = (node: Json): string => (typeof node["id"] === "string" ? node["id"].replace(/[^\w:;]/g, "").slice(0, 200) : "?");
+
+/** A small group of shapes with no words and no photo in it. */
+function isIcon(node: Json): boolean {
+  if (!Array.isArray(node["children"]) || node["children"].length === 0) return false;
+  const [w, h] = sizeOf(node);
+  return w !== null && h !== null && Math.max(w, h) <= ICON_SIZE && onlyShapes(node);
+}
+
+function onlyShapes(node: Json): boolean {
+  const children = Array.isArray(node["children"]) ? node["children"].filter(isObject) : [];
+  if (node["type"] === "TEXT" || paint("fill", node["fills"]) === "fill image") return false;
+  return children.length === 0 ? LEAVES.includes(String(node["type"])) : children.every(onlyShapes);
+}
+
+function sizeOf(node: Json): [number | null, number | null] {
   const box = isObject(node["absoluteBoundingBox"]) ? node["absoluteBoundingBox"] : {};
-  const [w, h] = [num(box["width"]), num(box["height"])];
-  const head = `${kind} ${quoted(node["name"])}${w === null || h === null ? "" : ` ${short(w)}x${short(h)}`}`.trim();
+  return [num(box["width"]), num(box["height"])];
+}
+
+/** Where a node is in its parent, when no layout of the parent says so. */
+function place(node: Json, parent: Json | null): string {
+  const [own, outer] = [node["absoluteBoundingBox"], parent?.["absoluteBoundingBox"]];
+  if (parent?.["layoutMode"] === "HORIZONTAL" || parent?.["layoutMode"] === "VERTICAL" || !isObject(own) || !isObject(outer)) return "";
+  const [x, y, ox, oy] = [num(own["x"]), num(own["y"]), num(outer["x"]), num(outer["y"])];
+  return x === null || y === null || ox === null || oy === null ? "" : ` at ${Math.round(x - ox)},${Math.round(y - oy)}`;
+}
+
+function describe(node: Json, maxText: number, parent: Json | null): string {
+  const kind = asciiCapitalize(String(node["type"] ?? "").replaceAll("_", " "));
+  const [w, h] = sizeOf(node);
+  const head = `${kind} ${quoted(node["name"])}${w === null || h === null ? "" : ` ${short(w)}x${short(h)}`}${place(node, parent)}`.trim();
   const opacity = percent(num(node["opacity"]) ?? 1);
-  const details = [...text(node), ...layout(node), paint("fill", node["fills"]), stroke(node), radius(node), opacity < 100 ? `opacity ${opacity}%` : null].filter((d) => d !== null);
+  const details = [...text(node, maxText), ...layout(node), paint("fill", node["fills"]), stroke(node), radius(node), opacity < 100 ? `opacity ${opacity}%` : null].filter((d) => d !== null);
   return details.length === 0 ? head : `${head}: ${details.join(", ")}`;
 }
 
@@ -38,18 +73,18 @@ const percent = (share: number): number => Math.min(Math.max(Math.round(share * 
 const lower = (value: string): string => value.toLowerCase().replaceAll("_", "-");
 
 /** JSON quoting keeps a line break in a layer's text from starting a line of the outline. */
-function quoted(value: unknown): string {
+function quoted(value: unknown, max = MAX_TEXT): string {
   const s = typeof value === "string" ? value : "";
-  return JSON.stringify(s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}...` : s);
+  return JSON.stringify(s.length > max ? `${s.slice(0, max)}...` : s);
 }
 
-function text(node: Json): (string | null)[] {
+function text(node: Json, max: number): (string | null)[] {
   if (node["type"] !== "TEXT") return [];
   const style = isObject(node["style"]) ? node["style"] : {};
   const [size, height] = [num(style["fontSize"]), num(style["lineHeightPx"])];
   const align = style["textAlignHorizontal"];
   const font = [style["fontFamily"], style["fontWeight"], style["italic"] === true ? "italic" : null, size === null ? null : `${short(size)}px`].filter((p) => p != null).join(" ");
-  return [quoted(node["characters"]), font || null, height === null ? null : `line height ${short(height)}`,
+  return [quoted(node["characters"], max), font || null, height === null ? null : `line height ${short(height)}`,
     typeof align === "string" && align !== "LEFT" ? `align ${align.toLowerCase()}` : null];
 }
 

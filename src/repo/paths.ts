@@ -16,6 +16,8 @@ export const PROTECTED = "edit.protected_path";
  * run (I3), and node_modules, which may be hard links into the user's checkout (I11).
  */
 const ALWAYS_PROTECTED = [".git", ".husky", "node_modules"];
+/** Files made to hold keys and nothing else: never read or written, in any folder and any stack. */
+const SECRET_FILE = /(?:^|\/)\.dev\.vars[^/]*(?:\/|$)/i;
 
 /**
  * @param root the worktree root
@@ -61,10 +63,10 @@ export function normalizePath(path: unknown): string {
   return parts.join("/");
 }
 
-/** @returns true for .git, .husky, node_modules and anything below them, or a match of any pattern */
+/** @returns true for .git, .husky, node_modules and anything below them, .dev.vars anywhere, or a match of any pattern */
 export function isProtected(rel: string, patterns: readonly string[]): boolean {
   const first = rel.split("/")[0] ?? "";
-  if (ALWAYS_PROTECTED.some((p) => sameName(first, p))) return true;
+  if (SECRET_FILE.test(rel) || ALWAYS_PROTECTED.some((p) => sameName(first, p))) return true;
   return patterns.some((p) => globMatch(p, rel) || (p.endsWith("/**") && globMatch(`${p}/*`, rel)));
 }
 

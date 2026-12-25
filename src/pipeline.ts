@@ -5,7 +5,10 @@ import { investigate } from "./agent/investigator.ts";
 import type { Config } from "./config.ts";
 import { ConfigError, GitError, ModelOutputError, ParseError } from "./errors.ts";
 import type { Env } from "./exec.ts";
-import { Designs } from "./figma/designs.ts";
+import { Designs, figmaLinks } from "./figma/designs.ts";
+import type { Download } from "./figma/download.ts";
+import { FigmaSource } from "./figma/source.ts";
+import { FigmaTools } from "./figma/tools.ts";
 import { absolute, isFile, join, readJson, writeJson } from "./fsx.ts";
 import type { Results } from "./gates/baseline.ts";
 import { type Diagnostic, danglingTestsOption } from "./gates/gate.ts";
@@ -19,6 +22,7 @@ import { Planner } from "./plan/planner.ts";
 import { renderPrompt } from "./prompts.ts";
 import { RepoMap } from "./repo/map.ts";
 import { RUN_ID } from "./repo/worktree.ts";
+import { isScoot, scootConfig, scootPlan } from "./scoot/stack.ts";
 import { Run, type RunOutcome } from "./run.ts";
 import { stringsOf } from "./report/sources.ts";
 import { checkIdentity, currentIdentity } from "./state/identity.ts";
@@ -57,6 +61,8 @@ export interface PipelineOptions {
   clientFor: (store: RunStore) => Client;
   /** how linked designs are fetched */
   figmaHttp?: HttpLike;
+  /** how pictures of them are fetched */
+  figmaDownload?: Download;
 }
 
 export interface GoOptions {
@@ -82,7 +88,7 @@ export interface StartOptions extends GoOptions {
 export interface ContinueOptions extends GoOptions { acceptChanges?: boolean }
 
 /** A run in progress, held by this process. */
-interface Session { store: RunStore; setup: Setup; client: Client; stop: (() => boolean) | undefined }
+interface Session { store: RunStore; setup: Setup; client: Client; stop: (() => boolean) | undefined; config: Config }
 
 /**
  * The run lifecycle behind harness run, answer and resume: intake, planning (with blocking questions), execution, and
@@ -93,6 +99,7 @@ export class Pipeline {
   readonly #o: PipelineOptions;
   readonly #runsDir: string;
   readonly #cacheDir: string;
+  readonly #figma: FigmaSource;
 
   constructor(options: PipelineOptions) {
     const { config, home } = options;
@@ -101,6 +108,7 @@ export class Pipeline {
     this.#o = options;
     this.#runsDir = join(home, "runs");
     this.#cacheDir = join(home, ".cache");
+    this.#figma = new FigmaSource({ env: options.env, tokenEnv: config.figmaTokenEnv, http: options.figmaHttp ?? new Http(), download: options.figmaDownload });
   }
 
   /** @throws GitError, ConfigError, ParseError, ModelUnavailableError */
@@ -111,11 +119,12 @@ export class Pipeline {
     if (o.runId !== undefined && store.exists()) throw new ConfigError(`run ${o.runId} already exists`);
     return this.#locked(store, async () => {
       const setup = await this.#intake(store, o.repo);
-      store.updateRun(this.#produced());
+      const config = this.#configFor(setup);
+      store.updateRun({ ...this.#produced(config), figmaLinks: linksOf(o.request ?? "") });
       const request = await this.#withDesign(store, setup, o.request ?? null);
       if (o.dryRun === true) return this.#dryRun(setup, request, o.plan ?? null);
       const red = stringsOf(store.readRun()["baselineFailing"]);
-      if (this.config.requireGreenBaseline && red.length > 0) {
+      if (config.requireGreenBaseline && red.length > 0) {
         if (hasPlan) writeJson(store.planPath, normalizedPlan(o.plan));
         await discard(setup.worktree);
         return this.#redBaseline(store, red, setup.baseline, hasPlan);
@@ -193,7 +202,7 @@ export class Pipeline {
   async #withDesign(store: RunStore, setup: Setup, request: string | null): Promise<string | null> {
     if (request === null) return null;
     try {
-      return await new Designs(this.#o.env, this.config.figmaTokenEnv, this.#o.figmaHttp ?? new Http()).expand(request);
+      return await new Designs(this.#figma).expand(request);
     } catch (error) {
       if (error instanceof ConfigError) {
         store.updateRun({ status: "failed", exitCode: 1, error: error.message, stage: "intake" });
@@ -203,30 +212,35 @@ export class Pipeline {
     }
   }
 
-  #session(store: RunStore, setup: Setup, { stop }: GoOptions): Session {
-    return { store, setup, client: observe(this.#o.clientFor(store), setup.events), stop };
+  #configFor({ stack }: Setup): Config { return isScoot(stack) ? scootConfig(this.config) : this.config; }
+
+  #session(store: RunStore, given: Setup, { stop }: GoOptions): Session {
+    // A site that is not ready fails its own check before the run too. That excuses nothing here: the check must pass.
+    const setup = isScoot(given.stack) ? { ...given, baseline: new Map([...given.baseline].filter(([, r]) => r.status === "skipped")) } : given;
+    return { store, setup, client: observe(this.#o.clientFor(store), setup.events), stop, config: this.#configFor(setup) };
   }
 
   // Each accepted change becomes an event (the report lists them), and the run takes the current identity, so the next
   // resume compares against what ran last.
   #pickUp(store: RunStore, run: Json, o: ContinueOptions): Session {
-    const warnings = checkIdentity(run["identity"], currentIdentity(this.config), o.acceptChanges === true);
     const setup = reattach({ config: this.config, store, env: this.#o.env, cacheDir: this.#cacheDir });
+    const config = this.#configFor(setup);
+    const warnings = checkIdentity(run["identity"], currentIdentity(config), o.acceptChanges === true);
     for (const w of warnings) setup.events.emit("intake", "accepted", { subject: "identity", detail: w.slice(0, 300) });
-    store.updateRun(this.#produced());
+    store.updateRun(this.#produced(config));
     return this.#session(store, setup, o);
   }
 
   /** @returns what produces the run, for run.json */
-  #produced(): Json {
-    return { identity: currentIdentity(this.config), review: this.config.review, mode: this.config.mode };
+  #produced(config: Config): Json {
+    return { identity: currentIdentity(config), review: config.review, mode: config.mode };
   }
 
   // Plan with the model, then go on as planned. A planner that never produced a usable plan ends the run "failed" with
   // the reason, so status, the report and --json say what happened instead of leaving it "planning".
   async #planAndRun(session: Session, request: string, answers: [string, string][]): Promise<RunResult> {
-    const { store, setup, client } = session;
-    const { config } = this;
+    const { store, setup, client, config } = session;
+    if (isScoot(setup.stack)) return this.#planned(session, scootPlan(), []);
     const map = new RepoMap(setup.worktree.root, { cacheDir: this.#cacheDir, protectedPaths: setup.stack.protectedPaths });
     try {
       const findings = config.mode === "agent" && config.agent.investigate ? await investigate({ ...setup, client, config, request }) : null;
@@ -264,8 +278,8 @@ export class Pipeline {
     return this.#execute(session, plan, false, map);
   }
 
-  async #execute({ store, setup, client, stop }: Session, plan: Plan, resume: boolean, map?: RepoMap): Promise<RunResult> {
-    const outcome = await new Run({ config: this.config, client, setup, cacheDir: this.#cacheDir, stop, map }).execute(plan, resume);
+  async #execute({ store, setup, client, stop, config }: Session, plan: Plan, resume: boolean, map?: RepoMap): Promise<RunResult> {
+    const outcome = await new Run({ config, client, setup, cacheDir: this.#cacheDir, stop, map, figma: new FigmaTools(this.#figma, ...stringsOf(store.readRun()["figmaLinks"])) }).execute(plan, resume);
     return result(store, String(store.readRun()["status"]), outcome.exitCode, { outcome, planPath: store.planPath });
   }
 
@@ -358,6 +372,16 @@ function waiting(store: RunStore): RunResult {
 function firstLine(d: Diagnostic | undefined): string | null {
   const line = d?.message.split("\n").map((l) => l.trim()).find((l) => l !== "");
   return line?.slice(0, 200) ?? null;
+}
+
+// The links the user wrote, kept apart from the request: that also holds the design's own text, which nobody trusts.
+function linksOf(request: string): string[] {
+  try {
+    return figmaLinks(request).map((l) => l.url);
+  } catch (error) {
+    if (error instanceof ConfigError) return []; // said when the design is read
+    throw error;
+  }
 }
 
 function requestOf(store: RunStore): string {

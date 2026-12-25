@@ -79,7 +79,8 @@ test("downloads name the exact command, and take https addresses only", () => wi
   const astro = projects.createPlan("my-site");
   assert.equal(astro.target, "projects/my-site");
   for (const part of ["npm create astro@latest my-site -- --template minimal --install --no-git --yes", "npm install --save-dev --ignore-scripts @astrojs/check typescript"]) assert.ok(astro.command.includes(part), part);
-  for (const [template, words] of [["nextjs", "create-next-app"], ["vite", "create vite"], ["blank", "no downloads"]] as const) assert.ok(projects.createPlan(`my-${template}`, template).command.includes(words), template);
+  for (const [template, words] of [["nextjs", "create-next-app"], ["vite", "create vite"], ["blank", "no downloads"],
+    ["scoot", "vb-scoot@latest new my-scoot --mode static"], ["scoot-web", "--mode web   (in projects/), then npm install --ignore-scripts && git commit"]] as const) assert.ok(projects.createPlan(`my-${template}`, template).command.includes(words), template);
   assert.throws(() => projects.createPlan("bad name"), { name: "ParseError" });
   assert.throws(() => projects.createPlan("my-x", "unknown"), { name: "ParseError" });
 }));

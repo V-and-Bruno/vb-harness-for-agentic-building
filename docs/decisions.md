@@ -1371,3 +1371,23 @@ thing to do, in everyday words, and keeps the rest one click away.
 
 **Commits without a Git name.** On a new computer Git refuses to commit until it is told a name, so a first build failed at
 its last step. The harness now tries once more as the computer's user. A name that is set is never replaced.
+
+## Figma tools and VB Scoot (1.0.12)
+
+- **The model may read on, but not choose the file.** The outline in the request is cut at 5,000 characters, too little for a page. With
+  `figma_read` a model opens a design part by part. It reads only files that the user's own words link to; links in a design, a file or a
+  reply count for nothing.
+- **Few requests.** Some Figma plans allow only a few reads, so a frame is read whole once and kept for 5 minutes; its parts come from
+  there.
+- **Pictures only in a build.** `figma_image` writes a new file in the run's copy, never over another one. The address must be one of Figma's
+  hosts, a redirect is refused, the token is not sent along, and the bytes must be the kind of picture that was asked for.
+- **The token stays in an environment variable (I12).** Settings shows the steps instead of a field to paste it into.
+- **VB Scoot is a built-in stack.** Older configs do not have it, and a beginner should not edit one. A config with a stack of its own for
+  `vbs.json` keeps it.
+- **No plan, no review, no file tools there.** The framework knows the steps and writes the code. A planner would only guess at them, so the
+  plan is one fixed task, and `vbs doctor` and `vbs build` must pass outright: an empty site cannot be built before the run either, which excuses
+  nothing. Both are needed, because `vbs doctor` finds nothing wrong with a site that has no pages yet.
+- **Fixed commands, not the framework's MCP server.** The harness starts no programs for tool servers. Each step is one argv array, and an answer
+  goes through a file, so it cannot turn into an option.
+- **Unanswered means left out.** Elsewhere an agent decides itself when nobody answers. On a site that would be an invented fact.
+- **`.dev.vars` is closed everywhere,** not only in the stacks that know it: it exists to hold keys.

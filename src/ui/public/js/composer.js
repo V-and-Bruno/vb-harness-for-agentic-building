@@ -93,7 +93,7 @@ export function sync() {
   pick("care", "care", efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
   $("model").hidden = models.length === 0;
   if (m) pick("model", assistantOf(m) ? "people" : "chip", nameOf(m), { bad: Boolean(m.error), title: m.error ? "This model is not running" : m.label });
-  input().placeholder = reminding ? "Reply" : building ? "Describe what to build" : "Ask anything, or plan what to build";
+  input().placeholder = reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
   input().style.height = "auto";
   input().style.height = `${Math.min(input().scrollHeight, 260)}px`;
   $("send").title = building ? "Start building" : "Send";

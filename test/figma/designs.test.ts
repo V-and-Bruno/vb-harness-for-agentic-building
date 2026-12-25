@@ -5,6 +5,7 @@ import * as assert from "node:assert/strict";
 import { test } from "node:test";
 import { ModelUnavailableError } from "../../src/errors.ts";
 import { Designs, figmaLinks } from "../../src/figma/designs.ts";
+import { FigmaSource } from "../../src/figma/source.ts";
 import { outlineLines } from "../../src/figma/outline.ts";
 import type { HttpLike, RequestOptions } from "../../src/model/http.ts";
 import type { Json } from "../../src/parse.ts";
@@ -24,7 +25,7 @@ function fakeHttp(status = 200, json: Json = {}, error?: Error): HttpLike & { ca
 }
 const frame = (over: Json = {}): Json => ({ id: "1:2", name: "Hero", type: "FRAME", children: [], absoluteBoundingBox: { width: 1440, height: 720 }, ...over });
 const reply = (document: Json): Json => ({ name: "My file", nodes: { "1:2": { document } } });
-const designs = (http: HttpLike, env: Record<string, string> = { FIGMA_TOKEN: TOKEN }) => new Designs(env, "FIGMA_TOKEN", http);
+const designs = (http: HttpLike, env: Record<string, string> = { FIGMA_TOKEN: TOKEN }) => new Designs(new FigmaSource({ env, tokenEnv: "FIGMA_TOKEN", http }));
 
 test("a request without a link is left alone; a link is read once, with the token in the header only", async () => {
   const none = fakeHttp();

@@ -2,7 +2,8 @@
 // Copyright 2026 V and Bruno LLC
 
 import type { ToolDefinition } from "../agent/toolbox.ts";
-import { ModelUnavailableError, ParseError, messageOf } from "../errors.ts";
+import { ConfigError, ModelUnavailableError, ParseError, messageOf } from "../errors.ts";
+import { FIGMA_READ, type FigmaTools } from "../figma/tools.ts";
 import { type McpClient, type McpTool, mcpDefinition, mcpName } from "../mcp.ts";
 import { type Json, isObject } from "../parse.ts";
 import type { Skill, Skills } from "../skills.ts";
@@ -16,6 +17,7 @@ import type { TextRequest } from "./requests.ts";
 export const MAX_ASKS = 4;
 const MAX_MCP_CALLS = 12;
 const MAX_PAGE_ASKS = 8;
+const MAX_DESIGN_READS = 8;
 /** A model that got this many requests wrong is not asked for them again. */
 const MAX_PAGE_FAILS = 2;
 const ANSWER_CHARS = 24_000;
@@ -43,6 +45,8 @@ export interface WorkbenchOptions {
   helpers: readonly Helper[];
   skills: { store: Skills | null; on: readonly Skill[] };
   events: EventSink;
+  /** the designs the user linked to in this chat, and the characters of them that fit */
+  figma?: { tools: FigmaTools; room: number } | undefined;
   /** the Taskmaster page, for reminders and for models the user trusts */
   page?: PageAccess | undefined;
 }
@@ -60,13 +64,17 @@ export class Workbench {
   #pageAsks = 0;
   #sawPage = false;
   #mcpCalls = 0;
+  #designReads = 0;
+  #designRoom: number;
 
   constructor(options: WorkbenchOptions) {
     this.#o = options;
+    this.#designRoom = options.figma?.room ?? 0;
     const { reading, mcp, helpers, skills, page } = options;
-    const tool = (name: string, description: string, properties: Json): ToolDefinition => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required: Object.keys(properties) } } });
+    const tool = (name: string, description: string, properties: Json, required = Object.keys(properties)): ToolDefinition => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required } } });
     this.definitions = [
       ...(reading?.definitions ?? []),
+      ...(options.figma === undefined ? [] : [tool(FIGMA_READ.name, FIGMA_READ.description, FIGMA_READ.properties, [])]),
       ...(page === undefined ? [] : [tool("ask_page_change", page.trusted ? "Make one change to the user's Taskmaster page." : "Ask the user to allow one change to their Taskmaster page. Nothing changes until they approve it.", {
         action: { type: "string", enum: ["done", "add", "change", "remove"], description: "done: tick off a task" }, old: { type: "string", description: "done: the words of the task. change, remove: the exact text on the page, there only once. add: empty" },
         text: { type: "string", description: "add, change: the text to write. done, remove: empty" }, under: { type: "string", description: "add: the heading to add it under, or empty for the end" }, why: { type: "string" } })]),
@@ -81,8 +89,10 @@ export class Workbench {
   /** Whether another call may be made in this reply. */
   get more(): boolean {
     const { reading, helpers, mcp, skills } = this.#o;
-    return (reading?.more ?? false) || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
+    return (reading?.more ?? false) || this.#moreDesign || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
   }
+
+  get #moreDesign(): boolean { return this.#o.figma !== undefined && this.#designReads < MAX_DESIGN_READS && this.#designRoom > 0; }
 
   /** Run the calls of one reply: other models at the same time, the rest in order. A bad call gets an error text. */
   async run(calls: readonly { name: string; arguments: unknown }[]): Promise<string[]> {
@@ -130,6 +140,7 @@ export class Workbench {
     if (name === "ask_model") return fence("error: the arguments must be one JSON object");
     if (name === "ask_page_change" && this.#o.page !== undefined) return args === null ? fence("error: the arguments must be one JSON object") : this.#askPage(args);
     if (name === "read_taskmaster" && this.#o.page?.read !== undefined) return this.#readPage();
+    if (name === FIGMA_READ.name && this.#o.figma !== undefined) return this.#design(this.#o.figma.tools, args);
     if (name === "use_skill" && this.#o.skills.on.length > 0) return this.#skill(String(args?.["name"] ?? ""));
     for (const { client, tools } of this.#o.mcp) {
       const tool = tools.find((t) => mcpName(client.server.name, t.name) === name);
@@ -141,6 +152,23 @@ export class Workbench {
     const step = reading.steps.at(-1);
     if (step !== undefined) this.#note(step);
     return out;
+  }
+
+  async #design(figma: FigmaTools, args: Json | null): Promise<string> {
+    const step = { tool: "figma", target: [args?.["node"], args?.["page"] == null ? null : `part ${String(args["page"])}`].filter((t) => t != null && t !== "").join(", ").slice(0, 80) || "from the start" };
+    const refuse = (why: string): string => this.#step({ ...step, ok: false }, `error: ${why}`);
+    if (args === null) return refuse("the arguments must be one JSON object");
+    if (this.#sawPage) return refuse("you have read the user's private page in this reply, so nothing may go to Figma");
+    if (!this.#moreDesign) return refuse("no more of the design fits in this reply; answer with what you have");
+    this.#designReads += 1;
+    try {
+      const text = await figma.read(args);
+      this.#designRoom -= text.length;
+      return this.#step({ ...step, ok: true }, text);
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      return refuse(error.message);
+    }
   }
 
   async #mcp(client: McpClient, tool: string, args: Json | null): Promise<string> {

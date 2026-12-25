@@ -192,7 +192,7 @@ body:not(.with-panel) .top { padding-right: max(10px, calc(var(--win-right) + 6p
 .prose h2 { font-size: 17px; margin-top: 8px; }
 .prose h3 { font-size: 15px; margin-top: 8px; }
 .prose h4 { font-size: 14px; margin-top: 4px; }
-.prose ul, .prose ol, .stack ol { margin: 0; padding-left: 21px; }
+.prose ul, .prose ol, .stack ol, .item ol { margin: 0; padding-left: 21px; }
 .prose li + li { margin-top: 4px; }
 .prose li::marker { color: var(--faint); }
 .prose :not(pre) > code { padding: 1.5px 5px; border-radius: 4px; background: var(--hover); }

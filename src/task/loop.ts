@@ -6,6 +6,7 @@ import { ContextOverflowError, ModelUnavailableError, TaskTooLargeError } from "
 import { isOkComparison } from "../gates/baseline.ts";
 import type { Json } from "../parse.ts";
 import type { Task } from "../plan/plan.ts";
+import { isScoot } from "../scoot/stack.ts";
 import { VERSION } from "../version.ts";
 import { AgentWork } from "./agent-work.ts";
 import { Attempt, Blocked, type TaskContext, type TaskOptions } from "./attempt.ts";
@@ -62,6 +63,11 @@ export class TaskLoop {
     const names = (key: string): string[] => (Array.isArray(saved[key]) ? saved[key].filter((p) => typeof p === "string") : []);
     a.emit("task.gather", "retried", { detail: `resumed from ${state === "" ? "pending" : state}` });
     return this.#guarded(a, async () => {
+      if (isScoot(this.#ctx.stack)) {
+        // The framework knows which question comes next, so the answers given so far stay.
+        names("created").forEach((p) => a.created.add(p));
+        return await this.#hasLanded(task) ? this.#finish(a, await this.#ctx.worktree.head()) : this.#work(a);
+      }
       if (!CONTINUE_AT_GATES.includes(state)) {
         await this.#ctx.worktree.revert(names("created"));
         return this.#work(a);

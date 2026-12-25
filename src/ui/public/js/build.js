@@ -16,7 +16,7 @@ const STAGES = {
   integration: "Running all checks together", final_review: "Reviewing everything", report: "Writing the summary",
 };
 const OVER = ["done", "failed", "stopped", "plan_rejected"];
-const TOOL = /^(read_file|list_dir|search|find_symbol|edit_file|write_file|append_file|view_diff|run_gate|run_command|ask_user|finish)\b|^note from the user|^agent question/;
+const TOOL = /^(read_file|list_dir|search|find_symbol|edit_file|write_file|append_file|view_diff|run_gate|run_command|ask_user|finish|figma_\w+|scoot_\w+)\b|^note from the user|^agent question/;
 /** What the server calls the project of a demo. */
 export const DEMO = "demo (scripted model)";
 const cards = new Map();
@@ -277,7 +277,7 @@ function next(card, { running, done, all }) {
   const plain = PLAIN.find(([re]) => re.test(why))?.[1];
   return [el("p", { text: plain ?? why }), row(fixes, all.length > 0 ? resume() : card.demo ? null : button("Try again", () => again(card), { primary: fixes.length === 0 }),
     !REMOTE && all.length === 0 && /requireGreenBaseline/.test(run.error ?? "") && with_("balanced", "Build anyway"),
-    !REMOTE && /connect|refused|unreachable|not listed|no model/i.test(run.error ?? "") && button("Open Models", () => go("settings", "models")), see, show, report)];
+    !REMOTE && /connect|refused|unreachable|not listed|no model|Settings → Models/i.test(run.error ?? "") && button("Open Models", () => go("settings", "models")), see, show, report)];
 }
 
 /** The same request in the same chat, as a new build. */

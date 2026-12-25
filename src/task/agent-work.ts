@@ -10,6 +10,8 @@ import { ContextOverflowError, ModelOutputError } from "../errors.ts";
 import { isFile, join, writeAtomic } from "../fsx.ts";
 import type { Role } from "../model/profiles.ts";
 import { acceptanceTests, deletable, readonlyTests, writable, writtenTests } from "../plan/plan.ts";
+import { isScoot } from "../scoot/stack.ts";
+import { ScootTools } from "../scoot/tools.ts";
 import { renderPrompt } from "../prompts.ts";
 import type { Stage } from "../state/events.ts";
 import { type Attempt, Blocked, type Failing } from "./attempt.ts";
@@ -22,6 +24,7 @@ const STOPPED_WHY = {
 };
 const STOPPED_REASON = { silent: "agent.no_finish", exhausted: "agent.steps_exhausted", stuck: "agent.stuck", overflow: "model.context_overflow" };
 type Stop = keyof typeof STOPPED_WHY;
+const NEVER_INVENT = "Do not make the answer up. Leave this out if the question allows it, else say only what the user already told you, and name what is missing in finish.";
 /** How much of the last attempt a recovery try is shown. */
 const RESUME_CALLS = 10;
 const RESUME_DIFF_CHARS = 6000;
@@ -36,6 +39,8 @@ export class AgentWork {
   readonly #settings: AgentSettings;
   readonly #mailbox: Mailbox;
   readonly #ladder: Ladder;
+  /** a VB Scoot project: the framework asks and writes, the agent only answers */
+  readonly #scoot: boolean;
   /** acceptance tests written apart from the implementer, out of its reach */
   #locked: string[] = [];
   #toolbox!: Toolbox;
@@ -48,7 +53,9 @@ export class AgentWork {
     const { store, events, config } = attempt.ctx;
     this.#a = attempt;
     this.#settings = config.agent;
-    this.#mailbox = new Mailbox({ store, events, taskId: attempt.task.id, timeoutSec: config.agent.askTimeoutSec });
+    this.#scoot = isScoot(attempt.ctx.stack);
+    this.#mailbox = new Mailbox({ store, events, taskId: attempt.task.id, timeoutSec: config.agent.askTimeoutSec, onWords: (words) => attempt.ctx.figma?.allow(words),
+      ...(this.#scoot ? { unanswered: NEVER_INVENT } : {}) });
     this.#ladder = new Ladder(config.agent.maxRecoveries, config.roles.rescuer !== config.roles.implementer);
   }
 
@@ -62,10 +69,12 @@ export class AgentWork {
       if (this.#settings.acceptanceTests) this.#locked = await this.#writeTests();
       const free = (list: readonly string[]): string[] => list.filter((p) => !this.#locked.includes(p));
       this.#toolbox = this.#makeToolbox({ tests: acceptanceTests(a.task), planned: free([...writable(a.task), ...a.task.files.delete]), deletable: free(deletable(a.task)),
-        reserved: a.reserved, ask: this.#mailbox.asker, runner: a.ctx.runner });
+        reserved: a.reserved, ask: this.#mailbox.asker, runner: a.ctx.runner, figma: a.ctx.figma ?? null,
+        scoot: this.#scoot ? new ScootTools({ root: a.ctx.worktree.root, runner: a.ctx.runner, protectedPaths: a.ctx.stack.protectedPaths }) : null });
+      if (this.#scoot) await a.started();
       this.#session = this.#newSession("implementer", "agent");
       const room = (await a.ctx.client.capabilities("implementer")).contextTokens;
-      let result = await this.#stretch(renderPrompt("agent_task_user", { task: a.taskText(), request: a.requestText(room), done: a.done }), maxSteps);
+      let result = await this.#stretch(this.#scoot ? renderPrompt("agent_scoot_user", { request: a.requestText(room) }) : renderPrompt("agent_task_user", { task: a.taskText(), request: a.requestText(room), done: a.done }), maxSteps);
       for (;;) {
         const failing = this.#proven ? [] : await a.runGates();
         let note: string;
@@ -79,7 +88,7 @@ export class AgentWork {
             a.emit("task.fix", "rejected", { reason: "agent.rounds_exhausted", detail: `${a.fixRounds} rounds` });
             throw new Blocked("agent.rounds_exhausted", `the task's checks still fail after ${a.fixRounds} rounds`);
           }
-          note = "The harness ran the task's checks and they fail. Fix the cause, run the checks again with run_gate, then call finish.\n" + this.#problems(failing);
+          note = `The harness ran the task's checks and they fail. Fix the cause, run the checks again with ${this.#scoot ? "scoot_check" : "run_gate"}, then call finish.\n` + this.#problems(failing);
         }
         a.fixRounds += 1;
         a.save("fixing");
@@ -162,7 +171,7 @@ export class AgentWork {
     const shown = diff.length > RESUME_DIFF_CHARS ? `${diff.slice(0, RESUME_DIFF_CHARS)}\n[diff cut at ${RESUME_DIFF_CHARS} characters]` : diff;
     const orNull = (text: string): string | null => (text.trim() === "" ? null : a.fence(text));
     return renderPrompt("agent_resume_user", { task: a.taskText(), request: a.requestText(), done: a.done, why: STOPPED_WHY[stop], lastWords: orNull(said.trim().slice(0, 600)),
-      files: [...a.touched].sort().join(", "), diff: orNull(shown), calls: orNull(calls.join("\n")), checks });
+      files: this.#scoot ? "the answers so far; scoot_next shows where to go on" : [...a.touched].sort().join(", "), diff: this.#scoot ? null : orNull(shown), calls: orNull(calls.join("\n")), checks });
   }
 
   // --- acceptance tests written by a separate agent ---
@@ -240,7 +249,7 @@ export class AgentWork {
 
   #newSession(role: Role, name: string): Session {
     const { client, stack } = this.#a.ctx;
-    const system = renderPrompt("agent_task_system", { rules: this.#rules(), gates: [...stack.gates.keys()].join(", "), notes: stack.reviewNotes });
+    const system = this.#scoot ? renderPrompt("agent_scoot_system") : renderPrompt("agent_task_system", { rules: this.#rules(), gates: [...stack.gates.keys()].join(", "), notes: stack.reviewNotes });
     return new Session({ client, role, system, toolbox: this.#toolbox, label: `${this.#a.task.id}.${name}`, onStep: (s) => this.#emitStep(s, this.#toolbox), inbox: this.#mailbox });
   }
 
@@ -256,6 +265,7 @@ export class AgentWork {
   }
 
   #noChangesNote(): string {
+    if (this.#scoot) return "The harness found no changes: no question was answered yet. Call scoot_next, answer it from the request, and go on until it says the site is ready. Then call finish.";
     const how = this.#a.task.files.delete.length === 0 ? "" : " (delete_file removes a file)";
     return `The harness found no changes: the task made no changes to its files (${this.#a.declaredFiles()}). Passing checks do not finish a task that changes ` +
       `nothing. Make the change the task asks for${how}, run the checks with run_gate, then call finish.`;
