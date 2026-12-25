@@ -1390,4 +1390,11 @@ its last step. The harness now tries once more as the computer's user. A name th
 - **Fixed commands, not the framework's MCP server.** The harness starts no programs for tool servers. Each step is one argv array, and an answer
   goes through a file, so it cannot turn into an option.
 - **Unanswered means left out.** Elsewhere an agent decides itself when nobody answers. On a site that would be an invented fact.
+- **VB Scoot is the recommended way to make a website.** It comes first and is chosen in **New project**, and it is what the start
+  page's **Make a website** makes. A small model answers small questions better than it writes a whole site. It starts from npm
+  (`npm create vb-scoot@latest`), which installs it and makes the first commit.
+- **A typed request is only offered it.** Without a project, a request that names a website shows one button, **Use VB Scoot**. Fixed
+  words decide, not a model. Sending it as it is still makes a plain page: a download needs the user's click on its command first.
+- **A copy of a site with sign-in gets a secret of its own.** Git ignores `.dev.vars`, so a run's copy has none and `vbs doctor` would
+  always fail. The harness has VB Scoot make a new one there; the user's own is never copied.
 - **`.dev.vars` is closed everywhere,** not only in the stacks that know it: it exists to hold keys.

@@ -13,6 +13,7 @@ import { type Env, envLookup, resolveExecutable } from "../exec.ts";
 import { absolute, dirname, isDir, isFile, join, realpath, slash } from "../fsx.ts";
 import { gateEnv } from "../gates/env.ts";
 import type { Stack } from "../gates/gate.ts";
+import { Runner } from "../gates/runner.ts";
 import { reattach } from "../intake.ts";
 import { McpClient } from "../mcp.ts";
 import { AnyStream, Gateway } from "../model/gateway.ts";
@@ -38,6 +39,8 @@ import { Git } from "../repo/git.ts";
 import { mirror } from "../repo/mirror.ts";
 import { isProtected } from "../repo/paths.ts";
 import { topLevel } from "../repo/worktree.ts";
+import { isScoot } from "../scoot/stack.ts";
+import { ScootTools } from "../scoot/tools.ts";
 import { Skills, skillStates } from "../skills.ts";
 import { Notepad, NotepadDesk } from "../taskmaster.ts";
 import { TrustList } from "../trust.ts";
@@ -562,6 +565,7 @@ export class App {
     }
     await git.run(["worktree", "add", "--detach", dir, "HEAD"], top);
     await Promise.all(stack.dependencyDirs.map((d) => mirror(join(top, d), join(dir, d))));
+    if (isScoot(stack)) await new ScootTools({ root: dir, runner: new Runner(dir, env), protectedPaths: stack.protectedPaths }).makeSecret();
     return dir;
   }
 
@@ -599,7 +603,7 @@ export class App {
         return show(project);
       }
       default: {
-        const template = String(data["template"] || "astro");
+        const template = String(data["template"] || "scoot");
         if (!confirmed) return askFirst(projects.createPlan(name, template));
         const project = await projects.create(name, template);
         this.#load();

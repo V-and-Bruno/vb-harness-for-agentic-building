@@ -41,20 +41,19 @@ export interface ProjectPlan { action: string; command: string; target: string }
 
 export const TEMPLATES = ["scoot", "scoot-web", "astro", "nextjs", "vite", "blank"] as const;
 export type Template = (typeof TEMPLATES)[number];
-/** Its own repository: VB Scoot is not on npm. */
-const SCOOT = "github:V-and-Bruno/vb-scoot";
+/** What its starter takes: no dots, and shorter than other projects' names. */
+const SCOOT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,60}$/;
 const CREATE: Record<Exclude<Template, "blank">, (name: string) => string[]> = {
-  scoot: (name) => ["npx", "--yes", SCOOT, "new", name, "--mode", "static"],
-  "scoot-web": (name) => ["npx", "--yes", SCOOT, "new", name, "--mode", "web"],
+  scoot: (name) => ["npm", "create", "vb-scoot@latest", name, "--", "--mode", "static"],
+  "scoot-web": (name) => ["npm", "create", "vb-scoot@latest", name, "--", "--mode", "web"],
   astro: (name) => ["npm", "create", "astro@latest", name, "--", "--template", "minimal", "--install", "--no-git", "--yes"],
   nextjs: (name) => ["npx", "--yes", "create-next-app@latest", name, "--ts", "--eslint", "--app", "--no-tailwind", "--src-dir", "--import-alias", "@/*", "--use-npm", "--yes"],
   vite: (name) => ["npm", "create", "vite@latest", name, "--", "--template", "react-ts"],
 };
 const VITE_INSTALL: Fix = { id: "install", label: "Install the project's dependencies", steps: [["npm", "install", "--ignore-scripts"]] };
-const SCOOT_INSTALL: Fix = { ...VITE_INSTALL, commit: true };
 /** What runs after a template's own command, and what that command is called in an error. */
 const AFTER: Record<Exclude<Template, "blank">, { name: string; fix: Fix | null }> = {
-  scoot: { name: "vb-scoot new", fix: SCOOT_INSTALL }, "scoot-web": { name: "vb-scoot new", fix: SCOOT_INSTALL },
+  scoot: { name: "npm create vb-scoot", fix: null }, "scoot-web": { name: "npm create vb-scoot", fix: null }, // it installs and commits itself
   astro: { name: "npm create astro", fix: ASTRO_CHECK_FIX }, nextjs: { name: "create-next-app", fix: null }, vite: { name: "npm create vite", fix: VITE_INSTALL },
 };
 const GITIGNORE = "node_modules/\ndist/\n.next/\n.astro/\n.env\n.env.*\n!.env.example\n*.pem\n*.key\n.DS_Store\nThumbs.db\n";
@@ -278,20 +277,22 @@ export class Projects {
   }
 
   /** @throws ParseError */
-  createPlan(name: string, template: string = "astro"): ProjectPlan {
+  createPlan(name: string, template: string = "scoot"): ProjectPlan {
     const n = this.#newName(name);
     const kind = TEMPLATES.find((t) => t === template);
     if (kind === undefined) throw new ParseError(`unknown template ${JSON.stringify(template)}`);
+    const isScootKind = kind === "scoot" || kind === "scoot-web";
+    if (isScootKind && !SCOOT_NAME.test(n)) throw new ParseError("a website's name has letters, digits, _ and - only (up to 61)");
     const fix = kind === "blank" ? null : AFTER[kind].fix;
     const install = fix === null ? "" : `${fixCommand(fix)}, `;
     const command = kind === "blank"
       ? "create index.html, style.css, app.js, check-page.mjs and package.json (no downloads), git init and a first commit"
-      : `${CREATE[kind](n).join(" ")}   (in projects/), then ${install}git init and a first commit`;
+      : `${CREATE[kind](n).join(" ")}   (in projects/)${isScootKind ? ", which also downloads VB Scoot and makes a first commit" : `, then ${install}git init and a first commit`}`;
     return { action: "create", command, target: `projects/${n}` };
   }
 
   /** Create a project in projects/<name> from a starter template. Only after the user confirmed the plan. */
-  async create(rawName: string, template: string = "astro"): Promise<Project> {
+  async create(rawName: string, template: string = "scoot"): Promise<Project> {
     const name = basename(this.createPlan(rawName, template).target);
     const kind = template as Template; // checked by createPlan
     const path = join(this.#dir, name);

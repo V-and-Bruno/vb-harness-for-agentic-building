@@ -215,8 +215,8 @@ export function drawHome() {
 const ready = () => el("div", { class: "home" }, el("h2", { text: "What should we build?" }), homeProgress(), homeTasks());
 
 function starters() {
-  const card = (sign, text, action, title = null) => {
-    const b = el("button", { type: "button", title, onclick: async () => {
+  const card = (sign, text, action, title = null, best = false) => {
+    const b = el("button", { type: "button", class: best ? "best" : null, title, onclick: async () => {
       b.disabled = true;
       try {
         await action();
@@ -228,7 +228,7 @@ function starters() {
     } }, icon(sign), el("span", { text }));
     return b;
   };
-  const site = !REMOTE && !app.state.missing?.includes("npm") && card("globe", "Make a website", makeWebsite, "You answer simple questions; the code is written for you");
+  const site = !REMOTE && !app.state.missing?.includes("npm") && card("globe", "Make a website", () => makeWebsite(), "Say what it is for. VB Scoot asks the rest and writes the code.", true);
   if (REMOTE || app.projects.length === 0) return [site, !REMOTE && app.state.chats.length === 0 && card("chat", "Bring my old chats", () => go("settings", "import"), "From other apps on this computer or an export file"), card("play", "Watch a demo build", runDemo, "It touches none of your files")].filter(Boolean);
   const askAbout = (text) => () => {
     lookAtProject();

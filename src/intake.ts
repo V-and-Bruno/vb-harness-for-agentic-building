@@ -17,6 +17,8 @@ import { Git } from "./repo/git.ts";
 import { mirror } from "./repo/mirror.ts";
 import { Worktree, topLevel } from "./repo/worktree.ts";
 import { Events, type Stage } from "./state/events.ts";
+import { isScoot } from "./scoot/stack.ts";
+import { ScootTools } from "./scoot/tools.ts";
 import type { RunStore } from "./state/run-store.ts";
 import type { Role } from "./model/profiles.ts";
 
@@ -75,6 +77,7 @@ export async function intake({ config, store, env: parent, cacheDir, repo }: Set
       events.emit("intake", "accepted", { subject: dir, detail: `${files} files linked into the worktree${skipped.length === 0 ? "" : `; ${skipped.length} could not be linked (first: ${skipped[0]})`}`.slice(0, 300) });
     }
     const runner = new Runner(worktree.root, env, config.limits.maxGateOutputBytes);
+    if (isScoot(stack)) await new ScootTools({ root: worktree.root, runner, protectedPaths: stack.protectedPaths }).makeSecret();
     const baseline = new Map([...(await runBaseline(runner, stack.gates)), ...(await probeTouched(runner, stack.gates, worktree.root))]);
     // A gate configured to change files (a formatter with --write) changed the trial run's file: undo it, so no task
     // starts from, or commits, an edit nobody asked for.

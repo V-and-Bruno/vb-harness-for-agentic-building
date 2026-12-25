@@ -7,7 +7,7 @@ import { $, button, el, icon, menu, remember, remembered } from "./dom.js";
 import { limitBars } from "./limits.js";
 import { dropGuess, guess, hasGuess, takeGuess } from "./suggest.js";
 import { MAX_FILES, MAX_PICTURES, readDocument, shrink } from "./files.js";
-import { addProject, applyFix, preview } from "./projects.js";
+import { addProject, applyFix, makeWebsite, preview } from "./projects.js";
 import { agrees } from "./reminders.js";
 
 // The box the user writes in: chat or build, for which project, and what is attached.
@@ -120,10 +120,18 @@ const sentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}${/[.!?]$/.t
 const lacks = (tool) => app.state.missing?.includes(tool) === true;
 const needs = (text, label, href) => [el("span", { class: "needs", text: `${text} Restart VB Harness after installing it.` }), !REMOTE && el("a", { class: "btn", href, target: "_blank", rel: "noopener noreferrer", text: label })];
 
+/** A request for a new website of the kind VB Scoot makes: not one with bookings or payments. */
+const wantsWebsite = (text) => /\b(?:web ?sites?|web ?pages?|landing ?pages?|home ?pages?|(?:one-?|single )?page for|site for|portfolio)\b/i.test(text) && !/\b(?:bookings?|payments?|checkout|web ?shop|online (?:shop|store))\b/i.test(text);
+
+/** @returns a project's name, from what the user asked for */
+function nameFrom(text) {
+  const small = new Set(["a", "an", "the", "me", "my", "i", "please", "make", "create", "build", "add", "want", "for", "with", "to", "of", "and", "that", "can", "you"]);
+  return (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !small.has(w)).slice(0, 3).join("-").slice(0, 40) || "my-project";
+}
+
 /** Make the project a first build goes into, named after what the user asked for. */
 async function newProject(text) {
-  const small = new Set(["a", "an", "the", "me", "my", "i", "please", "make", "create", "build", "add", "want", "for", "with", "to", "of", "and", "that", "can", "you"]);
-  const base = (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !small.has(w)).slice(0, 3).join("-").slice(0, 40) || "my-project";
+  const base = nameFrom(text);
   for (let n = 1; ; n += 1) {
     try {
       const made = await post("/api/projects/create", { name: n === 1 ? base : `${base}-${n}`, template: "blank", confirm: true });
@@ -145,6 +153,7 @@ function hint(building, p) {
   if (pictures.length + documents.length > 0) return "Pictures and files work in Chat. Ask there for a description, then build from it.";
   if (p === null && REMOTE) return "Add a project on the computer first.";
   if (lacks("git")) return needs("Building needs Git, which is free.", "Get Git", "https://git-scm.com/downloads");
+  if (p === null && !lacks("npm") && wantsWebsite(input().value)) return ["For a website, VB Scoot works best.", button("Use VB Scoot", () => makeWebsite(nameFrom(input().value)), { primary: true })];
   if (p === null) return ["It goes into a new project.", button("Use a folder I have", () => addProject(), { quiet: true })];
   if (p.error !== null) return [el("span", { class: "needs", text: `${sentence(p.error)} ` }), ...(REMOTE ? [] : p.fixes.map((f) => button(f.label, () => applyFix("/api/projects/fix", { name: p.name, fix: f.id }, () => sync()), { title: f.command })))];
   if (lacks("npm")) return needs("Checks need Node.js, which is free.", "Get Node.js", "https://nodejs.org/en/download");

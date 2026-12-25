@@ -13,9 +13,12 @@ else if (command === "answer") {
   const text = args[0] === "--file" ? fs.readFileSync(args[1], "utf8") : args[0];
   if (text === "bad") stop("answer.short\\nWhat: too short");
   else { fs.writeFileSync("vbs.json", JSON.stringify({ ...site, answers: [...answers, text] })); console.log("Saved."); }
-} else if (command === "doctor") console.log("All good."); // it finds mistakes, and an empty site has none
+} else if (command === "doctor") { // it finds mistakes, and an empty site has none
+  if (site.mode === "web" && !fs.existsSync(".dev.vars")) stop("secret.none"); else console.log("All good.");
+}
 else if (command === "build" && answers.length < 2) stop("site.unfinished");
 else if (command === "build") { fs.mkdirSync("dist", { recursive: true }); fs.writeFileSync("dist/index.html", "x"); }
+else if (command === "secret") fs.writeFileSync(".dev.vars", args[1] + "=made-here\\n");
 else console.log(JSON.stringify([command, ...args]));
 `;
 

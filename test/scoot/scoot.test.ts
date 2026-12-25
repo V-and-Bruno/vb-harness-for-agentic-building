@@ -139,6 +139,17 @@ test("a build in a VB Scoot project answers its questions, without a plan, and i
   assert.equal(fs.readFileSync(join(f.repo, "vbs.json"), "utf8"), SCOOT_SITE["vbs.json"], "the user's own folder is as it was (I11)");
 }));
 
+test("a site with sign-in is built with a secret of its own, never the user's", () => withFixture({ files: { ...SCOOT_SITE, "vbs.json": '{"mode": "web"}\n' }, chat: (() => {
+  const steps = [toolReply("scoot_answer", { answer: "one" }), toolReply("scoot_answer", { answer: "two" }), finish()];
+  return () => steps.shift()!;
+})() }, async (f) => {
+  assert.equal((await pipelineFor(f).start({ repo: f.repo, request: "A page", runId: "r-web" })).status, "done", "its check fails without a secret");
+  const root = String(storeOf(f, "r-web").readRun()["worktree"]);
+  assert.equal(fs.readFileSync(join(root, ".dev.vars"), "utf8"), "BETTER_AUTH_SECRET=made-here\n");
+  assert.equal(fs.readFileSync(join(f.repo, ".dev.vars"), "utf8"), SCOOT_SITE[".dev.vars"], "the user's file is as it was");
+  assert.doesNotMatch(await git(root, f.env, "ls-files"), /dev\.vars/, "git never keeps it");
+}));
+
 test("a stopped build goes on at the next question, and keeps the answers it had", () => withFixture({ files: SCOOT_SITE, chat: (() => {
   let up = false;
   const steps = [toolReply("scoot_answer", { answer: "two" }), finish()];

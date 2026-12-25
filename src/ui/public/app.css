@@ -224,6 +224,8 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 .starters button:hover { color: var(--text); }
 .starters button:hover::before { border-color: var(--edge); background: var(--raised); }
 .starters .icon { color: var(--accent); }
+.starters .best { color: var(--text); font-weight: 700; }
+.starters .best::before, .starters .best:hover::before { border-color: transparent; background: linear-gradient(var(--bg), var(--bg)) padding-box, var(--blend) border-box; }
 
 /* Where the user writes */
 .composer { flex: none; padding: 0 14px 14px; container: composer / inline-size; }
@@ -428,6 +430,8 @@ details.item > * + * { margin-top: 10px; }
 .choices button { display: grid; align-content: start; gap: 4px; padding: 12px 13px; border: 2px solid var(--line); border-radius: 8px; background: none; text-align: left; }
 .choices button > .icon { margin-bottom: 4px; color: var(--faint); }
 .choices button:hover { background: var(--hover); }
+.choices strong:has(.tag) { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.choices .tag { color: var(--accent); font-size: 11.5px; }
 .choices [aria-checked="true"], .choices [aria-checked="true"]:hover { border-color: transparent; background: linear-gradient(var(--bg), var(--bg)) padding-box, var(--blend) border-box; }
 dialog .choices [aria-checked="true"] { background: linear-gradient(var(--pop), var(--pop)) padding-box, var(--blend) border-box; }
 .choices [aria-checked="true"] > .icon { color: var(--accent); }

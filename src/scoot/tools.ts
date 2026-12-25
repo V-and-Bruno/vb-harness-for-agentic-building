@@ -77,6 +77,16 @@ export class ScootTools {
   /** Where a picture from a design is put until scoot_image takes it. */
   pictureFile(node: string, ending: string): string { return `${SCRATCH}/figma/${node.replace(/[^A-Za-z0-9]+/g, "-")}.${ending}`; }
 
+  /**
+   * A site with sign-in needs a secret, and its own check fails without one. Git ignores the file it is in, so a copy of
+   * the project has none: make one for the copy, and never take the user's along.
+   */
+  async makeSecret(): Promise<void> {
+    const site = join(this.#root, "vbs.json");
+    if (!isFile(site) || !isFile(join(this.#root, PACKAGE, "package.json"))) return;
+    if (/"mode"\s*:\s*"web"/.test(fs.readFileSync(site, "utf8"))) await this.#run(["secret", "make", "BETTER_AUTH_SECRET"]);
+  }
+
   // Where the site lives, who gets its messages and what is measured stay the user's.
   #design(args: Json): Promise<{ ok: boolean; text: string }> {
     const name = word(args["name"], "name"), value = textOf(args["value"]).trim();

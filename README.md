@@ -44,9 +44,14 @@ own.*
    Windows, Apple's Command Line Tools and [Homebrew](https://brew.sh/) on a Mac. If it can't install one, it opens
    the official download page. The first start also downloads the app window (about 120 MB, once). Then VB Harness opens
    in a window of its own. Closing that window stops it; if a build is running, it asks first.
-5. **In the app:** press the one big button. It starts your model and connects it. Then say what you want ("a page for
-   my bakery with opening hours and a menu…"). The app makes the project by itself. When it's done, **Preview** shows
-   your site, and **Review changes** shows the code.
+5. **In the app:** press the one big button. It starts your model and connects it. Then choose **Make a website**, give it
+   a name, and say what it is for ("a page for my bakery with opening hours and a menu…"). When it's done, **Preview**
+   shows your site, and **Review changes** shows the code.
+
+**Make a website** uses [VB Scoot](https://github.com/V-and-Bruno/vb-scoot), the way we recommend to build a website. It asks
+the model small questions, writes the code itself and checks the site at the end, so a small model on your own computer can
+manage.
+You can also just type what you want: without VB Scoot, the app starts a plain page by itself, as in the video.
 
 If something is missing, the app says what and usually offers a button that fixes it. Local models make mistakes, so
 look over the result before you publish it.
@@ -705,7 +710,9 @@ three ways:
   wrong. A folder without version history (git) gets it when you add it; the dialog says so first. Linked folders are
   stored by name in your `config.json`.
 - **From the internet.** A shallow clone of an `https://` URL into `projects/<name>`.
-- **New project.** Pick a starter: **Website** (see [VB Scoot](#websites-with-vb-scoot)), **Astro**, **Next.js**, **Vite + React**, or **Plain HTML**. Astro, Next.js and Vite
+- **New project.** Pick a starter. **Website** is the one we recommend for a website: it uses
+  [VB Scoot](#websites-with-vb-scoot) (`npm create vb-scoot@latest`). The others are **Plain HTML**, **Astro**, **Next.js** and
+  **Vite + React**. Astro, Next.js and Vite
   run their official `create` command (`npm create astro@latest`, `npx create-next-app@latest`,
   `npm create vite@latest`) into `projects/<name>`. **Plain HTML** downloads nothing: it writes `index.html`,
   `style.css`, `app.js` and `package.json`, ready in under a second. Each ends with `git init` and a first commit.
@@ -830,8 +837,12 @@ goes to stderr, and the exit code says how the run ended (see [Quick start: the 
 
 ## Websites with VB Scoot
 
-[VB Scoot](https://github.com/V-and-Bruno/vb-scoot) asks one small question after another and writes the code itself, so
-even a small model can build a whole site with it.
+[VB Scoot](https://github.com/V-and-Bruno/vb-scoot), our own website framework, is the way we recommend to build a website here.
+The model only answers one small question after another; the framework writes the code and checks the site at the end. That
+is work a small local model can manage.
+
+**Pick Astro, Next.js or Vite instead** when you want to write the code yourself, or when you build another kind of app. VB Scoot
+is not made for bookings or payments.
 
 1. On the start page, choose **Make a website**, give it a name, and click **Continue**, then **Create project**. (Or: **Add a project → New
    project → Website**. **Website with sign-in** also keeps what people send you.)
