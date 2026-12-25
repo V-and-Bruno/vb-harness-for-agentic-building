@@ -96,7 +96,7 @@ The first two set the colours. Keep that order, because a new palette clears you
 left. The last two put the parts of the page in a new order. **Name every part you want to keep:** a part you leave out is
 deleted.
 
-**To change words,** open `src/data/home/steps.json` in any text editor. Change only the text between the quotation marks,
+**To change words,** open `steps.json` (inside `src`, then `data`, then `home`) in any text editor. Change only the text between the quotation marks,
 and save. We cut the class texts back to our own facts. Then build and check:
 
 ```bash
