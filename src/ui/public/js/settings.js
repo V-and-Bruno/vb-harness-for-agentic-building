@@ -6,7 +6,7 @@ import { appearanceTab } from "./appearance.js";
 import { careChoices } from "./build.js";
 import { assistantsTab, toolsTab } from "./connections.js";
 import { MOD, enterSends, project } from "./composer.js";
-import { $, button, choices, copy, copyButton, dropdown, el, icon, problem, remember, working } from "./dom.js";
+import { $, button, choices, copy, copyButton, dropdown, el, icon, problem, remember, remembered, working } from "./dom.js";
 import { progressTab } from "./progress.js";
 import { projectsTab } from "./projects.js";
 import { importTab } from "./import.js";
@@ -26,7 +26,9 @@ export async function drawSettings(tab, back = leave) {
     ...TABS.filter(([id]) => !REMOTE || ON_PHONE.includes(id)).map(([id, name, sign]) => el("button", { type: "button", class: "row-btn", "aria-current": id === shown ? "page" : null, onclick: () => {
       document.body.classList.remove("side-open");
       return drawSettings(id);
-    } }, icon(sign), el("span", { class: "path", text: name }))));
+    } }, icon(sign), el("span", { class: "path", text: name }))),
+    app.state.version && el("span", { class: "grow" }),
+    app.state.version && el("button", { type: "button", class: "row-btn faint", title: "Version and updates", onclick: () => drawSettings("help") }, el("span", { class: "path", text: `VB Harness v${app.state.version}` })));
   const old = $("view").querySelector(".settings");
   const body = el("div", { class: "stack" }, working("Loading"));
   const page = el("div", { class: "settings" }, el("h2", { text: TABS.find(([id]) => id === shown)[1] }), body);
@@ -223,11 +225,39 @@ export async function syncLan() {
   else if ($("banner").textContent.startsWith("Phones")) banner(null);
 }
 
+/** Quietly prompt once if a newer release of VB Harness is out. */
+export async function syncUpdate() {
+  if (REMOTE) return;
+  const u = await get("/api/update").catch(() => null);
+  if (!u?.available || !u.latest || remembered("dismissedUpdate") === u.latest) return;
+  if (!$("banner").hidden) return;
+  banner(`VB Harness v${u.latest} is available (you have v${u.current}).`,
+    el("a", { class: "btn", href: u.url, target: "_blank", rel: "noopener noreferrer" }, "See release"),
+    button("Dismiss", () => {
+      remember("dismissedUpdate", u.latest);
+      banner(null);
+    }, { quiet: true }));
+}
+
 // --- check, help, advanced ---
 
 async function helpTab() {
   const list = el("div", { class: "checks" });
+  const updateBox = el("div");
   const alt = MOD === "Cmd" ? "Option" : "Alt";
+  const versionInfo = [app.state.version && `VB Harness v${app.state.version}`, app.state.runtime?.node && `Node ${app.state.runtime.node}`, app.state.runtime?.platform].filter(Boolean).join(" · ");
+  const checkUpdate = button("Check for updates", async () => {
+    updateBox.replaceChildren(working("Checking for updates…"));
+    const u = await get("/api/update?refresh=1").catch(() => null);
+    if (!u || !u.latest) {
+      updateBox.replaceChildren(el("p", { class: "note", text: "Could not check for updates right now (offline or GitHub unreachable)." }));
+    } else if (u.available) {
+      updateBox.replaceChildren(el("div", { class: "row" }, el("strong", { text: `Update available: v${u.latest}` }), el("span", { class: "note", text: `(you have v${u.current})` }), link(u.url, "Release notes")),
+        el("div", { class: "row" }, el("code", { text: "npm install -g vb-harness@latest" }), copyButton("npm install -g vb-harness@latest")));
+    } else {
+      updateBox.replaceChildren(el("p", { class: "good", text: `You are on the latest version (v${u.current}).` }));
+    }
+  });
   const check = button("Check my setup", async () => {
     list.replaceChildren(working("Checking…"));
     const p = project()?.name;
@@ -239,6 +269,11 @@ async function helpTab() {
       ...checks.map((c) => el("p", { class: c.ok ? "good" : "problem" }, icon(c.ok ? "check" : "x"), el("span", {}, el("strong", { text: `${c.area} ` }), c.detail, !c.ok && c.fix && el("span", { class: "note", text: ` ${c.fix}` })))));
   }, { primary: true });
   return [
+    el("section", { class: "item" }, el("h3", { text: "Version" }),
+      el("p", {}, el("strong", { text: versionInfo || "VB Harness" })),
+      el("p", { class: "note", text: "Include this when reporting an issue so we know which version you are running." }),
+      el("div", { class: "row" }, versionInfo && button("Copy version info", (b) => copy(versionInfo, b), { icon: "copy" }), !REMOTE && checkUpdate),
+      updateBox),
     !REMOTE && [el("h3", { text: "Is everything ready?" }), el("p", { text: "Looks for anything that would stop a build. Changes nothing." }), el("div", { class: "row" }, check), list],
     el("h3", { text: "How it works" }), el("ol", {}, ["Add a project, or create a new one.", "Say what you want in Build. The work is split into small parts.", "The model writes each part in a separate copy. A part is kept only if your project's checks pass.", "Look at the changes, edit them if you like, then add them to your project."].map((text) => el("li", { text }))),
     el("p", {}, link("https://vb-harness.vandbruno.net/", "Read the guide")),

@@ -11,7 +11,7 @@ import { closePanel, isEdited, isOpen, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
 import { addProject } from "./projects.js";
 import { loadReminders } from "./reminders.js";
-import { TABS, drawSettings, syncLan } from "./settings.js";
+import { TABS, drawSettings, syncLan, syncUpdate } from "./settings.js";
 import { drawTaskmaster, loadTaskmaster } from "./taskmaster.js";
 
 // Starts the page and moves between its views: the home page, a chat, Settings.
@@ -307,6 +307,7 @@ try {
   void loadTaskmaster();
   void loadReminders();
   void syncLan();
+  void syncUpdate();
 } catch (e) {
   banner(e.message, button("Reload", () => location.reload()));
 }

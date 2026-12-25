@@ -17,7 +17,7 @@ import { Runner } from "../gates/runner.ts";
 import { reattach } from "../intake.ts";
 import { McpClient } from "../mcp.ts";
 import { AnyStream, Gateway } from "../model/gateway.ts";
-import { Http, type HttpLike } from "../model/http.ts";
+import { Http, type HttpLike, isOk } from "../model/http.ts";
 import { placeOf } from "../model/place.ts";
 import type { Profile } from "../model/profiles.ts";
 import { Probe, describeCapabilities } from "../model/probe.ts";
@@ -45,6 +45,7 @@ import { Skills, skillStates } from "../skills.ts";
 import { Notepad, NotepadDesk } from "../taskmaster.ts";
 import { TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
+import { VERSION } from "../version.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
 import { Builds } from "./builds.ts";
@@ -116,11 +117,13 @@ export class App {
   #loaded: Loaded | null = null;
   /** the last model check: probing, done or error */
   #probing: Json | null = null;
+  #updateCache: { at: number; result: Json } | null = null;
 
   readonly #routes: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
     ["GET", /^\/$/, () => this.#index()],
     ["GET", /^\/theme\.css$/, () => textReply(lookCss(loadLook(this.#home)), TYPES["css"])],
     ["GET", /^\/api\/state$/, async (r) => jsonReply(await this.#state(r.remote))],
+    ["GET", /^\/api\/update$/, async (r) => jsonReply(r.remote ? { current: VERSION, latest: null, available: false } : await this.#updateCheck(r.query["refresh"] === "1"))],
     ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
     ["GET", /^\/api\/context$/, async (r) => jsonReply(await this.#usage(r.query))],
     ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#loaded?.conversation.abilities(this.#modelChoice(r.query)) ?? { images: false, tools: false })],
@@ -280,7 +283,7 @@ export class App {
   }
 
   async #state(remote = false): Promise<Json> {
-    return { configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(remote), models: await this.#modelList(),
+    return { version: VERSION, runtime: { node: process.version, platform: process.platform }, configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", configPath: this.#file, chats: this.#chatList(remote), models: await this.#modelList(),
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }
@@ -811,6 +814,27 @@ export class App {
     this.#loaded = { config, probe, projects, conversation, suggestions: new Suggestions({ config, probe, stream: new Stream(env) }) };
   }
 
+  async #updateCheck(refresh = false): Promise<Json> {
+    const now = Date.now();
+    if (!refresh && this.#updateCache !== null && now - this.#updateCache.at < 6 * 60 * 60 * 1000) return this.#updateCache.result;
+    const url = "https://github.com/V-and-Bruno/vb-harness-for-agentic-building/releases/latest";
+    try {
+      const res = await this.#http.get("https://api.github.com/repos/V-and-Bruno/vb-harness-for-agentic-building/releases/latest", {
+        headers: { Accept: "application/vnd.github+json", "User-Agent": `vb-harness/${VERSION}` }, timeoutSec: 5,
+      });
+      if (!isOk(res) || !isObject(res.json) || typeof res.json["tag_name"] !== "string") {
+        return { current: VERSION, latest: null, available: false, url };
+      }
+      const latest = res.json["tag_name"].replace(/^v/i, "").trim();
+      const page = typeof res.json["html_url"] === "string" && /^https:\/\/github\.com\//.test(res.json["html_url"]) ? res.json["html_url"] : url;
+      const result: Json = { current: VERSION, latest, available: isNewer(latest, VERSION), url: page };
+      this.#updateCache = { at: now, result };
+      return result;
+    } catch {
+      return { current: VERSION, latest: null, available: false, url };
+    }
+  }
+
   #ready(): Loaded {
     if (this.#loaded === null) throw new ConfigError(NO_MODEL);
     return this.#loaded;
@@ -818,6 +842,17 @@ export class App {
 }
 
 function modeList(): Json[] { return [...MODES].map(([id, { label, text }]) => ({ id, label, text })); }
+
+function isNewer(latest: string, current: string): boolean {
+  const parts = (v: string): number[] | null => {
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v.trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const [a, b] = [parts(latest), parts(current)];
+  if (a === null || b === null) return false;
+  for (let i = 0; i < 3; i += 1) if (a[i]! !== b[i]!) return a[i]! > b[i]!;
+  return false;
+}
 
 function askFirst(plan: ProjectPlan, note: string | null = null): Reply { return jsonReply({ confirm: { ...plan, ...(note === null ? {} : { note }) } }, 409); }
 

@@ -172,9 +172,9 @@ body:not(.with-panel) .top { padding-right: max(10px, calc(var(--win-right) + 6p
 .banner { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; padding: 5px 14px; background: color-mix(in srgb, var(--warn) 13%, var(--bg)); font-size: 12.5px; }
 .view { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 18px 4px 28px; } /* 4px and the scrollbar's 10px: as wide as the text box */
 .col, .home, .box, #note, .starters { width: 100%; max-width: var(--col); margin-inline: auto; }
-.col { display: grid; gap: 26px; }
+.col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; }
 .col > * { min-width: 0; }
-.msg { display: grid; gap: 10px; min-width: 0; font-size: 14px; line-height: 1.65; }
+.msg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; font-size: 14px; line-height: 1.65; }
 .msg > * { min-width: 0; }
 .msg.user { justify-self: end; max-width: 82%; padding: 9px 14px; border-radius: 12px; background: var(--hover); }
 .msg.user .words { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -189,7 +189,7 @@ body:not(.with-panel) .top { padding-right: max(10px, calc(var(--win-right) + 6p
 .thoughts > summary:hover { color: var(--text); }
 .thoughts > div { margin: 6px 0 2px 6px; padding-left: 13px; border-left: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 
-.prose { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.prose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .prose > * { min-width: 0; }
 .prose h2 { font-size: 17px; margin-top: 8px; }
 .prose h3 { font-size: 15px; margin-top: 8px; }
@@ -713,13 +713,14 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 @keyframes level-out { to { opacity: 0; } }
 
 /* Other models a reply asked */
-.helpers { display: grid; gap: 5px; }
-.helper { border: 1.5px solid var(--line); border-radius: 6px; font-size: 13px; }
-.helper > summary { gap: 8px; min-width: 0; padding: 7px 12px; color: var(--faint); }
+.helpers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+.helper { min-width: 0; max-width: 100%; overflow: hidden; border: 1.5px solid var(--line); border-radius: 6px; font-size: 13px; }
+.helper > summary { gap: 8px; min-width: 0; max-width: 100%; padding: 7px 12px; color: var(--faint); }
 .helper > summary strong { flex: none; color: var(--text); }
 .helper[data-state="done"] > summary > .icon:nth-child(2) { color: var(--success); }
 .helper[data-state="failed"] > summary > .icon:nth-child(2) { color: var(--danger); }
-.helper > div { display: grid; gap: 10px; padding: 4px 14px 13px 34px; }
+.helper > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 4px 14px 13px 34px; }
+.helper > div > * { min-width: 0; }
 .helper > div > .faint { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* On or off */

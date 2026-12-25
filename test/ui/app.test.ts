@@ -456,6 +456,9 @@ test("Check setup runs the doctor", async () => {
   await withDir((tmp) => withUi(tmp, {}, async ({ get }) => {
     const { ready, checks } = (await get("/api/doctor")).json;
     assert.deepEqual([ready, checks.map((c: any) => c.area)], [false, ["node", "git", "config"]]);
+    const state = (await get("/api/state")).json;
+    assert.match(state.version, /^\d+\.\d+\.\d+/);
+    assert.equal(typeof state.runtime?.node, "string");
   }));
   await withChat({}, async ({ get }) => {
     const { ready, checks } = (await get("/api/doctor")).json;
