@@ -129,7 +129,7 @@ build would not start, each with what to do, without changing anything or asking
 - [Quick start: the command line](#quick-start-the-command-line)
 - [Projects and workspaces](#projects-and-workspaces)
 - [Understanding a run](#understanding-a-run)
-- [Cookbook: an Astro landing page](#cookbook-an-astro-landing-page)
+- [Cookbook: a landing page](#cookbook-a-landing-page)
 - [Using with Claude](#using-with-claude)
 - [Building from a Figma design](#building-from-a-figma-design)
 - [Configuration](#configuration)
@@ -772,15 +772,19 @@ they are how you compare models.
 **Findings** in the report are only claims confirmed by a failing test. Everything else the review raised is under
 **Questions**, clearly marked as unconfirmed.
 
-## Cookbook: an Astro landing page
+## Cookbook: a landing page
 
-[docs/cookbook/astro-landing-page.md](docs/cookbook/astro-landing-page.md) builds a small business landing page
-from an empty folder with a local 9B model and a 48K context. It covers the new project, the theme, planning in
-Chat and the Build request line by line. Then come seven runs: two for the content, two for the layout and three
-to make it look finished. Each run is followed by what the page showed and what to ask next. Every stage has a
-screenshot.
+Two recipes build a page for the same made-up pottery studio, each with a local model and real runs.
 
-[![The landing page the cookbook builds](docs/media/cookbook/page-final.png)](docs/cookbook/astro-landing-page.md)
+**[With VB Scoot](docs/cookbook/tidewater-clay-vb-scoot.md): start here.** One message in plain words and no code. A 4B
+model with 12,000 tokens of context built the page in 3 minutes 20 seconds, and a few commands finished it. The recipe also
+shows the two attempts that failed first, and why.
+
+[![The landing page built with VB Scoot](docs/media/cookbook/scoot-final.png)](docs/cookbook/tidewater-clay-vb-scoot.md)
+
+**[With Astro](docs/cookbook/astro-landing-page.md): for people who want their own Astro code.** A 9B model with a 48K
+context, from an empty folder, in seven runs. It covers the theme, planning in Chat and the Build request line by line,
+with a screenshot of every stage.
 
 ## Using with Claude
 

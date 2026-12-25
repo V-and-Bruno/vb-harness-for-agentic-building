@@ -3,6 +3,9 @@
 
 # Cookbook: an Astro landing page with a local model
 
+> **Recommended and easier: [the same studio with VB Scoot](tidewater-clay-vb-scoot.md),** without writing code.
+> This recipe is for people who want to write their own Astro code.
+
 This recipe builds a landing page for **Tidewater Clay**, a made-up pottery studio, from an empty folder to a
 merged branch. A 9B local model with a 48K context window, running on one machine, wrote all of the code. The
 recipe covers what was typed, what the model said, what went wrong and why each decision was made. It took seven

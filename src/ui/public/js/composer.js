@@ -125,7 +125,7 @@ const wantsWebsite = (text) => /\b(?:web ?sites?|web ?pages?|landing ?pages?|hom
 
 /** @returns a project's name, from what the user asked for */
 function nameFrom(text) {
-  const small = new Set(["a", "an", "the", "me", "my", "i", "please", "make", "create", "build", "add", "want", "for", "with", "to", "of", "and", "that", "can", "you"]);
+  const small = new Set(["website", "site", "web", "page", "landing", "homepage", "opening", "hours", "new", "a", "an", "the", "me", "my", "i", "please", "make", "create", "build", "add", "want", "for", "with", "to", "of", "and", "that", "can", "you"]);
   return (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !small.has(w)).slice(0, 3).join("-").slice(0, 40) || "my-project";
 }
 
