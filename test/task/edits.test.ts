@@ -82,8 +82,13 @@ test("undeclared, protected and outside paths are refused, and one refusal write
 
 test("a failed write restores what was written", () => withEdits(({ root, apply, read }) => {
   writeFiles(root, { "src/lone.ts": "a\n" });
-  assert.throws(() => apply([replace("src/lone.ts", "a", "b"), create("src/lone.ts/child.ts", "x")], { modify: ["src/lone.ts"], create: ["src/lone.ts/child.ts"] }));
+  const below = apply([replace("src/lone.ts", "a", "b"), create("src/lone.ts/child.ts", "x")], { modify: ["src/lone.ts"], create: ["src/lone.ts/child.ts"] });
+  assert.match(below.rejections[0]?.message ?? "", /below a file/);
   assert.equal(read("src/lone.ts"), "a\n");
+  // Each of these is fine alone; the second new file cannot be written once the first is there.
+  assert.throws(() => apply([replace("src/lone.ts", "a", "b"), create("src/new.ts", "x"), create("src/new.ts/child.ts", "x")], { modify: ["src/lone.ts"], create: ["src/new.ts", "src/new.ts/child.ts"] }));
+  assert.equal(read("src/lone.ts"), "a\n");
+  assert.ok(!fs.existsSync(join(root, "src/new.ts")));
 }));
 
 test("a file that is not UTF-8 is refused, and the closest lines help", () => withEdits(({ root, apply }) => {

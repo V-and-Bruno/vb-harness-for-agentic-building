@@ -3,7 +3,7 @@
 
 import * as fs from "node:fs";
 import { PathError } from "../errors.ts";
-import { dirname, isSymlink, join, realpath } from "../fsx.ts";
+import { dirname, isDir, isSymlink, join, realpath } from "../fsx.ts";
 import { clip, sameName } from "../text.ts";
 import { globMatch } from "./glob.ts";
 
@@ -79,6 +79,7 @@ function checkRealLocation(full: string, realRoot: string, original: unknown): v
     return refuse(original, "is a symlink whose target does not exist");
   }
   if (!isInside(real, realRoot)) refuse(original, "resolves outside the worktree");
+  if (probe !== full && !isDir(probe)) refuse(original, "is below a file, not a folder");
 }
 
 /** @returns whether a real path is root or below it */

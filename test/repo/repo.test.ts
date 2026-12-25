@@ -46,6 +46,8 @@ test("paths stay inside the worktree (I2)", () => withRoot((root, resolve, reaso
 test("protected paths, git folders and Windows aliases are refused", () => withRoot((root, resolve, reason) => {
   for (const p of [".git/config", ".GIT/hooks/pre-commit", ".env", ".env.local", "yarn.lock", "packages/a/yarn.lock", ".github/workflows/ci.yml", "package-lock.json"]) assert.equal(reason(p), PROTECTED, p);
   for (const p of ["src/environment.ts", "docs/locking.md", "src/v1.2/a.ts"]) assert.ok(resolve(p));
+  fs.writeFileSync(join(root, "plain.txt"), "x");
+  for (const p of ["plain.txt/new.ts", "plain.txt/a/new.ts"]) assert.throws(() => resolveInWorktree(root, p), /below a file/, p);
   for (const p of [".git/HEAD", ".husky/pre-commit"]) assert.throws(() => resolveInWorktree(root, p), { name: "PathError" }, p);
   for (const [p, why] of [[".git./config", /dot or a space/], [".git /config", /dot or a space/], ["src/a.ts.", /dot or a space/], [".husky /pre-commit", /dot or a space/],
     ["GIT~1/config", /short name/], ["src/PROGRA~1/x.ts", /short name/]] as const) assert.throws(() => resolveInWorktree(root, p), why, p);

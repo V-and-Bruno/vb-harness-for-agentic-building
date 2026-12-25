@@ -51,7 +51,12 @@ export function isDir(p: string): boolean {
 
 /** @returns whether p itself is a symlink, whatever it points to */
 export function isSymlink(p: string): boolean {
-  return fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  try {
+    return fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return false; // below a file: Linux and macOS say so, Windows finds nothing
+    throw error;
+  }
 }
 
 const WAIT = new Int32Array(new SharedArrayBuffer(4));

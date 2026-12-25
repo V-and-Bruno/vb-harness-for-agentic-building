@@ -1,6 +1,6 @@
 {
   "name": "vb-harness",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "description": "Get real coding work out of local models: small planned tasks, your project's own checks, and an evidence-gated review.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "V and Bruno LLC (https://vandbruno.net/)",
@@ -9,7 +9,7 @@
   "bin": { "harness": "dist/cli/main.js", "vb-harness": "dist/cli/main.js" },
   "files": ["dist/", "prompts/", "config.example.json", "assistants.json", "LICENSE", "NOTICE"],
   "scripts": {
-    "start": "node src/cli/main.ts",
+    "start": "node scripts/start.js",
     "desktop": "npm install --prefix desktop --no-fund --no-audit && npm start --prefix desktop",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/test.ts",

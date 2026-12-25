@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { test } from "node:test";
 import { uiCommand } from "../../src/cli/ui-command.ts";
+import * as exec from "../../src/exec.ts";
 import type { Env } from "../../src/exec.ts";
 import { join } from "../../src/fsx.ts";
 import { VERSION } from "../../src/version.ts";
 import { cli, fakeIo } from "../support/cli.ts";
-import { ROOT, withDir } from "../support/helpers.ts";
+import { ROOT, childEnv, withDir } from "../support/helpers.ts";
 import { request } from "../support/ui.ts";
 
 test("--version and --help answer whatever follows them", async () => {
@@ -26,6 +27,15 @@ test("--version and --help answer whatever follows them", async () => {
   const [code, out] = await cli(["run", "--help"]);
   assert.equal(code, 0);
   assert.ok(out.includes("--from-plan"));
+});
+
+test("npm start runs the harness, and says so when Node.js is too old", async () => {
+  const r = await exec.run([process.execPath, "scripts/start.js", "--version"], { cwd: ROOT, env: childEnv(), timeoutSec: 60 });
+  assert.match(r.stdout, new RegExp(VERSION.replaceAll(".", "\\.")));
+  const old = "Object.defineProperty(process.versions, 'node', { value: '18.19.1' }); import('./scripts/start.js')";
+  const refused = await exec.run([process.execPath, "-e", old], { cwd: ROOT, env: childEnv(), timeoutSec: 60 });
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.stderr, /needs Node\.js 22\.18 or newer\. This is 18\.19\.1/);
 });
 
 test("wrong use exits with 2 and says what is wrong", async () => {

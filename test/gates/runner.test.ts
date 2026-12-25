@@ -119,10 +119,11 @@ test("parsers read each tool's output", () => {
   assert.deepEqual(parse("go_test", "--- FAIL: TestX\n    pkg/a_test.go:7: boom\n").map((d) => [d[0], d[3]]), [[null, "TestX failed"], ["pkg/a_test.go", "TestX: boom"]]);
 });
 
-test("eslint rows belong to the file above them; Windows paths become relative", () => {
-  const text = "C:\\repo\\src\\a.ts\n   3:5   error    'x' is assigned a value but never used  no-unused-vars\n  10:1  warning  Unexpected console statement  no-console\n\nWarning: something\n   1:1  error  not a file above\n\n✖ 2 problems (1 error, 1 warning)\n";
-  assert.deepEqual(parse("eslint", text, "c:/repo").map((d) => [d[0], d[1], d[2], d[4]]).slice(0, 2), [["src/a.ts", 3, "no-unused-vars", "error"], ["src/a.ts", 10, "no-console", "warning"]]);
-  assert.equal(parse("tsc", "C:\\Repo\\src\\a.ts(1,2): error TS1: x\n", "C:/repo/")[0]?.[0], "src/a.ts");
+test("eslint rows belong to the file above them; the system's own paths become relative", () => {
+  const [top, file] = process.platform === "win32" ? ["c:/repo", "C:\\repo\\src\\a.ts"] : ["/repo", "/repo/src/a.ts"];
+  const text = file + "\n   3:5   error    'x' is assigned a value but never used  no-unused-vars\n  10:1  warning  Unexpected console statement  no-console\n\nWarning: something\n   1:1  error  not a file above\n\n✖ 2 problems (1 error, 1 warning)\n";
+  assert.deepEqual(parse("eslint", text, top).map((d) => [d[0], d[1], d[2], d[4]]).slice(0, 2), [["src/a.ts", 3, "no-unused-vars", "error"], ["src/a.ts", 10, "no-console", "warning"]]);
+  assert.equal(parse("tsc", `${file}(1,2): error TS1: x\n`, `${top}/`)[0]?.[0], "src/a.ts");
 });
 
 // --- baseline ---
