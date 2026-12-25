@@ -18,6 +18,8 @@ let shownKey = "";
 let changed = () => {};
 
 export const unread = () => all.filter((r) => r.unread).length;
+/** The reminder that comes next, or null. */
+export const nextReminder = () => all.filter((r) => !r.paused && r.next).sort((a, b) => (a.next < b.next ? -1 : 1))[0] ?? null;
 /** Call this when the number of unread reminders may be another one. */
 export const onReminders = (then) => { changed = then; };
 

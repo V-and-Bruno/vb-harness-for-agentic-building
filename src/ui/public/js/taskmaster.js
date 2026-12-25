@@ -2,9 +2,11 @@
 // Copyright 2026 V and Bruno LLC
 
 import { REMOTE, app, get, go, post } from "./api.js";
-import { $, announce, button, copy, dialog, el, icon, problem, redraw } from "./dom.js";
+import { nameOf } from "./composer.js";
+import { $, announce, button, confirmed, copy, dialog, el, icon, problem, redraw } from "./dom.js";
+import { merge } from "./merge.js";
 import { lineOf, pad } from "./pad.js";
-import { editReminder, onReminders, reminderList, unread } from "./reminders.js";
+import { editReminder, nextReminder, onReminders, reminderList, unread, when } from "./reminders.js";
 
 // Taskmaster: one page to write on, saved by itself. Other sessions can read it and ask for changes; each request waits
 // above the page for a yes.
@@ -12,8 +14,9 @@ import { editReminder, onReminders, reminderList, unread } from "./reminders.js"
 const TOOLS = [["heading", "Heading"], ["bold", "Bold (Ctrl+B)"], ["italic", "Italic (Ctrl+I)"], null, ["check", "Tickets to tick off"], ["bullet", "Bullets"], ["number", "Numbers"], null, ["undo", "Undo (Ctrl+Z)"], ["redo", "Redo (Ctrl+Y)"]];
 const ICON = { check: "checks", bullet: "list", number: "numbers", undo: "again", redo: "forward" };
 const VERB = { add: "wants to add", change: "wants to change", remove: "wants to remove" };
-let data = { text: "", version: "", waiting: [], command: "" };
+let data = { text: "", version: "", waiting: [], changes: [], trusted: [], command: "" };
 let page = null;
+let home = null; // the block on the start page
 let unsaved = false;
 let timer = 0;
 let saving = Promise.resolve();
@@ -26,8 +29,9 @@ export async function loadTaskmaster() {
   if (now === null) return;
   const isNew = now.version !== data.version;
   if (!(unsaved && isNew)) data = now; // with something unsaved, the save tells the two apart
-  else data.waiting = now.waiting;
+  else Object.assign(data, { waiting: now.waiting, changes: now.changes, trusted: now.trusted });
   drawBadge();
+  drawHomeTasks();
   if (!page?.node.isConnected) return;
   if (isNew && !unsaved) page.pad.set(data.text);
   drawRequests();
@@ -40,7 +44,10 @@ function drawBadge() {
   $("taskmaster-waiting").textContent = asks + news;
   $("open-taskmaster").title = [asks > 0 && `${asks} ${asks === 1 ? "request waits" : "requests wait"} for your OK`, news > 0 && `${news} new ${news === 1 ? "reminder" : "reminders"}`].filter(Boolean).join(", ");
 }
-onReminders(drawBadge);
+onReminders(() => {
+  drawBadge();
+  drawHomeTasks();
+});
 
 export async function drawTaskmaster() {
   const asks = el("div", { class: "stack" });
@@ -63,6 +70,7 @@ export async function drawTaskmaster() {
   const bar = el("div", { class: "row tools", role: "toolbar", "aria-label": "Formatting" }, tools, el("span", { class: "grow" }), state,
     app.state.configured && el("button", { type: "button", class: "btn quiet", title: "Build the line you are on, or what you selected", onmousedown: (ev) => ev.preventDefault(), onclick: () => void build(editor) }, icon("build"), el("span", { text: "Build this" })),
     app.state.configured && button(el("span", { text: "Reminder" }), () => editReminder(), { icon: "bell", quiet: true, title: "Have a model read this page and write to you at set times" }),
+    app.state.configured && button(el("span", { text: "Auto-accept" }), trust, { icon: "shield", quiet: true, title: "Choose models that may change this page without asking" }),
     button(el("span", { text: "Share" }), connect, { icon: "plug", quiet: true, title: "Let another AI session use this page" }));
   const node = el("div", { class: "taskmaster" }, asks, reminderList(), bar, editor.node);
   page = { node, asks, state, pad: editor };
@@ -89,7 +97,7 @@ export function save() {
       state.textContent = "Saved";
     } catch (e) {
       unsaved = true;
-      if (/another window/.test(e.message)) return clash(text);
+      if (/another window/.test(e.message)) return join(text);
       state.replaceChildren(problem(`Not saved: ${e.message}`));
     }
   });
@@ -97,8 +105,22 @@ export function save() {
 }
 addEventListener("pagehide", () => void save());
 
-async function clash(mine) {
+// Somebody else changed the page meanwhile. Other lines go together; the user decides only about the same ones.
+async function join(mine) {
   const now = await get("/api/taskmaster");
+  const both = merge(data.text, mine, now.text);
+  if (both === null) return clash(mine, now);
+  data = { ...now, text: both, version: (await post("/api/taskmaster", { text: both, version: now.version })).version };
+  const typed = page.pad.get();
+  const all = merge(mine, typed, both);
+  if (all === null) return clash(typed, data);
+  page.pad.set(all);
+  unsaved = all !== both;
+  if (unsaved) timer = setTimeout(() => void save(), 500);
+  page.state.textContent = "Saved";
+}
+
+function clash(mine, now) {
   const box = dialog("This page was changed somewhere else", el("p", { text: "Another window saved it while you were writing here. Which one do you want to keep?" }), [
     button("The other one", () => {
       unsaved = false;
@@ -107,7 +129,7 @@ async function clash(mine) {
       box.close();
     }),
     button("Mine", async () => {
-      data = { ...(await post("/api/taskmaster", { text: mine, version: now.version })), text: mine, waiting: now.waiting, command: now.command };
+      data = { ...now, ...(await post("/api/taskmaster", { text: mine, version: now.version })), text: mine };
       unsaved = false;
       box.close();
     }, { primary: true })]);
@@ -122,9 +144,9 @@ async function build(editor) {
 }
 
 function drawRequests() {
-  const { waiting } = data;
+  const { waiting, changes } = data;
   const fits = waiting.filter((w) => w.effect !== null);
-  redraw(page.asks, waiting, () => waiting.length === 0 ? [] : [
+  redraw(page.asks, [waiting, changes], () => [changes.length > 0 && done(changes), waiting.length > 0 &&
     el("section", { class: "asks" }, el("div", { class: "row" }, el("h3", { text: "Needs your OK" }), el("span", { class: "grow" }), fits.length > 1 && button(`Approve all ${fits.length}`, () => answerAll(fits), { primary: true })),
       waiting.map((w) => card(w, waiting.length === 1)))]);
 }
@@ -138,6 +160,135 @@ function card(ask, isOnly) {
       button("Decline", () => answer(ask, "decline"), { quiet: true }), effect && button("Approve", () => answer(ask, "approve"), { primary: isOnly })),
     effect ? [shown("out", effect.before), shown("in", effect.after)] : el("p", { class: "note", text: "This does not fit the page any more: the text it was about has changed." }),
     ask.why && el("p", { class: "why", text: ask.why }));
+}
+
+// What models the user trusts changed by themselves: one line, and inside it each change with a way back.
+function done(changes) {
+  const lines = (cls, all) => all.length > 0 && el("div", { class: `pad ${cls}` }, all.map(lineOf));
+  const who = [...new Set(changes.map((c) => c.from))];
+  return el("details", { class: "asks done" },
+    el("summary", {}, icon("done"), el("span", { class: "grow", text: `${who.length === 1 ? who[0] : `${who.length} models`} changed ${changes.length === 1 ? "1 thing" : `${changes.length} things`}` }), button("Got it", async () => {
+      await post("/api/taskmaster/seen", { ids: changes.map((c) => c.id) });
+      await loadTaskmaster();
+    }, { quiet: true })),
+    changes.toReversed().map((c) => el("div", { class: "ask" },
+      el("div", { class: "row" }, el("p", { class: "grow" }, el("strong", { text: c.from }), c.why && ` · ${c.why}`), button("Undo", () => undo(c), { icon: "again" })),
+      lines("out", c.before), lines("in", c.after))));
+}
+
+async function undo(change) {
+  await save();
+  try {
+    await post(`/api/taskmaster/${change.id}/undo`);
+    announce("Undone");
+  } catch (e) {
+    dialog("That did not work", el("p", { text: `${e.message[0].toUpperCase()}${e.message.slice(1)}.` }));
+  }
+  await loadTaskmaster();
+}
+
+const PLACES = { here: ["On this computer", "computer", "My models"], network: ["On another computer", "server", "My other computer"], online: ["Online", "globe", "Online models"] };
+
+/** Tick who may change the page without asking: a provider with all its models, or single ones. */
+function trust() {
+  const list = el("div", { class: "trust" });
+  const models = app.state.models.filter((m) => m.reminds || m.model === "auto");
+  const groups = [...new Set(models.map((m) => m.profile))].map((name) => ({ name, all: models.filter((m) => m.profile === name) }));
+  const isOn = (profile, model) => data.trusted.some((t) => t.profile === profile && t.model === model);
+  const set = async (profile, model, on, place, called) => {
+    if (on && place !== "here" && !await confirmed(`Trust ${called}?`, `${place === "online" ? "It is online: it does not run on this computer." : "It runs on another computer in your network."} Your Taskmaster page is sent to it when it needs it.`, "Trust it")) return draw();
+    try {
+      data.trusted = (await post("/api/taskmaster/trust", { profile, model, on, online: place !== "here" })).trusted;
+    } catch (e) {
+      dialog("That did not work", el("p", { text: e.message }));
+    }
+    draw();
+  };
+  const tick = (on, change, ...what) => el("label", { class: "tick" }, el("input", { type: "checkbox", checked: on, onchange: (ev) => change(ev.currentTarget.checked) }), what);
+  const draw = () => {
+    const open = new Set([...list.querySelectorAll("details[open]")].map((d) => d.dataset.name));
+    list.replaceChildren(...(groups.length === 0 ? [el("p", { class: "note", text: "No model is set up yet." })] : groups.map(({ name, all }) => {
+      const place = all.every((m) => m.place === "online") ? "online" : all[0].place === "network" ? "network" : "here";
+      const single = all.filter((m) => m.model !== "auto");
+      const called = app.state.assistants?.find((a) => a.profile === name)?.label ?? (single.length === 1 ? nameOf(single[0]) : name === "default" ? PLACES[place][2] : name);
+      // One tick covers the models that run in the same place; one that is online needs a tick of its own.
+      const covered = single.filter((m) => m.place === place);
+      const on = isOn(name, null);
+      const some = single.filter((m) => isOn(name, m.model));
+      return el("section", { class: "provider", "data-on": on || some.length > 0 },
+        tick(on, (now) => set(name, null, now, place, called), icon(PLACES[place][1]), el("span", { class: "grow" }, el("strong", { text: called }), el("small", { text: `${PLACES[place][0]}${covered.length > 1 ? ` · ${covered.length === 2 ? "both" : `all ${covered.length}`} models` : ""}` }))),
+        (on ? covered.length < single.length : single.length > 1) && el("details", { "data-name": name, open: open.has(name) || some.length > 0 }, el("summary", {}, icon("right"), on ? "Its online models too" : "Only some of its models"),
+          single.filter((m) => !on || m.place !== place).map((m) => tick(isOn(name, m.model), (now) => set(name, m.model, now, m.place, nameOf(m)), el("span", { class: "path grow", text: nameOf(m) }), m.place !== place && el("span", { class: "tag online", text: PLACES[m.place][0] })))));
+    })));
+  };
+  draw();
+  dialog("Auto-accept changes", el("div", { class: "stack" }, el("p", { text: "Tick who you trust. They can read this page in any chat and change it without asking. You can undo every change." }), list));
+}
+
+const TICKET = /^\s*[-*] \[ \]\s+(\S.*)$/;
+const openTasks = () => data.text.split("\n").map((text, line) => ({ line, text, words: TICKET.exec(text)?.[1] })).filter((t) => t.words);
+
+/** For the start page: what is next on the list, to tick off, start or add to. */
+export function homeTasks() {
+  if (REMOTE) return null;
+  home = el("section", { class: "today-tasks", "aria-label": "Taskmaster" });
+  adding = addTask();
+  drawHomeTasks();
+  void loadTaskmaster();
+  return home;
+}
+
+const HOME_TASKS = 3;
+let adding = null; // stays the same element, so what is typed in it stays too
+function drawHomeTasks() {
+  if (!home?.isConnected && home?.childNodes.length > 0) return;
+  if (!home) return;
+  const open = openTasks();
+  const next = nextReminder();
+  const asks = data.waiting.length;
+  const typing = adding.contains(document.activeElement);
+  redraw(home, [open, next, asks, unread()], () => [
+    el("button", { type: "button", class: "tasks-head", title: "Open Taskmaster", onclick: () => go("taskmaster") }, icon("checks"), el("strong", { text: "Taskmaster" }),
+      el("span", { class: "note", text: open.length === 0 ? "Nothing to do" : `${open.length} to do` }), el("span", { class: "grow" }),
+      asks + unread() > 0 ? el("span", { class: "count", text: asks > 0 ? `${asks} ${asks === 1 ? "needs" : "need"} your OK` : `${unread()} new` }) : next && el("span", { class: "note next" }, icon("bell"), `${next.title} · ${when(next.next)}`), icon("right")),
+    ...open.slice(0, HOME_TASKS).map((t) => el("div", { class: "task" },
+      el("input", { type: "checkbox", "aria-label": `Done: ${t.words}`, onchange: () => void edit((lines) => lines.map((l, i) => i === t.line && l === t.text ? l.replace("[ ]", "[x]") : l)) }),
+      el("button", { type: "button", class: "path", title: "Put it in the box below", text: t.words, onclick: () => go("build", t.words) }))),
+    adding]);
+  if (typing) adding.querySelector("input").focus();
+}
+
+function addTask() {
+  const input = el("input", { class: "path", placeholder: "Add a task", "aria-label": "Add a task", maxlength: "500" });
+  const add = async () => {
+    const words = input.value.trim();
+    if (words === "") return;
+    input.value = "";
+    await edit((lines) => {
+      const last = lines.findLastIndex((l) => TICKET.test(l));
+      return last < 0 ? [...lines, `- [ ] ${words}`] : lines.toSpliced(last + 1, 0, `- [ ] ${words}`);
+    });
+    input.focus();
+  };
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" || ev.isComposing) return;
+    ev.preventDefault();
+    void add();
+  });
+  return el("div", { class: "task add" }, icon("plus"), input);
+}
+
+/** One change of the page from the start page, on top of what it is now. */
+async function edit(change) {
+  await save();
+  try {
+    const now = await get("/api/taskmaster");
+    const text = change(now.text === "" ? [] : now.text.split("\n")).join("\n");
+    data = { ...now, text, version: (await post("/api/taskmaster", { text, version: now.version })).version };
+  } catch (e) {
+    dialog("That did not work", el("p", { text: e.message }));
+  }
+  drawHomeTasks();
 }
 
 async function answer(ask, word) {

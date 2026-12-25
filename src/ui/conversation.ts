@@ -24,8 +24,8 @@ import { fence } from "../untrusted.ts";
 import { type ChatTools, MAX_LOOKUPS } from "./chat-tools.ts";
 import type { Chat, Chats, Message, ModelChoice, ReadStep } from "./chats.ts";
 import type { EventSink } from "./http.ts";
-import { RequestFilter } from "./requests.ts";
-import { type Helper, MAX_ASKS, Workbench } from "./workbench.ts";
+import { RequestFilter, writtenAs } from "./requests.ts";
+import { type Helper, MAX_ASKS, type PageAccess, Workbench } from "./workbench.ts";
 
 const SUMMARY_TOKENS = 600;
 const SUMMARY_CHARS = SUMMARY_TOKENS * 20;
@@ -40,6 +40,8 @@ const IMAGE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
 const MAGIC: Record<string, Buffer> = { png: Buffer.from("89504e470d0a1a0a", "hex"), jpeg: Buffer.from("ffd8ff", "hex"), webp: Buffer.from("RIFF") };
 /** The part of the context a reminder's model may fill with the Taskmaster page. */
 const PAGE_SHARE = 0.5;
+/** The same for a trusted model that reads the page in an ordinary chat. */
+const READ_SHARE = 0.25;
 /** The part of the context kept free for what the tools return, and characters per token when counting it. */
 const TOOL_SHARE = 0.35;
 const CHARS_PER_TOKEN = 3;
@@ -76,6 +78,10 @@ export interface ConversationOptions {
   skills?: Skills;
   /** the Taskmaster page, for reminders: to read, and to ask for changes */
   desk?: NotepadDesk;
+  /** the user trusts this very model with the Taskmaster page */
+  trusts?: (profile: Profile, model: string) => boolean;
+  /** carries out a request that a trusted model left on the desk */
+  accept?: (id: string) => void;
   /** throws unless a reminder's chat may go to its model */
   guard?: (chat: Chat) => Promise<void>;
   /** monotonic milliseconds */
@@ -185,15 +191,18 @@ export class Conversation {
     return why;
   }
 
-  /** Generate the reply into the stream, then save it to the chat. */
-  async run(id: string, events: EventSink): Promise<void> {
+  /**
+   * Generate the reply into the stream, then save it to the chat.
+   * @param remote it was asked from a paired phone: the Taskmaster page stays on this computer
+   */
+  async run(id: string, events: EventSink, remote = false): Promise<void> {
     const job = this.#jobs.get(id);
     if (job === undefined || job.started) return events.event("error", { error: "no such stream" });
     job.started = true;
     // The browser went away: stop generating.
     const watch = setInterval(() => events.closed && job.abort.abort(), 200);
     try {
-      await this.#reply(this.#o.chats.get(job.chat), job.abort.signal, events);
+      await this.#reply(this.#o.chats.get(job.chat), job.abort.signal, events, remote);
     } catch (error) {
       if (!(error instanceof ModelUnavailableError || error instanceof ConfigError)) throw error;
       events.event("error", { error: error.message, profile: this.#choice(this.#o.chats.get(job.chat).model).profile.name });
@@ -203,7 +212,7 @@ export class Conversation {
     }
   }
 
-  async #reply(chat: Chat, signal: AbortSignal, events: EventSink): Promise<void> {
+  async #reply(chat: Chat, signal: AbortSignal, events: EventSink, remote = false): Promise<void> {
     if (chat.reminder !== undefined) await this.#o.guard?.(chat);
     const { profile, model } = this.#choiceOf(chat);
     const caps = await this.#o.probe.call({ ...profile, model });
@@ -212,11 +221,12 @@ export class Conversation {
     const reminder = chat.reminder !== undefined;
     const reading = reminder ? null : await this.#reading(last?.reads, caps);
     const assistant = toolOf(profile.baseUrl) === null || reminder ? null : await this.#assistantExtras(last?.reads, events);
-    const bench = reminder ? this.#reminderBench(chat, events) : await this.#workbench(profile, caps, reading, assistant, events);
+    const trusted = !remote && this.#o.desk !== undefined && this.#o.trusts?.(profile, model === "auto" ? caps.modelId : model) === true;
+    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(profile, caps, reading, assistant, trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events);
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
-    const messages = await this.#fit(chat, profile, caps, reminder ? { system: this.#reminderSystem(chat, profile, caps, tools !== null, events) } :
-      { reads: reading === null ? null : (last?.reads ?? null), more: this.#instructions(profile, last, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null) }, events);
+    const messages = await this.#fit(chat, profile, caps, reminder ? { system: this.#reminderSystem(chat, profile, caps, tools !== null, trusted, events) } :
+      { reads: reading === null ? null : (last?.reads ?? null), more: [...(trusted ? [renderPrompt("chat_taskmaster", { tools: tools !== null })] : []), ...this.#instructions(profile, last, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null)] }, events);
     const thinkingTime = new ThinkingTimer(this.#clock);
     let [text, thinking] = ["", ""];
     let filter: RequestFilter | null = null;
@@ -226,7 +236,7 @@ export class Conversation {
       events.event("text", { text: words });
     };
     const ask = async (off: ThinkingControl | null): Promise<StreamResult> => {
-      filter = inText ? new RequestFilter({ page: reminder }) : null;
+      filter = inText ? new RequestFilter({ page: reminder ? "only" : trusted ? "too" : null }) : null;
       const answer = await this.#o.stream.call({
         profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off, tools: tools?.definitions ?? null, toolChoice: tools !== null && !tools.more ? "none" : null,
         ...(assistant === null ? {} : { assistant }),
@@ -237,7 +247,7 @@ export class Conversation {
           events.event("thinking", { text: piece.text });
         },
       });
-      if (filter !== null) show((filter as RequestFilter).flush());
+      if (filter !== null) show((filter as RequestFilter).flush(answer.finish === "length"));
       return answer;
     };
     let off: ThinkingControl | null = null;
@@ -260,7 +270,7 @@ export class Conversation {
       const from = bench.steps.length;
       if (tools !== null && answer.calls.length > 0 && tools.more) await lookUp(tools, answer.calls, said, messages);
       else if (wanted.length > 0 && round < MAX_ASKS) {
-        const asked = wanted.map((w) => (w.kind === "page" ? `[asked for a change: ${JSON.stringify(w.ask)}]` : w.kind === "ask" ? `<ask model="${w.name}">${w.text}</ask>` : `<skill>${w.name}</skill>`)).join("\n");
+        const asked = wanted.map(writtenAs).join("\n");
         const answers = await bench.answer(wanted);
         messages.push({ role: "assistant", content: `${said}\n${asked}`.trim() }, { role: "user", content: answers });
       } else break;
@@ -274,6 +284,10 @@ export class Conversation {
         if (bench.steps.slice(from).every((s) => s.ok) || !bench.more) break;
         kept = said;
         text = "";
+      } else if (trusted && lookedOnly(bench.steps.slice(from))) {
+        // It had only looked at the page, or its change was not taken: what it said about that before is not true.
+        kept = said;
+        text = text.slice(0, before);
       } else if (text.length > before && !text.endsWith("\n\n")) show("\n\n");
     }
     if (text.trim() === "") text = kept;
@@ -293,13 +307,31 @@ export class Conversation {
 
   // A reminder's chat has one tool: asking the user for a change to the page. No projects, tool servers, skills or other
   // models, whatever is turned on for other chats.
-  #reminderBench(chat: Chat, events: EventSink): Workbench {
-    const { desk } = this.#o;
-    return new Workbench({ reading: null, mcp: [], helpers: [], skills: { store: null, on: [] }, events, page: desk === undefined ? undefined : (ask) => void desk.ask({ ...ask, from: `Reminder: ${chat.title}`.slice(0, 60) }) });
+  #reminderBench(chat: Chat, trusted: boolean, events: EventSink): Workbench {
+    const page = this.#o.desk === undefined ? undefined : { change: this.#changing(`Reminder: ${chat.title}`, trusted), trusted };
+    return new Workbench({ reading: null, mcp: [], helpers: [], skills: { store: null, on: [] }, events, page });
+  }
+
+  // A trusted model's request is carried out right away. It is left on the desk first, so it passes the same checks.
+  #changing(from: string, trusted: boolean): PageAccess["change"] {
+    const { desk, accept } = this.#o;
+    return (ask) => {
+      const id = desk!.ask({ ...ask, from: from.slice(0, 60) });
+      if (trusted) accept?.(id);
+      return trusted && accept !== undefined;
+    };
+  }
+
+  #pageOf(name: string, caps: Capabilities): PageAccess {
+    const room = Math.floor(caps.contextTokens * READ_SHARE * CHARS_PER_TOKEN);
+    return { trusted: true, change: this.#changing(name, true), read: () => {
+      const text = this.#o.desk?.text() ?? "";
+      return text.trim() === "" ? "(the page is empty)" : text.length > room ? `${text.slice(0, room)}\n(the rest of the page is too long for you)` : text;
+    } };
   }
 
   // The page as it is now. Of a page that is too long, the model gets the first part, and the user is told.
-  #reminderSystem(chat: Chat, profile: Profile, caps: Capabilities, tools: boolean, events: EventSink): string {
+  #reminderSystem(chat: Chat, profile: Profile, caps: Capabilities, tools: boolean, trusted: boolean, events: EventSink): string {
     const room = Math.max(0, Math.floor(Math.min(caps.contextTokens * PAGE_SHARE, caps.contextTokens - profile.maxOutputTokens - 2 * SUMMARY_TOKENS - 800) * CHARS_PER_TOKEN));
     const page = this.#o.desk?.text() ?? "";
     const cut = page.length > room;
@@ -309,20 +341,20 @@ export class Conversation {
       if (!chat.messages.slice(chat.messages.findLastIndex((m) => m.reminder !== undefined)).some((m) => m.content === text)) this.#o.chats.append(chat.id, { role: "note", content: text });
     }
     const now = new Date().toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
-    return renderPrompt("chat_reminder", { title: chat.title, now, tools, cut, page: fence(page.trim() === "" ? "(the page is empty)" : page.slice(0, room)) });
+    return renderPrompt("chat_reminder", { title: chat.title, now, tools, trusted, cut, page: fence(page.trim() === "" ? "(the page is empty)" : page.slice(0, room)) });
   }
 
-  // What the user turned on for every reply: tool servers, skills, and other models to ask.
-  async #workbench(profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, events: EventSink): Promise<Workbench> {
+  // What the user turned on for every reply: tool servers, skills, other models to ask, and the page for a trusted model.
+  async #workbench(profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, page: PageAccess | undefined, events: EventSink): Promise<Workbench> {
     const { config, skills } = this.#o;
     const servers = caps.toolCalls === "native" ? [...config.mcp.values()].filter((s) => s.on && s.url !== null) : [];
     const mcp = (await Promise.all(servers.map((s) => this.#mcpTools(s.name, events)))).flatMap((m) => m ?? []);
     const helpers = config.helpers.filter((name) => name !== profile.name).flatMap((name): Helper[] => {
       const other = config.profiles.get(name);
-      return other === undefined ? [] : [{ name, ask: (question) => this.#askHelper(other, question, assistant?.readFrom ?? null) }];
+      return other === undefined ? [] : [{ name, trusted: this.#o.trusts?.(other, other.model) === true, ask: (question) => this.#askHelper(other, question, assistant?.readFrom ?? null) }];
     });
     const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
-    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events });
+    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page });
   }
 
   async #mcpTools(name: string, events: EventSink): Promise<{ client: McpClient; tools: Awaited<ReturnType<McpClient["tools"]>> } | null> {
@@ -475,6 +507,11 @@ export class Conversation {
     return { profile: fallback, model: want?.model || fallback.model };
   }
 }
+
+const lookedOnly = (steps: readonly ReadStep[]): boolean => steps.length > 0 && steps.every((s) => s.tool === "page-read" || (s.tool === "page" && !s.ok));
+
+/** What the page says about who changed it. */
+const nameOf = (model: string, caps: Capabilities): string => (model === "auto" ? caps.modelId : model).split("/").at(-1) ?? model;
 
 /** How long a reply thought: from its first thinking piece to its first answer piece, or its last thinking piece. */
 export class ThinkingTimer {

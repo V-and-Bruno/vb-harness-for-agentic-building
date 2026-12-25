@@ -18,6 +18,7 @@ import { McpClient } from "../mcp.ts";
 import { AnyStream, Gateway } from "../model/gateway.ts";
 import { Http, type HttpLike } from "../model/http.ts";
 import { placeOf } from "../model/place.ts";
+import type { Profile } from "../model/profiles.ts";
 import { Probe, describeCapabilities } from "../model/probe.ts";
 import { ENV_NAME } from "../model/profiles.ts";
 import { Stream } from "../model/stream.ts";
@@ -39,6 +40,7 @@ import { isProtected } from "../repo/paths.ts";
 import { topLevel } from "../repo/worktree.ts";
 import { Skills, skillStates } from "../skills.ts";
 import { Notepad, NotepadDesk } from "../taskmaster.ts";
+import { TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
@@ -100,6 +102,7 @@ export class App {
   readonly #skills: Skills;
   readonly #progress: ProgressBook;
   readonly #notepad: Notepad;
+  readonly #trust: TrustList;
   /** the user's reminders; they come once start() was called */
   readonly reminding: Reminding;
   readonly #builds: Builds;
@@ -125,8 +128,8 @@ export class App {
     ["POST", /^\/api\/chats$/, (r) => jsonReply(this.#chats.create(this.#modelChoice(bodyOf(r)["model"])))],
     ["GET", /^\/api\/chats\/([\w-]+)$/, (_, [id]) => jsonReply(this.#chats.get(id))],
     ["POST", /^\/api\/chats\/([\w-]+)\/(rename|delete|model|send|compact|clear)$/, (r, [id = "", action]) => this.#chatAction(id, action, bodyOf(r))],
-    ["GET", /^\/api\/streams\/([0-9a-f]{16})$/, (_, [id = ""]) => streamReply(async (events) =>
-      this.#loaded === null ? events.event("error", { error: "no model is set up" }) : this.#loaded.conversation.run(id, events))],
+    ["GET", /^\/api\/streams\/([0-9a-f]{16})$/, (r, [id = ""]) => streamReply(async (events) =>
+      this.#loaded === null ? events.event("error", { error: "no model is set up" }) : this.#loaded.conversation.run(id, events, r.remote))],
     ["POST", /^\/api\/streams\/([0-9a-f]{16})\/stop$/, (_, [id = ""]) => jsonReply({ stopped: this.#loaded?.conversation.stop(id) ?? false })],
 
     ["POST", /^\/api\/suggest$/, async (r) => jsonReply({ text: await this.#suggest(bodyOf(r)) })],
@@ -167,12 +170,21 @@ export class App {
     ["GET", /^\/api\/connections$/, () => jsonReply(this.#connections())],
     ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
     ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
-    ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
+    ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), changes: this.#notepad.changes(), trusted: this.#trust.list(this.#loaded?.config.profiles ?? new Map()), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
     ["POST", /^\/api\/taskmaster$/, (r) => jsonReply({ version: this.#notepad.save(bodyOf(r)["text"], bodyOf(r)["version"]) })],
     ["POST", /^\/api\/taskmaster\/([0-9a-f]{12})\/(approve|decline)$/, (r, [id = "", answer]) => {
       this.#notepad.answer(id, answer === "approve", String(bodyOf(r)["seen"] ?? ""));
       return jsonReply({ ok: true });
     }],
+    ["POST", /^\/api\/taskmaster\/([0-9a-f]{12})\/undo$/, (_, [id = ""]) => {
+      this.#notepad.undo(id);
+      return jsonReply({ ok: true });
+    }],
+    ["POST", /^\/api\/taskmaster\/seen$/, (r) => {
+      this.#notepad.putAway(parse.array(bodyOf(r)["ids"], "ids"));
+      return jsonReply({ ok: true });
+    }],
+    ["POST", /^\/api\/taskmaster\/trust$/, (r) => jsonReply(this.#setTrust(bodyOf(r)))],
     ["GET", /^\/api\/reminders$/, () => jsonReply(this.reminding.view())],
     ["POST", /^\/api\/reminders$/, (r) => {
       const data = bodyOf(r);
@@ -207,6 +219,7 @@ export class App {
     this.#skills = new Skills(this.#home, options.env);
     this.#progress = new ProgressBook(this.#home);
     this.#notepad = new Notepad(this.#home);
+    this.#trust = new TrustList(this.#home);
     this.#chats = new Chats(join(this.#home, "chats"));
     const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
     this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });
@@ -306,9 +319,24 @@ export class App {
     const { config, conversation } = this.#loaded ?? {};
     return (await conversation?.models() ?? []).map((m) => {
       const profile = config!.profiles.get(m.profile)!;
-      const tool = toolOf(profile.baseUrl);
-      return { ...m, place: placeOf(profile, m.model), reminds: m.model !== "auto" && (tool === null || this.#assistants.get(tool).onlyAnswers) };
+      return { ...m, place: placeOf(profile, m.model), reminds: m.model !== "auto" && this.#onlyAnswers(profile) };
     });
+  }
+
+  // An assistant that can run commands by itself gets neither a reminder nor the page.
+  #onlyAnswers(profile: Profile): boolean {
+    const tool = toolOf(profile.baseUrl);
+    return tool === null || this.#assistants.get(tool).onlyAnswers;
+  }
+
+  // The user ticked a provider or one of its models, or took the tick away.
+  #setTrust(data: Json): Json {
+    const profile = this.#ready().config.profiles.get(String(data["profile"]));
+    const model = data["model"] == null ? null : String(data["model"]);
+    if (profile === undefined || (model !== null && (!MODEL_ID.test(model) || model === "auto"))) throw new ParseError("choose a configured model");
+    if (!this.#onlyAnswers(profile)) throw new ParseError("this assistant cannot be trusted with the page: it could run commands by itself");
+    this.#trust.set(profile, model, data["on"] === true, data["online"] === true);
+    return { trusted: this.#trust.list(this.#ready().config.profiles) };
   }
 
   #remind(id: string, action: string | undefined): Json {
@@ -769,7 +797,7 @@ export class App {
     const config = loadConfig(this.#file, env);
     const probe = new Probe({ http: this.#http, cacheDir: join(this.#home, ".cache"), env });
     const projects = new Projects({ home: this.#home, configPath: this.#file, config, env });
-    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), guard: (chat) => this.reminding.guard(chat), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
+    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), guard: (chat) => this.reminding.guard(chat), trusts: (profile, model) => this.#onlyAnswers(profile) && this.#trust.has(profile, model), accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
       const { path } = projects.find(name);
       const git = new Git({ env: gateEnv(env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
       const root = realpath(path);

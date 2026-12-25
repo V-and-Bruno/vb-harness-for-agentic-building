@@ -475,6 +475,34 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .ask > .pad { max-height: 300px; margin-top: 6px; padding: 5px 10px; overflow: auto; border-radius: 6px; background: color-mix(in srgb, var(--success) 10%, transparent); }
 .ask > .pad.out { background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .ask .link::after { content: " (" attr(data-url) ")"; }
+.done { padding: 0 6px 0 16px; }
+.done > summary { display: flex; align-items: center; gap: 10px; min-height: 42px; cursor: pointer; }
+.done > summary > .icon { color: var(--success); transform: none !important; }
+.done > .ask { margin: 0 10px 0 0; }
+.trust { display: grid; gap: 8px; max-height: min(52vh, 460px); overflow: auto; }
+.provider { padding: 4px 14px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--raised); }
+.provider[data-on="true"] { border-color: var(--accent); }
+.provider small { display: block; color: var(--faint); font-size: 12.5px; }
+.provider > .tick { min-height: 52px; }
+.provider details { padding: 0 0 8px 30px; }
+.provider summary { width: fit-content; color: var(--faint); font-size: 13px; }
+.tick { display: flex; align-items: center; gap: 12px; min-height: 34px; min-width: 0; cursor: pointer; }
+.tick > .icon { flex: none; color: var(--faint); }
+.tick input, .task input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.tick input, .task input[type="checkbox"] { position: relative; border: 1.5px solid var(--faint); border-radius: 4px; appearance: none; }
+.tick input:hover, .task input[type="checkbox"]:hover { border-color: var(--accent); }
+.tick input:checked, .task input[type="checkbox"]:checked { border-color: var(--success); background: var(--success); }
+.tick input:checked::after, .task input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 4.5px; top: 1px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(42deg); }
+.today-tasks { width: calc(100% - 20px); margin-top: 8px; padding: 4px 6px 6px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
+.tasks-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 8px 0 10px; border: 0; border-radius: 7px; background: none; text-align: left; }
+.tasks-head:hover, .task:hover { background: var(--hover); }
+.tasks-head > .icon { flex: none; color: var(--faint); }
+.tasks-head .next { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.tasks-head .count { padding: 1px 8px; }
+.task { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 7px; }
+.task button, .task.add input { flex: 1; min-width: 0; min-height: 32px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 14px; text-align: left; }
+.task.add .icon { flex: none; width: 18px; color: var(--faint); }
+.task.add input::placeholder { color: var(--faint); }
 .reminders { display: grid; gap: 6px; }
 .reminders:empty { display: none; }
 .reminder { display: flex; align-items: center; gap: 4px; padding-right: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }

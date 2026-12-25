@@ -2,6 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { el } from "./dom.js";
+import { movedLine } from "./merge.js";
 
 // A small editor that shows a page as it looks and keeps it as Markdown. Every line of the text is one element, and what
 // it is (heading, ticket, bullet) is data on that element, so text and page always match line by line. Text goes in as
@@ -166,6 +167,7 @@ export function pad({ label, placeholder, onchange }) {
 
   function set(text) {
     const spot = document.activeElement === node ? caret() : null;
+    if (spot) spot.line = movedLine(get(), text, spot.line);
     node.replaceChildren(...(text === "" ? ["- [ ] "] : text.split("\n")).map(lineOf));
     steps = [{ text: markdownOf(lines()), caret: { line: 0, offset: 0 } }];
     at = 0;

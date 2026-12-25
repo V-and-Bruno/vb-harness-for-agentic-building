@@ -24,6 +24,17 @@ export interface Helper {
   /** the profile's name, which a model uses to ask it */
   name: string;
   ask(question: string): Promise<string>;
+  /** whether the user lets this one see the Taskmaster page */
+  trusted: boolean;
+}
+
+export interface PageAccess {
+  /** leaves a request to change the page. @returns true when it was carried out at once, because the user trusts this model */
+  change(ask: Json): boolean;
+  /** missing when the model has the page already */
+  read?: () => string;
+  /** what the model is told about its changes */
+  trusted: boolean;
 }
 
 export interface WorkbenchOptions {
@@ -32,8 +43,8 @@ export interface WorkbenchOptions {
   helpers: readonly Helper[];
   skills: { store: Skills | null; on: readonly Skill[] };
   events: EventSink;
-  /** leaves a request to change the Taskmaster page, for the user to answer; only reminders have it */
-  page?: ((ask: Json) => void) | undefined;
+  /** the Taskmaster page, for reminders and for models the user trusts */
+  page?: PageAccess | undefined;
 }
 
 /**
@@ -47,6 +58,7 @@ export class Workbench {
   readonly #o: WorkbenchOptions;
   #asks = 0;
   #pageAsks = 0;
+  #sawPage = false;
   #mcpCalls = 0;
 
   constructor(options: WorkbenchOptions) {
@@ -55,9 +67,10 @@ export class Workbench {
     const tool = (name: string, description: string, properties: Json): ToolDefinition => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required: Object.keys(properties) } } });
     this.definitions = [
       ...(reading?.definitions ?? []),
-      ...(page === undefined ? [] : [tool("ask_page_change", "Ask the user to allow one change to their Taskmaster page. Nothing changes until they approve it.", {
-        action: { type: "string", enum: ["add", "change", "remove"] }, old: { type: "string", description: "change, remove: the exact text on the page, there only once. add: empty" },
-        text: { type: "string", description: "add, change: the text to write. remove: empty" }, under: { type: "string", description: "add: the heading to add it under, or empty for the end" }, why: { type: "string" } })]),
+      ...(page === undefined ? [] : [tool("ask_page_change", page.trusted ? "Make one change to the user's Taskmaster page." : "Ask the user to allow one change to their Taskmaster page. Nothing changes until they approve it.", {
+        action: { type: "string", enum: ["done", "add", "change", "remove"], description: "done: tick off a task" }, old: { type: "string", description: "done: the words of the task. change, remove: the exact text on the page, there only once. add: empty" },
+        text: { type: "string", description: "add, change: the text to write. done, remove: empty" }, under: { type: "string", description: "add: the heading to add it under, or empty for the end" }, why: { type: "string" } })]),
+      ...(page?.read === undefined ? [] : [tool("read_taskmaster", "Read the user's Taskmaster page: their tasks and notes, as they are now.", {})]),
       ...(helpers.length === 0 ? [] : [tool("ask_model", "Ask another model for help with one part of the work. It does not see this conversation: put everything it needs in the question.",
         { model: { type: "string", enum: helpers.map((h) => h.name) }, question: { type: "string" } })]),
       ...(skills.on.length === 0 ? [] : [tool("use_skill", "Read the instructions of a skill the user turned on.", { name: { type: "string", enum: skills.on.map((s) => s.name) } })]),
@@ -84,7 +97,7 @@ export class Workbench {
 
   /** The same for requests a model wrote in its text. @returns one message with every result */
   async answer(requests: readonly TextRequest[]): Promise<string> {
-    const parts = await Promise.all(requests.map(async (r) => (r.kind === "page" ? this.#askPage(r.ask) : r.kind === "ask" ? `Answer of ${r.name}:\n${await this.#ask(r.name, r.text)}` : this.#skill(r.name))));
+    const parts = await Promise.all(requests.map(async (r) => (r.kind === "page" ? this.#askPage(r.ask) : r.kind === "page-read" ? this.#readPage() : r.kind === "ask" ? `Answer of ${r.name}:\n${await this.#ask(r.name, r.text)}` : this.#skill(r.name))));
     return `${parts.join("\n\n")}\n\nGo on with your reply to the user. Do not repeat what you already wrote.`;
   }
 
@@ -92,6 +105,7 @@ export class Workbench {
     const helper = this.#o.helpers.find((h) => h.name === name);
     if (helper === undefined) return fence(`error: there is no model ${JSON.stringify(name.slice(0, 40))} to ask; there are ${this.#o.helpers.map((h) => h.name).join(", ") || "none"}`);
     if (question.trim() === "") return fence("error: write the question");
+    if (this.#sawPage && !helper.trusted) return fence("error: you have read the user's private page in this reply, so you cannot ask a model that the user did not trust with it");
     if (this.#asks >= MAX_ASKS) return fence("error: no more questions to other models in this reply; go on with what you have");
     const id = this.#asks;
     this.#asks += 1;
@@ -115,6 +129,7 @@ export class Workbench {
     const args = argsOf(raw);
     if (name === "ask_model") return fence("error: the arguments must be one JSON object");
     if (name === "ask_page_change" && this.#o.page !== undefined) return args === null ? fence("error: the arguments must be one JSON object") : this.#askPage(args);
+    if (name === "read_taskmaster" && this.#o.page?.read !== undefined) return this.#readPage();
     if (name === "use_skill" && this.#o.skills.on.length > 0) return this.#skill(String(args?.["name"] ?? ""));
     for (const { client, tools } of this.#o.mcp) {
       const tool = tools.find((t) => mcpName(client.server.name, t.name) === name);
@@ -131,6 +146,7 @@ export class Workbench {
   async #mcp(client: McpClient, tool: string, args: Json | null): Promise<string> {
     const step = { tool: "mcp", target: `${client.server.name}: ${tool}` };
     if (args === null) return this.#step({ ...step, ok: false }, "error: the arguments must be one JSON object");
+    if (this.#sawPage) return this.#step({ ...step, ok: false }, "error: you have read the user's private page in this reply, so nothing may go to a tool server");
     if (this.#mcpCalls >= MAX_MCP_CALLS) return this.#step({ ...step, ok: false }, "error: no more calls to tool servers in this reply");
     this.#mcpCalls += 1;
     try {
@@ -145,14 +161,23 @@ export class Workbench {
   #askPage(ask: Json): string {
     const target = String(ask["text"] || ask["old"] || "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (this.#pageAsks >= MAX_PAGE_ASKS) return this.#step({ tool: "page", target, ok: false }, "error: no more requests in this reply");
+    // What the model believes is on the page may be old or made up, so it sees the page before it changes it.
+    if (this.#o.page?.read !== undefined && !this.#sawPage) return `${this.#readPage()}\n\nThe page has NOT changed yet. Above is the page as it is now. Send your change again, with old text copied exactly from it, and say nothing about it before that.`;
     this.#pageAsks += 1;
     try {
-      this.#o.page?.(ask);
-      return this.#step({ tool: "page", target, ok: true }, "The request waits for the user's approval. The page has not changed.");
+      const done = this.#o.page?.change(ask) === true;
+      return done ? this.#step({ tool: "page-changed", target, ok: true }, "Done: the page has this change now.") : this.#step({ tool: "page", target, ok: true }, "The request waits for the user's approval. The page has not changed.");
     } catch (error) {
       if (!(error instanceof ParseError)) throw error;
       return this.#step({ tool: "page", target, ok: false }, `error: ${error.message}`);
     }
+  }
+
+  #readPage(): string {
+    if (this.#pageAsks >= MAX_PAGE_ASKS) return this.#step({ tool: "page-read", target: "", ok: false }, "error: no more reading in this reply");
+    this.#pageAsks += 1;
+    this.#sawPage = true;
+    return this.#step({ tool: "page-read", target: "Taskmaster", ok: true }, this.#o.page?.read?.() ?? "");
   }
 
   #skill(name: string): string {
