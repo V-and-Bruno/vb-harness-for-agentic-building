@@ -453,12 +453,16 @@ test("agent mode: Settings switches it, and a note reaches a run", withChat({}, 
 }));
 
 test("Check setup runs the doctor", async () => {
-  await withDir((tmp) => withUi(tmp, {}, async ({ get }) => {
+  await withDir((tmp) => withUi(tmp, {}, async ({ app, get }) => {
     const { ready, checks } = (await get("/api/doctor")).json;
     assert.deepEqual([ready, checks.map((c: any) => c.area)], [false, ["node", "git", "config"]]);
     const state = (await get("/api/state")).json;
     assert.match(state.version, /^\d+\.\d+\.\d+/);
     assert.equal(typeof state.runtime?.node, "string");
+    assert.equal(typeof state.configPath, "string");
+    const lanState = JSON.parse(String((await app.call({ method: "GET", path: "/api/state", query: {}, headers: {}, body: "", remote: true })).body));
+    assert.equal(lanState.runtime, undefined);
+    assert.equal(lanState.configPath, undefined);
   }));
   await withChat({}, async ({ get }) => {
     const { ready, checks } = (await get("/api/doctor")).json;
