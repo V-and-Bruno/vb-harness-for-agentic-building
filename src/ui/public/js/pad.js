@@ -182,7 +182,21 @@ export function pad({ label, placeholder, onchange }) {
     touch();
   }
   function toggleDone(line) {
-    setKind(line, "check", { done: line.dataset.done !== "" });
+    const done = line.dataset.done !== "";
+    setKind(line, "check", { done });
+    if (done) {
+      line.classList.add("just-done");
+      const finish = () => {
+        line.classList.remove("just-done");
+        if (!line.isConnected || line.dataset.done !== "") return;
+        // Move the completed task to the bottom of its consecutive checklist block.
+        let tail = line;
+        while (tail.nextElementSibling?.dataset?.kind === "check") tail = tail.nextElementSibling;
+        if (tail !== line) tail.after(line);
+        touch();
+      };
+      setTimeout(finish, 380);
+    }
     touch();
   }
 

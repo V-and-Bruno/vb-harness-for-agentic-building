@@ -466,11 +466,16 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .line[data-kind="h3"] { margin-top: 0.7em; font-size: 1.1em; font-weight: 700; }
 .line:first-child { margin-top: 0; }
 .line:is([data-kind="check"], [data-kind="bullet"], [data-kind="number"]) { padding: 2px 0 2px 32px; }
-.line[data-kind="check"]::before { content: ""; position: absolute; left: 3px; top: calc(0.8em - 7px); width: 14px; height: 14px; border: 1.5px solid var(--faint); border-radius: 4px; cursor: pointer; }
-.line[data-kind="check"]:hover::before { border-color: var(--accent); }
-.line[data-done] { color: var(--faint); text-decoration: line-through; }
-.line[data-done]::before { border-color: var(--success); background: var(--success); }
-.line[data-done]::after { content: ""; position: absolute; left: 9px; top: calc(0.8em - 4px); width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(42deg); pointer-events: none; }
+.line[data-kind="check"]::before { content: ""; position: absolute; left: 2px; top: calc(0.8em - 8px); width: 17px; height: 17px; border: 1.5px solid transparent; border-radius: 5px; background: linear-gradient(var(--bg), var(--bg)) padding-box, linear-gradient(125deg, var(--accent), var(--at-work), var(--success), var(--accent)) border-box; background-size: 100% 100%, 260% 260%; animation: task-shine 4.5s linear infinite; cursor: pointer; transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.25s ease, background 0.2s ease; }
+.line[data-kind="check"]:hover::before { transform: scale(1.08); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+.line[data-done] { color: var(--faint); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--faint) 75%, transparent); transition: color 0.3s ease; }
+.line[data-done]::before { border-color: transparent; background: var(--blend) border-box; background-size: 200% 200%; animation: tick-pop 0.38s cubic-bezier(0.22, 1.4, 0.36, 1) forwards; }
+.line[data-done]::after { content: ""; position: absolute; left: 7.5px; top: calc(0.8em - 5px); width: 5.5px; height: 9.5px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(42deg) scale(1); pointer-events: none; animation: tick-draw 0.26s cubic-bezier(0.22, 1.35, 0.36, 1) both; }
+.line.just-done { text-decoration: none; background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 32px 54%; background-size: 0% 1.5px; animation: strike-sweep 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+@keyframes task-shine { 0% { background-position: 0 0, 0% 50%; } 50% { background-position: 0 0, 100% 50%; } 100% { background-position: 0 0, 0% 50%; } }
+@keyframes tick-pop { 0% { transform: scale(0.85); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); } 45% { transform: scale(1.22); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 0%, transparent); } 100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; } }
+@keyframes tick-draw { 0% { opacity: 0; transform: rotate(42deg) scale(0.3); } 100% { opacity: 1; transform: rotate(42deg) scale(1); } }
+@keyframes strike-sweep { from { background-size: 0% 1.5px; } to { background-size: calc(100% - 32px) 1.5px; } }
 .line[data-kind="bullet"]::before { content: ""; position: absolute; left: 9px; top: calc(0.8em); width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .line[data-kind="number"]::before { content: attr(data-no) "."; position: absolute; left: 0; width: 24px; color: var(--faint); text-align: right; font-variant-numeric: tabular-nums; }
 .pad code { padding: 1px 5px; border-radius: 4px; background: var(--hover); font: 0.9em var(--mono); }
@@ -496,18 +501,20 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .provider summary { width: fit-content; color: var(--faint); font-size: 13px; }
 .tick { display: flex; align-items: center; gap: 12px; min-height: 34px; min-width: 0; cursor: pointer; }
 .tick > .icon { flex: none; color: var(--faint); }
-.tick input, .task input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer; }
-.tick input, .task input[type="checkbox"] { position: relative; border: 1.5px solid var(--faint); border-radius: 4px; appearance: none; }
-.tick input:hover, .task input[type="checkbox"]:hover { border-color: var(--accent); }
-.tick input:checked, .task input[type="checkbox"]:checked { border-color: var(--success); background: var(--success); }
-.tick input:checked::after, .task input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 4.5px; top: 1px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(42deg); }
-.today-tasks { width: calc(100% - 20px); margin-top: 8px; padding: 4px 6px 6px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
+.tick input, .task input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer; position: relative; border: 1.5px solid transparent; border-radius: 5px; appearance: none; background: linear-gradient(var(--surface), var(--surface)) padding-box, linear-gradient(125deg, var(--accent), var(--at-work), var(--success), var(--accent)) border-box; background-size: 100% 100%, 260% 260%; animation: task-shine 4.5s linear infinite; transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.25s ease; }
+.tick input:hover, .task input[type="checkbox"]:hover { transform: scale(1.08); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+.tick input:checked, .task input[type="checkbox"]:checked { border-color: transparent; background: var(--blend) border-box; animation: tick-pop 0.38s cubic-bezier(0.22, 1.4, 0.36, 1) forwards; }
+.tick input:checked::after, .task input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 5px; top: 1.5px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(42deg); animation: tick-draw 0.26s cubic-bezier(0.22, 1.35, 0.36, 1) both; }
+.today-tasks { width: calc(100% - 20px); max-width: 100%; overflow: hidden; margin-top: 8px; padding: 4px 6px 6px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
 .tasks-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 8px 0 10px; border: 0; border-radius: 7px; background: none; text-align: left; }
 .tasks-head:hover, .task:hover { background: var(--hover); }
 .tasks-head > .icon { flex: none; color: var(--faint); }
 .tasks-head .next { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .tasks-head .count { padding: 1px 8px; }
-.task { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 7px; }
+.task { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 34px; padding: 0 10px; border-radius: 7px; transition: opacity 0.28s ease, transform 0.28s ease; }
+.task.completing { opacity: 0.45; transform: translateY(4px); }
+.task.completing button { color: var(--faint); background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 52%; background-size: 0% 1.5px; animation: home-strike 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+@keyframes home-strike { from { background-size: 0% 1.5px; } to { background-size: 100% 1.5px; } }
 .task button, .task.add input { flex: 1; min-width: 0; min-height: 32px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 14px; text-align: left; }
 .task.add .icon { flex: none; width: 18px; color: var(--faint); }
 .task.add input::placeholder { color: var(--faint); }
@@ -607,7 +614,7 @@ dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding
   *, ::before, ::after { transition: none !important; }
   .alive { animation: none; color: var(--faint); background: none; }
   .spin { animation-duration: 4s; }
-  dialog[open], .menu, .landing, .landing .stamp, .got, .reached, .level-up > * { animation: none; }
+  dialog[open], .menu, .landing, .landing .stamp, .got, .reached, .level-up > *, .line[data-kind="check"]::before, .line[data-done]::before, .line[data-done]::after, .line.just-done, .tick input, .task input[type="checkbox"], .task input[type="checkbox"]:checked::after, .task.completing button { animation: none; }
   .level-up > i { transform: none; }
 }
 
