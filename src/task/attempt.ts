@@ -222,9 +222,16 @@ export class Attempt {
   /** Remember the last commit: a framework's own tool may save its work with git, and that is a change of the task too. */
   async started(): Promise<void> { this.#startedAt = await this.ctx.worktree.head(); }
 
+  /** @returns the current commit when a framework's own tool committed past the task's starting point, or null */
+  async movedHead(): Promise<string | null> {
+    if (this.#startedAt === null) return null;
+    const head = await this.ctx.worktree.head();
+    return head === this.#startedAt ? null : head;
+  }
+
   /** @returns whether the worktree differs from the last commit, apart from seeded files left as they were */
   async hasChanges(): Promise<boolean> {
-    if (this.#startedAt !== null && (await this.ctx.worktree.head()) !== this.#startedAt) return true;
+    if ((await this.movedHead()) !== null) return true;
     return (await this.ctx.worktree.changedFiles()).some((rel) => {
       const seeded = this.#seeded.get(normalizedOrNull(rel) ?? rel);
       return seeded === undefined || this.read(rel)?.equals(seeded) !== true;

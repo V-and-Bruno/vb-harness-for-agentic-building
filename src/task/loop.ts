@@ -113,7 +113,7 @@ export class TaskLoop {
     a.save("committing");
     a.emit("task.commit", "stage_started");
     const { worktree, config } = this.#ctx;
-    if (!(await worktree.isDirty())) return this.#finish(a, null);
+    if (!(await worktree.isDirty())) return this.#finish(a, await a.movedHead());
     return this.#finish(a, await worktree.commit(buildCommitMessage({ task: a.task, template: config.commitTrailer, gates: passed(a),
       model: profileFor(config, "implementer").model, version: VERSION })));
   }

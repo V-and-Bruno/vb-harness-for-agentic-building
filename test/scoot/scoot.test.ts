@@ -17,6 +17,7 @@ import { ScootTools } from "../../src/scoot/tools.ts";
 import { isScoot, withScoot } from "../../src/scoot/stack.ts";
 import { readEvents } from "../../src/state/events.ts";
 import { SCOOT_SITE } from "../support/fake-scoot.ts";
+import { renderStatus } from "../../src/report/status.ts";
 import { git, parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
 import { finish, lastOf, pipelineFor, runConfig, storeOf, systemOf, toolReply, withFixture } from "../support/run-fixture.ts";
 
@@ -177,3 +178,26 @@ test("a question nobody answers is never answered with a guess", () => withFixtu
   assert.match(JSON.stringify(f.llm.chats[1]), /Do not make the answer up/);
   assert.ok(runConfig(f.llm.baseUrl).mode === "pipeline", "other projects keep their mode");
 }));
+
+test("a VB Scoot build that commits its own work records and reports that commit instead of no changes", () => {
+  const committingCli = SCOOT_SITE["node_modules/vb-scoot/dist/cli.js"]!
+    .replace('import * as fs from "node:fs";', 'import { execFileSync } from "node:child_process";\nimport * as fs from "node:fs";')
+    .replace('fs.writeFileSync("vbs.json", JSON.stringify({ ...site, answers: [...answers, text] })); console.log("Saved.");',
+      'fs.writeFileSync("vbs.json", JSON.stringify({ ...site, answers: [...answers, text] })); execFileSync("git", ["add", "vbs.json"]); execFileSync("git", ["commit", "--no-verify", "--no-gpg-sign", "-m", "scoot: save answer"]); console.log("Saved.");');
+  return withFixture({ files: { ...SCOOT_SITE, "node_modules/vb-scoot/dist/cli.js": committingCli }, chat: (() => {
+    const steps = [toolReply("scoot_answer", { answer: "one" }), toolReply("scoot_answer", { answer: "two" }), finish("The site is ready.")];
+    return () => steps.shift()!;
+  })() }, async (f) => {
+    const r = await pipelineFor(f).start({ repo: f.repo, request: "A page", runId: "r-scoot-commit" });
+    assert.deepEqual([r.status, r.exitCode, r.error], ["done", 0, null]);
+    const store = storeOf(f, "r-scoot-commit");
+    const run = store.readRun();
+    const head = (await git(String(run["worktree"]), f.env, "rev-parse", "HEAD")).trim();
+    assert.notEqual(head, run["baseSha"]);
+    assert.equal(r.outcome?.tasks[0]?.commit, head);
+    assert.equal(store.readTaskState("T1")?.["commit"], head);
+    const done = readEvents(store.eventsPath).find((e) => e.stage === "task.commit" && e.kind === "done");
+    assert.equal(done?.detail, head.slice(0, 12));
+    assert.match(renderStatus(store), new RegExp(`committed ${head.slice(0, 7)}`));
+  });
+});
