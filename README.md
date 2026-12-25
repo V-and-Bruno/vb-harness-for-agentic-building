@@ -1,11 +1,11 @@
 # VB Harness
 
-**Say what you want. An AI model builds it in small parts, and your project's own checks decide what is kept.**
+**Say what you want. An AI model builds it in small pieces, and your project's own checks decide what is kept.**
 
 VB Harness is a free desktop app. It works with a model on your own computer, or with a Claude, GPT, Gemini or OpenCode
 plan you already have.
 
-[![Video: one click on Start, one sentence typed, the app builds a bakery page in checked parts, shows the changed lines and previews the page (sample data)](docs/media/intro-preview.webp)](docs/media/intro.mp4)
+[![Video: one click on Start, one sentence typed, the app builds a bakery page in checked pieces, shows the changed lines and previews the page (sample data)](docs/media/intro-preview.webp)](docs/media/intro.mp4)
 
 **Start here:** [download VB Harness](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/archive/refs/heads/main.zip),
 unzip it and double-click **Start VB Harness**. It asks before it installs anything that is missing, then opens the app.
@@ -145,11 +145,11 @@ build would not start, each with what to do, without changing anything or asking
 
 ## How it works
 
-![How a run works: you ask, the AI plans small parts, then builds one part at a time while your tests check it. A part that fails is tried again. At the end you decide whether to keep it.](docs/media/how-it-works.svg)
+![How a run works: you ask, the AI plans small pieces, then builds one piece at a time while your tests check it. A piece that fails is tried again. At the end you decide whether to keep it.](docs/media/how-it-works.svg)
 
 ### What keeps your project safe
 
-![The AI proposes, code decides. The plan is checked first. Only exact edits are accepted. Your own checks decide when a part is done. A bug needs proof: a failing test. All checks run again at the end. Your project stays as it is until you say yes.](docs/media/what-keeps-you-safe.svg)
+![The AI proposes, code decides. The plan is checked first. Only exact edits are accepted. Your own checks decide when a piece is done. A bug needs proof: a failing test. All checks run again at the end. Your project stays as it is until you say yes.](docs/media/what-keeps-you-safe.svg)
 
 The [safety model](#safety-model) has every rule behind this.
 
@@ -299,7 +299,7 @@ everything stays on your computer.
 Say what you want with the text box on **Build**. Without a project, the app makes a plain HTML one, named after what you
 asked for; to work on code you have, pick or add a project first. The card in the chat then says, in plain
 words, what is happening ("Writing code", "Running your checks", "Fixing what the checks found") and ticks off each
-part as it is done. If something needs your answer, the card asks it.
+piece as it is done. If something needs your answer, the card asks it.
 
 **Details** on the card holds the rest: which checks ran, how many answers were rejected and why, and, in agent mode,
 what the agent did, with a box to send it a note. Catching bad output is the harness doing its job; none of it
@@ -307,11 +307,11 @@ reaches your code.
 
 A stopped or failed build says why in one sentence, keeps what was finished, and offers **Continue** or **Try again**.
 
-![A finished build: three parts ticked off with their points, the VBH stamp and the Review changes button](docs/media/app-build.png)
+![A finished build: three pieces ticked off with their points, the VBH stamp and the Review changes button](docs/media/app-build.png)
 
 ### 4. Look at the changes, and edit them
 
-**A build whose every part passed the checks gets the VBH stamp.** Click it to copy or save the build as a picture. The
+**A build whose every piece passed the checks gets the VBH stamp.** Click it to copy or save the build as a picture. The
 picture shows numbers only, unless you choose to add what you asked for.
 
 **Review changes** opens the panel on the right. The bar at its top says whether the result passed its checks, with the
@@ -324,7 +324,7 @@ button for the next step:
 - **Run checks** runs your project's checks again, over everything, including what you edited.
 - **Summary** is the [report](#understanding-a-run).
 
-![A finished build: the parts ticked off and the VBH stamp in the chat, and beside it every changed line](docs/media/app-changes.png)
+![A finished build: the pieces ticked off and the VBH stamp in the chat, and beside it every changed line](docs/media/app-changes.png)
 
 All of this happens in the build's separate copy. Your project has none of it until you add it: **Keep changes**
 shows the one command that does (`git merge harness/RUN_ID`), ready to copy. The harness never merges for you. If you
@@ -470,7 +470,7 @@ that runs on this computer makes them. What you have typed but not sent is never
 
 ## Points, levels and milestones
 
-A part that passes your project's own checks earns 100 points, and 50 more when it passed at the first try. A build with
+A piece that passes your project's own checks earns 100 points, and 50 more when it passed at the first try. A build with
 nothing left out earns 200, and reaching your daily goal 100. Points add up to levels. **Settings → Progress** shows
 your last 14 days, your streak and the milestones ahead.
 

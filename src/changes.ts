@@ -116,7 +116,7 @@ export class Changes {
   async #mustBeStill(): Promise<void> {
     const status = String(this.#setup.store.readRun()["status"]);
     if (!SETTLED.includes(status)) throw new ConfigError("the build is still going: wait for it, or stop it first");
-    if (await this.#setup.worktree.isDirty()) throw new ConfigError("the build stopped in the middle of a part: resume it first, so nothing half done is saved");
+    if (await this.#setup.worktree.isDirty()) throw new ConfigError("the build stopped in the middle of a piece: resume it first, so nothing half done is saved");
   }
 }
 

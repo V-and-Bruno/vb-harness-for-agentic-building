@@ -12,7 +12,7 @@ const HOLES = "M153.97 21L149.01 34L170.01 34L174.97 21ZM140.99 55L136.02 68L157
 const COLORS = ["#ff8ac4", "#a58bff", "#62d6ff"];
 
 /** The stamp, as a button that opens the picture. */
-export const stamp = (open) => el("button", { type: "button", class: "stamp", title: "Every part passed the checks. Click to share this build.", "aria-label": "Every part passed the checks. Share this build.", onclick: open },
+export const stamp = (open) => el("button", { type: "button", class: "stamp", title: "Every piece passed the checks. Click to share this build.", "aria-label": "Every piece passed the checks. Share this build.", onclick: open },
   el("img", { src: "/logo.svg", alt: "", width: 126, height: 53 }));
 
 const [WIDTH, HEIGHT] = [1200, 630];
@@ -65,7 +65,7 @@ function paint(canvas, { facts, request, demo }) {
   g.restore();
 
   words(demo ? "Demo build." : "Built. Checked.", 640, 176, 68, "#f1f2f4", { weight: 850, lean: true });
-  words("Every part passed the checks", 618, 236, 30, "#b6bbc4");
+  words("Every piece passed the checks", 618, 236, 30, "#b6bbc4");
   facts.forEach((fact, i) => words(fact, 594 - i * 18, 316 + i * 48, 35, "#f1f2f4", { weight: 650 }));
   if (request) words(request.length > 36 ? `“${request.slice(0, 35).trim()}…”` : `“${request}”`, 558, 424, 28, "#b6bbc4");
   words("VB Harness", 522, 560, 36, "#f1f2f4", { weight: 850, lean: true });
@@ -74,7 +74,7 @@ function paint(canvas, { facts, request, demo }) {
 
 /** Show the build as a picture to copy or save. about: {facts, request, demo} */
 export function share(about) {
-  const canvas = el("canvas", { width: WIDTH, height: HEIGHT, class: "share", role: "img", "aria-label": `Every part passed the checks. ${about.facts.join(". ")}` });
+  const canvas = el("canvas", { width: WIDTH, height: HEIGHT, class: "share", role: "img", "aria-label": `Every piece passed the checks. ${about.facts.join(". ")}` });
   const asked = el("input", { type: "checkbox", onchange: () => draw() });
   const draw = () => paint(canvas, { ...about, request: asked.checked ? about.request?.replace(/\s+/g, " ").trim() : null });
   draw();

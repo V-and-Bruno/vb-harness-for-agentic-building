@@ -129,9 +129,9 @@ function milestones(n: { parts: number; builds: number; bestRow: number; caught:
   const one = (id: string, now: number, steps: readonly (readonly [goal: number, name: string])[], text: (goal: number) => string): Milestone[] =>
     steps.map(([goal, name]) => ({ id: `${id}-${goal}`, name, text: text(goal), now: Math.min(now, goal), goal }));
   return [
-    ...one("parts", n.parts, [[1, "It works"], [10, "Warmed up"], [50, "Fifty up"], [100, "Hundred up"], [500, "Machine"]], (g) => (g === 1 ? "Your first part passed its checks" : `${g} parts passed their checks`)),
-    ...one("builds", n.builds, [[1, "Whole thing"], [10, "Ten for ten"], [50, "Shipyard"]], (g) => (g === 1 ? "A build with every part passed" : `${g} builds with every part passed`)),
-    ...one("row", n.bestRow, [[5, "On a roll"], [10, "Clean ten"], [25, "Untouchable"]], (g) => `${g} parts in a row passed at the first try`),
+    ...one("parts", n.parts, [[1, "It works"], [10, "Warmed up"], [50, "Fifty up"], [100, "Hundred up"], [500, "Machine"]], (g) => (g === 1 ? "Your first piece passed its checks" : `${g} pieces passed their checks`)),
+    ...one("builds", n.builds, [[1, "Whole thing"], [10, "Ten for ten"], [50, "Shipyard"]], (g) => (g === 1 ? "A build with every piece passed" : `${g} builds with every piece passed`)),
+    ...one("row", n.bestRow, [[5, "On a roll"], [10, "Clean ten"], [25, "Untouchable"]], (g) => `${g} pieces in a row passed at the first try`),
     ...one("caught", n.caught, [[10, "Good eye"], [100, "Eagle eye"], [1000, "Iron gate"]], (g) => `${g} wrong answers caught before you saw them`),
     ...one("streak", n.streak, [[3, "Three days"], [7, "Full week"], [30, "Full month"]], (g) => `Checked work on ${g} days in a row`),
     ...one("goal", n.goalDays, [[1, "Goal!"], [10, "Ten goals"], [50, "Always hits"]], (g) => (g === 1 ? "Reach your daily goal" : `Reach your daily goal on ${g} days`)),

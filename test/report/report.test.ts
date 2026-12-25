@@ -60,7 +60,7 @@ const broken = replace(PRICE, "  return n;", "  return n * 2; // BROKEN 4");
 parallelTest("blocked tasks say why, in the report and in the status", () => withRun([task("T1", "Double", [PRICE]), task("T2", "Tax", [TAX], { dependsOn: ["T1"] })],
   { script: { "T1 implement": broken, "T1 fix": replace(PRICE, "BROKEN 4", "BROKEN 4") } }, ({ store }) => {
     const report = fs.readFileSync(store.reportPath, "utf8");
-    assert.match(section(report, "What is left"), /- Double \(it could not pass your project's checks\)\n- Tax \(it waits for a part that was not finished\)/);
+    assert.match(section(report, "What is left"), /- Double \(it could not pass your project's checks\)\n- Tax \(it waits for a piece that was not finished\)/);
     const blocked = section(report, "Blocked tasks");
     assert.ok(blocked.includes(`- **T1**: ${reasonText("fix.same_errors_twice")}. Patch: \`tasks/T1/blocked.patch\`.`), blocked);
     assert.ok(blocked.includes(`  - typecheck: \`${PRICE}:2\` Value 4 is not a number.`), blocked);
