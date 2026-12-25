@@ -759,7 +759,21 @@ export class App {
 
   #progressNow(): Json {
     const rewards = this.#loaded?.config.rewards ?? { on: true, goal: 3, sound: false };
-    return { ...rewards, ...this.#progress.read(rewards.goal) };
+    let [chats, helpers] = [0, 0];
+    const models = new Set<string>();
+    for (const s of this.#chats.list()) {
+      try {
+        const chat = this.#chats.get(s.id);
+        const replies = chat.messages.filter((m) => m.role === "assistant");
+        if (replies.length > 0) chats += 1;
+        for (const m of replies) {
+          if (m.model) models.add(m.model);
+          helpers += m.helpers?.length ?? 0;
+        }
+      } catch { /* unreadable chat file */ }
+    }
+    const tasks = (this.#notepad.text().match(/^\s*[-*]\s+\[[xX]\]/gm) ?? []).length;
+    return { ...rewards, ...this.#progress.read(rewards.goal, new Date(), { chats, helpers, tasks, models: models.size }) };
   }
 
   // Nothing secret is in it: a profile's key variable is left out, even though it is only a name (I12).

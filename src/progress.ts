@@ -11,7 +11,7 @@ import { RunStore } from "./state/run-store.ts";
 // of real builds, where a part is done only when the project's own checks passed. Nothing is random, nothing expires, and
 // demos do not count.
 
-export const POINTS = { part: 100, firstTry: 50, build: 200, goal: 100 } as const;
+export const POINTS = { part: 100, firstTry: 50, build: 200, goal: 100, chat: 20, helper: 15, task: 25 } as const;
 /** Points from one level to the next grow by this much each level. */
 const LEVEL_STEP = 300;
 const DAYS_SHOWN = 14;
@@ -27,6 +27,7 @@ export interface RunFacts {
   caught: number;
 }
 
+export interface Activity { chats?: number; helpers?: number; tasks?: number; models?: number }
 export interface Milestone { id: string; name: string; text: string; now: number; goal: number }
 export interface Progress {
   points: number;
@@ -81,7 +82,7 @@ function plannedParts(store: RunStore): number {
 }
 
 /** @param runs oldest first */
-export function count(runs: readonly RunFacts[], goal: number, now: Date = new Date()): Progress {
+export function count(runs: readonly RunFacts[], goal: number, now: Date = new Date(), activity: Activity = {}): Progress {
   const parts = runs.flatMap((r) => r.parts).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const perDay = new Map<string, number>();
   let [row, bestRow] = [0, 0];
@@ -94,7 +95,9 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
   const builds = runs.filter((r) => r.complete).length;
   const caught = runs.reduce((n, r) => n + r.caught, 0);
   const goalDays = [...perDay.values()].filter((n) => n >= goal).length;
-  const points = parts.length * POINTS.part + parts.filter((p) => p.first).length * POINTS.firstTry + builds * POINTS.build + goalDays * POINTS.goal;
+  const [chats, helpers, tasks, models] = [activity.chats ?? 0, activity.helpers ?? 0, activity.tasks ?? 0, activity.models ?? 0];
+  const points = parts.length * POINTS.part + parts.filter((p) => p.first).length * POINTS.firstTry + builds * POINTS.build + goalDays * POINTS.goal
+    + chats * POINTS.chat + helpers * POINTS.helper + tasks * POINTS.task;
   let [level, into] = [1, points];
   while (into >= level * LEVEL_STEP) {
     into -= level * LEVEL_STEP;
@@ -107,7 +110,7 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
     return { day, parts: perDay.get(day) ?? 0 };
   });
   return { points, level, into, need: level * LEVEL_STEP, today: perDay.get(today) ?? 0, goal, streak: streaks.now, streakToday: perDay.has(today), row, bestRow, parts: parts.length, builds, caught, days,
-    milestones: milestones({ parts: parts.length, builds, bestRow, caught, streak: streaks.best, goalDays }) };
+    milestones: milestones({ parts: parts.length, builds, bestRow, caught, streak: streaks.best, goalDays, chats, helpers, tasks, models }) };
 }
 
 // Days with a checked part. One day off does not end a streak: rest is part of the work.
@@ -121,7 +124,7 @@ function streaksOf(days: readonly number[], today: number): { now: number; best:
   return { now: last !== undefined && today - last <= 2 ? run : 0, best };
 }
 
-function milestones(n: { parts: number; builds: number; bestRow: number; caught: number; streak: number; goalDays: number }): Milestone[] {
+function milestones(n: { parts: number; builds: number; bestRow: number; caught: number; streak: number; goalDays: number; chats: number; helpers: number; tasks: number; models: number }): Milestone[] {
   const one = (id: string, now: number, steps: readonly (readonly [goal: number, name: string])[], text: (goal: number) => string): Milestone[] =>
     steps.map(([goal, name]) => ({ id: `${id}-${goal}`, name, text: text(goal), now: Math.min(now, goal), goal }));
   return [
@@ -131,6 +134,10 @@ function milestones(n: { parts: number; builds: number; bestRow: number; caught:
     ...one("caught", n.caught, [[10, "Good eye"], [100, "Eagle eye"], [1000, "Iron gate"]], (g) => `${g} wrong answers caught before you saw them`),
     ...one("streak", n.streak, [[3, "Three days"], [7, "Full week"], [30, "Full month"]], (g) => `Checked work on ${g} days in a row`),
     ...one("goal", n.goalDays, [[1, "Goal!"], [10, "Ten goals"], [50, "Always hits"]], (g) => (g === 1 ? "Reach your daily goal" : `Reach your daily goal on ${g} days`)),
+    ...one("chats", n.chats, [[1, "First words"], [10, "Regular"], [50, "Deep bench"]], (g) => (g === 1 ? "Have your first real chat" : `Have ${g} real chats`)),
+    ...one("helpers", n.helpers, [[1, "Second opinion"], [10, "Teamwork"], [50, "Orchestrator"]], (g) => (g === 1 ? "Let a model ask another model for help" : `${g} answers across multiple models`)),
+    ...one("tasks", n.tasks, [[1, "Crossed off"], [10, "Getting it done"], [50, "Clear desk"]], (g) => (g === 1 ? "Tick off your first Taskmaster task" : `Tick off ${g} Taskmaster tasks`)),
+    ...one("models", n.models, [[2, "Polyglot"], [4, "Explorer"]], (g) => `Chat with ${g} different models`),
   ];
 }
 
@@ -147,7 +154,7 @@ export class ProgressBook {
     this.#known = readBook(this.#file);
   }
 
-  read(goal: number, now: Date = new Date()): Progress {
+  read(goal: number, now: Date = new Date(), activity: Activity = {}): Progress {
     let changed = false;
     for (const id of isDir(this.#runs) ? fs.readdirSync(this.#runs) : []) {
       if (!RUN_ID.test(id)) continue;
@@ -161,7 +168,7 @@ export class ProgressBook {
       changed = true;
     }
     if (changed) writeJson(this.#file, { runs: this.#known });
-    return count(Object.keys(this.#known).sort().flatMap((id) => this.#known[id] ?? []), goal, now);
+    return count(Object.keys(this.#known).sort().flatMap((id) => this.#known[id] ?? []), goal, now, activity);
   }
 }
 
