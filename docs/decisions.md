@@ -1398,3 +1398,7 @@ its last step. The harness now tries once more as the computer's user. A name th
 - **A copy of a site with sign-in gets a secret of its own.** Git ignores `.dev.vars`, so a run's copy has none and `vbs doctor` would
   always fail. The harness has VB Scoot make a new one there; the user's own is never copied.
 - **`.dev.vars` is closed everywhere,** not only in the stacks that know it: it exists to hold keys.
+- **Taskmaster auto-accept defaults (relaxes I4, with the owner's approval, 2026-12-25).** `assistants.json` declares `autoTrust` for assistants whose Taskmaster changes are accepted automatically out of the box (all Claude models, all GPT models, and Gemini Neon), while keeping zero vendor/model names in `src/` (I1) and letting the user untick any of them in Auto-accept at any time.
+- **Quick care mode default for cloud assistants.** `assistants.json` declares `"recommendedMode": "quick"` so strong paid-plan assistants avoid spending extra tokens on full review passes out of the box.
+- **Safe clickable `http(s)` links in Chat.** `markdown.js` turns `http://` and `https://` Markdown links and bare URLs into `target="_blank" rel="noopener noreferrer"` anchors while keeping non-http links as plain text (I15).
+- **One-click confirmed update (`POST /api/update`).** Reuses `runFix` with `npm install -g vb-harness@latest --ignore-scripts` (I4, I10) on local sessions only, after explicit confirmation.

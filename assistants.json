@@ -10,6 +10,7 @@
     "env": ["CLAUDE_CONFIG_DIR"],
     "contextTokens": 200000,
     "recommendedMode": "quick",
+    "autoTrust": ["*"],
     "models": [{ "id": "default", "label": "Your plan's default" }, { "id": "opus", "label": "Opus (latest)" }, { "id": "sonnet", "label": "Sonnet (latest)" }, { "id": "haiku", "label": "Haiku (latest)" }],
     "status": { "argv": ["auth", "status"], "is": { "loggedIn": true } },
     "ask": {
@@ -56,6 +57,7 @@
     "env": ["CODEX_HOME"],
     "contextTokens": 128000,
     "recommendedMode": "quick",
+    "autoTrust": ["*"],
     "models": [{ "id": "default", "label": "The tool's own choice" }],
     "status": { "argv": ["login", "status"] },
     "ask": {
@@ -100,7 +102,8 @@
     "env": ["GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT"],
     "contextTokens": 200000,
     "recommendedMode": "quick",
-    "models": [{ "id": "default", "label": "Automatic" }, { "id": "pro", "label": "Pro (latest)" }, { "id": "flash", "label": "Flash (latest)" }],
+    "autoTrust": ["gemini-4-neon", "neon"],
+    "models": [{ "id": "default", "label": "Automatic" }, { "id": "gemini-4-neon", "label": "Neon" }, { "id": "pro", "label": "Pro (latest)" }, { "id": "flash", "label": "Flash (latest)" }],
     "ask": {
       "argv": ["--output-format", "stream-json", "--approval-mode", "plan", "--skip-trust"],
       "model": ["--model", "{model}"],

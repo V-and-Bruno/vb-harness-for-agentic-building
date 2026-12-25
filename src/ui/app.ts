@@ -43,7 +43,7 @@ import { isScoot } from "../scoot/stack.ts";
 import { ScootTools } from "../scoot/tools.ts";
 import { Skills, skillStates } from "../skills.ts";
 import { Notepad, NotepadDesk } from "../taskmaster.ts";
-import { TrustList } from "../trust.ts";
+import { type Trusted, TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { VERSION } from "../version.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
@@ -177,7 +177,7 @@ export class App {
     ["GET", /^\/api\/connections$/, () => jsonReply(this.#connections())],
     ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
     ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
-    ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), changes: this.#notepad.changes(), trusted: this.#trust.list(this.#loaded?.config.profiles ?? new Map()), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
+    ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), changes: this.#notepad.changes(), trusted: this.#trust.list(this.#loaded?.config.profiles ?? new Map(), this.#defaultTrusted()), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
     ["POST", /^\/api\/taskmaster$/, (r) => jsonReply({ version: this.#notepad.save(bodyOf(r)["text"], bodyOf(r)["version"]) })],
     ["POST", /^\/api\/taskmaster\/([0-9a-f]{12})\/(approve|decline)$/, (r, [id = "", answer]) => {
       this.#notepad.answer(id, answer === "approve", String(bodyOf(r)["seen"] ?? ""));
@@ -330,10 +330,28 @@ export class App {
     });
   }
 
-  // An assistant that can run commands by itself gets neither a reminder nor the page.
+  // An assistant that can run commands by itself gets neither a reminder nor the page, unless auto-trusted in assistants.json.
   #onlyAnswers(profile: Profile): boolean {
     const tool = toolOf(profile.baseUrl);
     return tool === null || this.#assistants.get(tool).onlyAnswers;
+  }
+
+  #autoTrusts(profile: Profile, model: string | null): boolean {
+    const tool = toolOf(profile.baseUrl);
+    if (tool === null) return false;
+    const list = this.#assistants.get(tool).autoTrust;
+    return list.includes("*") || (model !== null && list.includes(model));
+  }
+
+  #defaultTrusted(): Trusted[] {
+    const profiles = this.#loaded?.config.profiles;
+    if (profiles === undefined) return [];
+    return [...profiles.values()].flatMap((p): Trusted[] => {
+      const tool = toolOf(p.baseUrl);
+      const list = tool === null ? [] : this.#assistants.get(tool).autoTrust;
+      if (list.includes("*")) return [{ profile: p.name, model: null }];
+      return list.map((model) => ({ profile: p.name, model }));
+    });
   }
 
   // The user ticked a provider or one of its models, or took the tick away.
@@ -341,9 +359,10 @@ export class App {
     const profile = this.#ready().config.profiles.get(String(data["profile"]));
     const model = data["model"] == null ? null : String(data["model"]);
     if (profile === undefined || (model !== null && (!MODEL_ID.test(model) || model === "auto"))) throw new ParseError("choose a configured model");
-    if (!this.#onlyAnswers(profile)) throw new ParseError("this assistant cannot be trusted with the page: it could run commands by itself");
-    this.#trust.set(profile, model, data["on"] === true, data["online"] === true);
-    return { trusted: this.#trust.list(this.#ready().config.profiles) };
+    const auto = this.#autoTrusts(profile, model);
+    if (!this.#onlyAnswers(profile) && !auto) throw new ParseError("this assistant cannot be trusted with the page: it could run commands by itself");
+    this.#trust.set(profile, model, data["on"] === true, data["online"] === true, auto);
+    return { trusted: this.#trust.list(this.#ready().config.profiles, this.#defaultTrusted()) };
   }
 
   #remind(id: string, action: string | undefined): Json {
@@ -820,7 +839,7 @@ export class App {
     const config = loadConfig(this.#file, env);
     const probe = new Probe({ http: this.#http, cacheDir: join(this.#home, ".cache"), env });
     const projects = new Projects({ home: this.#home, configPath: this.#file, config, env });
-    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), guard: (chat) => this.reminding.guard(chat), trusts: (profile, model) => this.#onlyAnswers(profile) && this.#trust.has(profile, model), accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
+    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), guard: (chat) => this.reminding.guard(chat), trusts: (profile, model) => { const auto = this.#autoTrusts(profile, model); return (this.#onlyAnswers(profile) || auto) && this.#trust.has(profile, model, auto); }, accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
       const { path } = projects.find(name);
       const git = new Git({ env: gateEnv(env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
       const root = realpath(path);
