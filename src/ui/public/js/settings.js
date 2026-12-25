@@ -6,7 +6,7 @@ import { appearanceTab } from "./appearance.js";
 import { careChoices } from "./build.js";
 import { assistantsTab, toolsTab } from "./connections.js";
 import { MOD, enterSends, project } from "./composer.js";
-import { $, button, choices, copy, copyButton, dropdown, el, icon, problem, remember, remembered, working } from "./dom.js";
+import { $, button, choices, confirmed, copy, copyButton, dropdown, el, icon, problem, remember, remembered, working } from "./dom.js";
 import { progressTab } from "./progress.js";
 import { projectsTab } from "./projects.js";
 import { importTab } from "./import.js";
@@ -225,6 +225,21 @@ export async function syncLan() {
   else if ($("banner").textContent.startsWith("Phones")) banner(null);
 }
 
+async function applyUpdate(target = null) {
+  const cmd = "npm install -g vb-harness@latest --ignore-scripts";
+  if (!await confirmed("Update VB Harness?", `This runs:\n\n${cmd}\n\nRestart VB Harness afterwards to use the new version.`, "Update now")) return;
+  target?.replaceChildren(working("Updating VB Harness…"));
+  const r = await post("/api/update", {}).catch((e) => ({ ok: false, output: e.message }));
+  if (r.ok) {
+    banner("VB Harness is updated. Restart the app to use the new version.", button("Dismiss", () => banner(null), { quiet: true }));
+    target?.replaceChildren(el("p", { class: "good", text: "Updated! Restart VB Harness to use the new version." }));
+  } else {
+    const msg = r.output || "Update did not succeed.";
+    if (target) target.replaceChildren(problem("Update failed."), el("pre", { text: msg }));
+    else banner(`Update failed: ${msg.split("\n")[0]}`, button("Dismiss", () => banner(null), { quiet: true }));
+  }
+}
+
 /** Quietly prompt once if a newer release of VB Harness is out. */
 export async function syncUpdate() {
   if (REMOTE) return;
@@ -232,7 +247,8 @@ export async function syncUpdate() {
   if (!u?.available || !u.latest || remembered("dismissedUpdate") === u.latest) return;
   if (!$("banner").hidden) return;
   banner(`VB Harness v${u.latest} is available (you have v${u.current}).`,
-    el("a", { class: "btn", href: u.url, target: "_blank", rel: "noopener noreferrer" }, "See release"),
+    button("Update now", () => applyUpdate(), { primary: true }),
+    el("a", { class: "btn quiet", href: u.url, target: "_blank", rel: "noopener noreferrer" }, "Release notes"),
     button("Dismiss", () => {
       remember("dismissedUpdate", u.latest);
       banner(null);
@@ -252,7 +268,7 @@ async function helpTab() {
     if (!u || !u.latest) {
       updateBox.replaceChildren(el("p", { class: "note", text: "Could not check for updates right now (offline or GitHub unreachable)." }));
     } else if (u.available) {
-      updateBox.replaceChildren(el("div", { class: "row" }, el("strong", { text: `Update available: v${u.latest}` }), el("span", { class: "note", text: `(you have v${u.current})` }), link(u.url, "Release notes")),
+      updateBox.replaceChildren(el("div", { class: "row" }, el("strong", { text: `Update available: v${u.latest}` }), el("span", { class: "note", text: `(you have v${u.current})` }), button("Update now", () => applyUpdate(updateBox), { primary: true }), link(u.url, "Release notes")),
         el("div", { class: "row" }, el("code", { text: "npm install -g vb-harness@latest" }), copyButton("npm install -g vb-harness@latest")));
     } else {
       updateBox.replaceChildren(el("p", { class: "good", text: `You are on the latest version (v${u.current}).` }));

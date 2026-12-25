@@ -27,7 +27,7 @@ import { MODES, SECOND_PROFILE, SECOND_ROLES, currentMode, primaryProfile, secon
 import * as parse from "../parse.ts";
 import { type Json, isObject } from "../parse.ts";
 import type { Pipeline } from "../pipeline.ts";
-import { type Fix, fixCommand, fixView, runFix, setupFixes } from "../project-setup.ts";
+import { type Fix, SELF_UPDATE_FIX, fixCommand, fixView, runFix, setupFixes } from "../project-setup.ts";
 import { CHECKS_FIX, type ProjectPlan, Projects, isPlainSite, pickFolder } from "../projects.ts";
 import { ProgressBook } from "../progress.ts";
 import { actionArgv, lmStudioModels, runAction } from "../providers/actions.ts";
@@ -124,6 +124,7 @@ export class App {
     ["GET", /^\/theme\.css$/, () => textReply(lookCss(loadLook(this.#home)), TYPES["css"])],
     ["GET", /^\/api\/state$/, async (r) => jsonReply(await this.#state(r.remote))],
     ["GET", /^\/api\/update$/, async (r) => jsonReply(r.remote ? { current: VERSION, latest: null, available: false } : await this.#updateCheck(r.query["refresh"] === "1"))],
+    ["POST", /^\/api\/update$/, async (r) => (r.remote ? errorReply(403, "updates can only be run on this computer") : jsonReply(await this.#runUpdate()))],
     ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
     ["GET", /^\/api\/context$/, async (r) => jsonReply(await this.#usage(r.query))],
     ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#loaded?.conversation.abilities(this.#modelChoice(r.query)) ?? { images: false, tools: false })],
@@ -848,6 +849,12 @@ export class App {
     } catch {
       return { current: VERSION, latest: null, available: false, url };
     }
+  }
+
+  async #runUpdate(): Promise<Json> {
+    const result = await runFix(SELF_UPDATE_FIX, this.#home, gateEnv(this.#o.env));
+    if (result.ok) this.#updateCache = null;
+    return { ...result, command: fixCommand(SELF_UPDATE_FIX) };
   }
 
   #ready(): Loaded {

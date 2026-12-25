@@ -53,6 +53,8 @@ const ADD_DEV: Record<Manager, readonly string[]> = {
 const DEPENDENCY_FILES = ["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "npm-shrinkwrap.json"];
 /** What a new Astro project gets on top of the template, so its checks can run on the first build. */
 export const ASTRO_CHECK_FIX: Fix = { id: "astro-check", label: "Install @astrojs/check, typescript", steps: [[...ADD_DEV.npm, "@astrojs/check", "typescript"]] };
+/** One-click update of VB Harness itself (fixed argv, --ignore-scripts, only after user confirmation, I4/I10). */
+export const SELF_UPDATE_FIX: Fix = { id: "self-update", label: "Update VB Harness", steps: [["npm", "install", "-g", "vb-harness@latest", "--ignore-scripts"]] };
 const TIMEOUT_SEC = 900;
 
 /** @returns the commands as a person would type them, for display only (never run as a string) */
