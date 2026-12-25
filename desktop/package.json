@@ -1,7 +1,7 @@
 {
   "name": "vb-harness-desktop",
   "productName": "VB Harness",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "private": true,
   "description": "VB Harness as a desktop app: the harness and its page in a window of its own.",
   "license": "SEE LICENSE IN LICENSE",
@@ -22,6 +22,9 @@
     "copyright": "Copyright 2026 V and Bruno LLC",
     "asar": false,
     "npmRebuild": false,
+    "toolsets": {
+      "appimage": "1.0.2"
+    },
     "directories": {
       "output": "out"
     },

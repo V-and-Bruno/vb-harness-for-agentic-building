@@ -207,7 +207,8 @@ npm run dist --prefix desktop    # the result is in desktop/out/
 
 This makes a `.exe` installer on Windows, a `.dmg` on a Mac and an AppImage on Linux. The installed app carries its own
 Node.js, so it needs only git, and keeps its files in `VB Harness` in your home folder. Installers you make are not signed, so Windows
-and macOS warn before opening them. The Mac and Linux versions have not been tested yet.
+and macOS warn before opening them. The Linux version was tested on Ubuntu 24.04
+(under Windows, in WSL); the Mac version has not been tested yet.
 
 ### The command line
 
