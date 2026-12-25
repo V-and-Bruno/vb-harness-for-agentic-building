@@ -335,6 +335,21 @@ export function buildFrom(text) {
   input().focus();
 }
 
+/** Put a design request in the box (Chat or Build) and select the project when known. */
+export function askDesign(text, { targetMode = "chat", projectName = null } = {}) {
+  if (projectName && named(projectName)) {
+    if (targetMode === "build") {
+      chosen = projectName;
+      remember("project", projectName);
+    } else if (can.tools) {
+      looksAt = projectName;
+    }
+  }
+  loadDraft(text);
+  setMode(targetMode);
+  input().focus();
+}
+
 async function attach(files) {
   if (mode === "build") return say("Pictures and files work in Chat.", true);
   for (const file of files) {
