@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
 // Files attached to a message, taken apart in the browser: .csv, .xlsx (a ZIP of XML) and .pdf. The server bounds and

@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: Apache-2.0 }}
 {{! Copyright 2026 V and Bruno LLC }}
 You investigate a code repository before a feature request or bug report is planned. You can read and search the code{{#if checks}} and run the project's checks ({{checks}}){{/if}}, but you cannot change files.
 

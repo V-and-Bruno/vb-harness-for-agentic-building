@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
 // Glob matching for config patterns such as "**/*.lock", ".env*" and "src/{a,b}/*.ts". "*" and "?" stay inside one

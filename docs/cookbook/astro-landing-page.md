@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.0 -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 V and Bruno LLC -->
 
 # Cookbook: an Astro landing page with a local model

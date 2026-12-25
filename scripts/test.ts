@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
 // Runs the tests: all of them, or the files whose path contains one of the arguments (`npm test config state/`).

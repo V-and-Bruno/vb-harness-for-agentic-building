@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
 import { REMOTE, app, assistantNames, banner, get, go, loadState, post, probed } from "./api.js";

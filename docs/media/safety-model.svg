@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="620" viewBox="0 0 960 620" role="img" aria-labelledby="title desc">
 <title id="title">Safety model</title>
 <desc id="desc">Model output passes six layers before anything reaches your repository: untrusted text is fenced as data; replies are only exact edits to declared files; every path is checked to stay inside the worktree and away from protected paths; the project's own gates decide when a task is done; review findings need a failing test; and work happens on a branch in a separate worktree, with no pushes, no installs, git hooks off and secrets removed from the environment. The local app listens on 127.0.0.1 only, needs a per-start token and its own origin, sends a strict content security policy, and shows model output as text.</desc>
-<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.0 -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 V and Bruno LLC -->
 <defs><linearGradient id="blend" x1="0" y1="0" x2="1" y2=".35"><stop offset="0" stop-color="#ff8ac4"/><stop offset=".52" stop-color="#a58bff"/><stop offset="1" stop-color="#62d6ff"/></linearGradient><linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8ac4"/><stop offset=".52" stop-color="#a58bff"/><stop offset="1" stop-color="#62d6ff"/></linearGradient></defs>
 <rect width="960" height="620" rx="12" fill="#14161a"/>

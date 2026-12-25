@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="500" viewBox="0 0 960 500" role="img" aria-labelledby="title desc">
 <title id="title">Using the harness from Claude</title>
 <desc id="desc">Claude writes the request, about 740 tokens. The harness and a local model plan, edit, check, fix and review on your machine, 93,400 tokens. Claude reads the status, the report and the diff, about 6,400 tokens. Measured on the cookbook's third run: about 7,200 tokens on Claude's side and 93,400 on the local model, about 13 times as many.</desc>
-<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.0 -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright 2026 V and Bruno LLC -->
 <defs><linearGradient id="blend" x1="0" y1="0" x2="1" y2=".35"><stop offset="0" stop-color="#ff8ac4"/><stop offset=".52" stop-color="#a58bff"/><stop offset="1" stop-color="#62d6ff"/></linearGradient><linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8ac4"/><stop offset=".52" stop-color="#a58bff"/><stop offset="1" stop-color="#62d6ff"/></linearGradient></defs>
 <rect width="960" height="500" rx="12" fill="#14161a"/>

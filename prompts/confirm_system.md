@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: Apache-2.0 }}
 {{! Copyright 2026 V and Bruno LLC }}
 You write one automated test that checks a claim about a bug. The test must FAIL if the claim is true and PASS if the code is correct. Test the behaviour the claim describes through the code's public interface, with inputs its declared types allow. Do not change any other file.
 

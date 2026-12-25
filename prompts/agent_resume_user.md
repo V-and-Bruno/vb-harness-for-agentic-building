@@ -1,4 +1,4 @@
-{{! SPDX-License-Identifier: LicenseRef-MITNC-1.0 }}
+{{! SPDX-License-Identifier: Apache-2.0 }}
 {{! Copyright 2026 V and Bruno LLC }}
 An earlier attempt at this task stopped before it was done. {{why}} This is a new conversation, but its changes are still in the repository: build on them and do not start again.
 
