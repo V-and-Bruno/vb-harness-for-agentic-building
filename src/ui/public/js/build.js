@@ -3,6 +3,7 @@
 
 import { REMOTE, app, get, go, loadState, post } from "./api.js";
 import { alive, announce, button, choices, comeForward, el, icon, redraw } from "./dom.js";
+import { careIcon } from "./icons.js";
 import { still } from "./collection.js";
 import { lookAtProject, loadDraft } from "./composer.js";
 import { earned, isOn, loadProgress, nextKey, nextStep, POINTS, recordNow, sentence } from "./progress.js";
@@ -337,7 +338,7 @@ function details(card, facts) {
 export function careChoices(changed) {
   const first = app.state.models?.[0];
   const rec = (app.state.assistants ?? []).find((a) => a.profile === first?.profile)?.recommendedMode ?? null;
-  return choices("How careful", app.state.efforts.map((m) => [m.id, m.label, `${m.text[0].toUpperCase()}${m.text.slice(1)}.`, null, m.id === rec && "Recommended"]), app.state.mode, async (mode) => {
+  return choices("How careful", app.state.efforts.map((m) => [m.id, m.label, `${m.text[0].toUpperCase()}${m.text.slice(1)}.`, careIcon(m.id), m.id === rec && "Recommended"]), app.state.mode, async (mode) => {
     await post("/api/settings", { mode });
     app.state = await get("/api/state");
     changed();

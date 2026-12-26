@@ -6,6 +6,7 @@
 
 const solid = (d) => ["path", { d, fill: "currentColor", "fill-rule": "evenodd", stroke: "none" }];
 const dot = (cx, cy, r) => ["circle", { cx, cy, r, fill: "currentColor", stroke: "none" }];
+const dial = (needle) => ["M2.6 12.25A6.25 6.25 0 1 1 13.4 12.25", needle, dot(8, 9.25, 0.9)];
 
 export const ICONS = {
   plus: ["M8 3V13", "M3 8H13"],
@@ -60,7 +61,9 @@ export const ICONS = {
   thought: ["M1.75 2.75H12.75L14.25 4.25V11.75H7.5L4.75 14.25V11.75H1.75Z", dot(5, 7.25, 0.9), dot(8, 7.25, 0.9), dot(11, 7.25, 0.9)],
   eye: ["M1 8C2.8 5 5.2 3.5 8 3.5S13.2 5 15 8C13.2 11 10.8 12.5 8 12.5S2.8 11 1 8Z", ["circle", { cx: 8, cy: 8, r: 2 }]],
   terminal: ["M2.5 4L6.5 8L2.5 12", "M8.5 12.25H13.5"],
-  care: ["M2.6 12.25A6.25 6.25 0 1 1 13.4 12.25", "M8 9.25L10.75 6"],
+  care: dial("M8 9.25V5"),
+  careCareful: dial("M8 9.25L4.75 6.85"),
+  careQuick: dial("M8 9.25L11.25 6.85"),
   sun: [["circle", { cx: 8, cy: 8, r: 2.75 }], "M8 1V2.5", "M8 13.5V15", "M1 8H2.5", "M13.5 8H15", "M3.05 3.05L4.1 4.1", "M11.9 11.9L12.95 12.95", "M3.05 12.95L4.1 11.9", "M11.9 4.1L12.95 3.05"],
   moon: ["M13.5 9.75A5.9 5.9 0 0 1 6.25 2.5A5.9 5.9 0 1 0 13.5 9.75Z"],
   globe: [["circle", { cx: 8, cy: 8, r: 6.25 }], "M1.75 8H14.25", ["ellipse", { cx: 8, cy: 8, rx: 2.75, ry: 6.25 }]],
@@ -81,3 +84,6 @@ export const ICONS = {
   columns: ["M1.75 2.75H14.25V13.25H1.75Z", "M6 2.75V13.25", "M10 2.75V13.25"],
   layers: ["M8 2L14 5.5L8 9L2 5.5Z", "M2 8.75L8 12.25L14 8.75", "M2 11.5L8 15L14 11.5"],
 };
+
+/** Icon name for a carefulness mode ("careful" | "balanced" | "quick" | custom). */
+export const careIcon = (mode) => ({ careful: "careCareful", balanced: "care", quick: "careQuick" })[mode] ?? "sliders";
