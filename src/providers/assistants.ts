@@ -355,12 +355,11 @@ export class Assistants {
       const output = redact(`${r.stdout}\n${r.stderr}`).trim().slice(-4000);
       return { ok: r.success, output, installed: this.#find(a) !== null };
     } catch (error) {
-      if (error instanceof CommandNotFoundError || error instanceof UnsafeArgumentError) return { ok: false, output: error.message, installed: false };
+      if (error instanceof CommandNotFoundError || error instanceof UnsafeArgumentError) return { ok: false, output: redact(error.message), installed: false };
       throw error;
     }
   }
 
-  // The one place a tool (or its user-confirmed installer) is started. Arguments come from assistants.json only.
   async #run(a: Assistant, args: readonly string[], { env = [], signal, ...rest }: RunOptions): Promise<exec.ExecResult> {
     const cli = this.#find(a);
     if (cli === null) throw new ModelUnavailableError(`${a.label} is not installed on this computer`);
@@ -373,6 +372,7 @@ export class Assistants {
     }
   }
 
+  // The one place a tool (or its user-confirmed installer) is started. Arguments come from assistants.json only.
   #exec(argv: readonly string[], options: exec.ExecOptions): Promise<exec.ExecResult> {
     return exec.run(argv, options);
   }
@@ -380,11 +380,18 @@ export class Assistants {
   #find(a: Assistant): string | null {
     const onPath = exec.resolveExecutable(a.command, { path: exec.envLookup(this.#env, "PATH"), pathext: exec.envLookup(this.#env, "PATHEXT") });
     if (onPath !== null) return onPath;
-    const home = exec.envLookup(this.#env, "USERPROFILE") ?? exec.envLookup(this.#env, "HOME");
-    if (home === undefined) return null;
     const names = exec.isWindows() ? [`${a.command}.exe`, `${a.command}.cmd`] : [a.command];
-    const places = exec.isWindows() ? [...a.places, "AppData/Roaming/npm"] : a.places;
-    return places.flatMap((place) => [join(home, place), ...names.map((n) => join(home, place, n))]).find(isFile) ?? null;
+    const dirs: string[] = [];
+    const home = exec.envLookup(this.#env, "USERPROFILE") ?? exec.envLookup(this.#env, "HOME");
+    if (home !== undefined) {
+      for (const place of a.places) dirs.push(join(home, place));
+      if (exec.isWindows()) dirs.push(join(home, "AppData", "Roaming", "npm"));
+    }
+    if (exec.isWindows()) {
+      const appdata = exec.envLookup(this.#env, "APPDATA");
+      if (appdata !== undefined && appdata !== "") dirs.push(join(appdata, "npm"));
+    }
+    return dirs.flatMap((dir) => [dir, ...names.map((n) => join(dir, n))]).find(isFile) ?? null;
   }
 
   // The copy it reads, or an empty folder of its own, with only the harness's settings for this tool in it.

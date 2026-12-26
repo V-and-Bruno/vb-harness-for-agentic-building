@@ -100,7 +100,8 @@ test("I4: assistants are started with fixed arguments that only let them read", 
   }
   assert.doesNotMatch(read("src/providers/assistants.ts"), /exec\.start\(/, "none is left running");
   assert.match(read("src/providers/assistants.ts"), /\["npm", "install", "-g", a\.install\]/, "assistant installs use fixed npm global argv only");
-  assert.match(read("src/ui/app.ts"), /data\["confirm"\] !== true/, "assistant install requires explicit user confirmation (I10)");
+  const installFn = /  async #installAssistant\([^]*?\n  \}/.exec(read("src/ui/app.ts"))?.[0] ?? "";
+  assert.match(installFn, /data\["confirm"\] !== true/, "assistant install requires explicit user confirmation (I10)");
   // OpenCode's "plan" agent runs commands (found in use, 2026-12-25): only an agent that denies all but reading holds.
   const { argv, settings } = raw["opencode"]!.ask as unknown as { argv: string[]; settings: Record<string, { permission: Record<string, string>; agent: Record<string, { permission: Record<string, string> }> }> };
   const locked = settings[".opencode/opencode.json"]!;

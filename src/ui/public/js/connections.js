@@ -54,15 +54,24 @@ function installAssistant(a, again) {
     box.actions.replaceChildren();
     try {
       const r = await post("/api/assistants/install", { id: a.id, confirm: true });
-      if (r.ok) {
+      if (r.ok && r.installed) {
         box.close();
         await loadState();
         await again();
         return;
       }
+      if (r.ok) {
+        body.replaceChildren(
+          el("p", { text: `${a.label} finished installing, but VB Harness could not find it on your PATH yet.` }),
+          el("p", { class: "note", text: "Restart VB Harness (or add npm's global bin folder to PATH), then click Look again." }),
+          ...(r.output ? [el("pre", { text: r.output })] : []),
+        );
+        box.actions.replaceChildren(guide, button("Close", () => box.close(), { primary: true }));
+        return;
+      }
       body.replaceChildren(
         problem(`Could not install ${a.label} automatically.`),
-        r.output && el("pre", { text: r.output }),
+        ...(r.output ? [el("pre", { text: r.output })] : []),
         el("p", { class: "note", text: "You can install it yourself using the guide below, then click Look again." }),
       );
       box.actions.replaceChildren(guide, button("Close", () => box.close(), { primary: true }));
