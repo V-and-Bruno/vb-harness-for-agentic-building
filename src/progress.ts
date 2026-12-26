@@ -215,15 +215,18 @@ export class ProgressBook {
   readonly #seen = new Map<string, string>();
   #known: Record<string, RunFacts>;
   #rules: Rule[];
+  #best: Activity;
 
   constructor(home: string) {
     this.#runs = join(home, "runs");
     this.#file = join(home, "progress.json");
-    ({ runs: this.#known, rules: this.#rules } = readBook(this.#file));
+    ({ runs: this.#known, rules: this.#rules, best: this.#best } = readBook(this.#file));
   }
 
   read(goal: number, now: Date = new Date(), activity: Activity = {}, rest: readonly number[] = []): Progress {
     let changed = this.#keepRule(dayOf(now), goal, rest);
+    const merged = this.#keepBest(activity);
+    if (merged.changed) changed = true;
     for (const id of isDir(this.#runs) ? fs.readdirSync(this.#runs) : []) {
       if (!RUN_ID.test(id)) continue;
       const store = new RunStore(this.#runs, id);
@@ -235,8 +238,25 @@ export class ProgressBook {
       this.#known[id] = facts;
       changed = true;
     }
-    if (changed) writeJson(this.#file, { runs: this.#known, rules: this.#rules });
-    return count(Object.keys(this.#known).sort().flatMap((id) => this.#known[id] ?? []), goal, now, activity, rest, this.#rules);
+    if (changed) writeJson(this.#file, { runs: this.#known, rules: this.#rules, best: this.#best });
+    return count(Object.keys(this.#known).sort().flatMap((id) => this.#known[id] ?? []), goal, now, merged.activity, rest, this.#rules);
+  }
+
+  // Activity counts only move forward, so removing a chat or project never takes away a milestone or celebrates it twice.
+  #keepBest(activity: Activity): { activity: Activity; changed: boolean } {
+    let changed = false;
+    const out: Record<string, number> = {};
+    for (const key of ACTIVITY_KEYS) {
+      const prev = this.#best[key] ?? 0;
+      const now = activity[key] ?? 0;
+      const high = Math.max(prev, now);
+      if (high > prev) {
+        this.#best = { ...this.#best, [key]: high };
+        changed = true;
+      }
+      if (high > 0) out[key] = high;
+    }
+    return { activity: out as Activity, changed };
   }
 
   // A new goal or new days off count from today. @returns whether they changed
@@ -254,14 +274,22 @@ export class ProgressBook {
   }
 }
 
-function readBook(file: string): { runs: Record<string, RunFacts>; rules: Rule[] } {
+const ACTIVITY_KEYS = ["chats", "helpers", "tasks", "models", "projects", "messages", "longestChat"] as const;
+
+function readBook(file: string): { runs: Record<string, RunFacts>; rules: Rule[]; best: Activity } {
   try {
     const raw = readJson(file);
     const runs = isObject(raw) && isObject(raw["runs"]) ? raw["runs"] : {};
     const rules = isObject(raw) && Array.isArray(raw["rules"]) ? raw["rules"].filter(isRule) : [];
-    return { runs: Object.fromEntries(Object.entries(runs).filter(([id, r]) => RUN_ID.test(id) && isFacts(r))) as Record<string, RunFacts>, rules };
+    const bestRaw = isObject(raw) && isObject(raw["best"]) ? raw["best"] : {};
+    const best: Record<string, number> = {};
+    for (const key of ACTIVITY_KEYS) {
+      const v = bestRaw[key];
+      if (typeof v === "number" && Number.isInteger(v) && v > 0) best[key] = v;
+    }
+    return { runs: Object.fromEntries(Object.entries(runs).filter(([id, r]) => RUN_ID.test(id) && isFacts(r))) as Record<string, RunFacts>, rules, best: best as Activity };
   } catch {
-    return { runs: {}, rules: [] }; // none yet, or damaged: counted again from the runs
+    return { runs: {}, rules: [], best: {} }; // none yet, or damaged: counted again from the runs
   }
 }
 

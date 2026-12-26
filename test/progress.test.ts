@@ -136,3 +136,23 @@ test("a new goal or new days off count from the day they are chosen", () => with
   assert.equal(count([run(days)], 5, on(17), {}, [3]).streak, 5, "without that memory half of the streak would be gone");
   assert.deepEqual(JSON.parse(fs.readFileSync(join(home, "progress.json"), "utf8")).rules, [{ from: "", goal: 1, rest: [6, 0] }, { from: "2026-10-17", goal: 5, rest: [3] }]);
 }));
+
+test("deleting a chat or project never takes away reached activity milestones", () => withDir((home) => {
+  const first = new ProgressBook(home).read(3, NOW, { chats: 5, messages: 25, longestChat: 12, projects: 2 });
+  const reached = (p: ReturnType<ProgressBook["read"]>, id: string): boolean => {
+    const m = p.milestones.find((x) => x.id === id);
+    return m !== undefined && m.now >= m.goal;
+  };
+  assert.equal(reached(first, "chats-5"), true);
+  assert.equal(reached(first, "messages-10"), true);
+  assert.equal(reached(first, "talk-10"), true);
+  assert.equal(reached(first, "projects-2"), true);
+
+  // Even after chats and projects are deleted and ProgressBook reloads from disk, high-water marks hold
+  const afterDelete = new ProgressBook(home).read(3, NOW, { chats: 1, messages: 2, longestChat: 2, projects: 1 });
+  assert.equal(reached(afterDelete, "chats-5"), true, "chats milestone stays reached");
+  assert.equal(reached(afterDelete, "messages-10"), true, "messages milestone stays reached");
+  assert.equal(reached(afterDelete, "talk-10"), true, "long-chat milestone stays reached");
+  assert.equal(reached(afterDelete, "projects-2"), true, "projects milestone stays reached");
+  assert.equal(afterDelete.points, first.points, "points are never lost when chats are removed");
+}));
