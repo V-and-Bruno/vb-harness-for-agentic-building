@@ -93,8 +93,10 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
     }
   };
 
+  const set = (...nodes) => content.replaceChildren(...nodes.filter(Boolean));
+
   const startFlow = async () => {
-    content.replaceChildren(working("Checking your site…"));
+    set(working("Checking your site…"));
     try {
       const data = await get(query());
       if (!open) return;
@@ -108,35 +110,46 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
 
   const drawKeepFirst = (branchName, noteText = null) => {
     const command = `git merge ${branchName}`;
-    content.replaceChildren(
-      el("p", { text: `This build's changes are still on their own branch, so ${project} does not have them yet. Put them into your project first, then put the site online.` }),
+    const manual = el("details", { class: "note" },
+      el("summary", { text: "Or run it in a terminal" }),
       el("div", { class: "row command" }, el("code", { class: "grow", text: command }), copyButton(command)),
+    );
+    set(
+      el("p", { text: `This build's changes are still on their own branch, so ${project} does not have them yet. Keep them in your project first, then put the site online.` }),
       noteText && problem(noteText),
-      el("p", { class: "note", text: "Open a terminal in the project folder, run that line, then press below." }),
       el("div", { class: "row" },
-        button("I kept them — continue", async () => {
+        runId && button("Keep changes and continue", async () => {
+          try {
+            await post(`/api/runs/${runId}/keep`, { confirm: true });
+            await startFlow();
+          } catch (e) {
+            drawKeepFirst(branchName, e.message);
+          }
+        }, { primary: true }),
+        !runId && button("I kept them — continue", async () => {
           const data = await get(query());
           if (!open) return;
           if (data.kept) await startFlow();
-          else drawKeepFirst(branchName, "Those changes are not in the project folder yet. Run the command above, then try again.");
+          else drawKeepFirst(branchName, "Those changes are not in the project folder yet. Run the command below, then try again.");
         }, { primary: true }),
         button("Publish what is in the folder anyway", () => startFlow(), { quiet: true }),
       ),
+      manual,
     );
   };
 
   const drawState = (state) => {
     if (!state) {
-      content.replaceChildren(working("One moment…"));
+      set(working("One moment…"));
       return;
     }
     switch (state.step) {
       case "looking":
-        content.replaceChildren(working(state.says || "Checking…"));
+        set(working(state.says || "Checking…"));
         break;
 
       case "account":
-        content.replaceChildren(
+        set(
           el("h3", { text: "1. Sign in to Cloudflare (free)" }),
           el("p", { text: "Cloudflare hosts your site for free. Making an account and pressing Allow happen on Cloudflare's own page. Your password stays there." }),
           el("div", { class: "row" },
@@ -148,7 +161,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
 
       case "waiting": {
         const href = safeUrl(state.link);
-        content.replaceChildren(
+        set(
           working("Waiting for Cloudflare…"),
           el("p", { text: "Finish signing in on Cloudflare's page and press Allow." }),
           el("div", { class: "row" },
@@ -161,7 +174,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
 
       case "choose": {
         const accounts = Array.isArray(state.accounts) ? state.accounts : [];
-        content.replaceChildren(
+        set(
           el("h3", { text: "Choose your Cloudflare account" }),
           el("p", { text: "You have more than one account. Pick the one for this site." }),
           el("div", { class: "stack" }, accounts.map((a) =>
@@ -174,7 +187,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
       case "repair": {
         const hurdles = Array.isArray(state.hurdles) ? state.hurdles : [];
         const canFix = hurdles.some((h) => h.do === "repair");
-        content.replaceChildren(
+        set(
           el("h3", { text: "Fix before going online" }),
           el("p", { class: "note", text: "The live site is built for visitors (without preview tools or test passwords) once these are ready." }),
           ...hurdles.map((h) => el("div", { class: "pub-card" },
@@ -196,7 +209,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
         const submit = () => send({ press: "name", name: input.value, same: false });
         input.addEventListener("input", () => { preview.textContent = input.value.trim().toLowerCase() || "…"; });
         input.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); void submit(); } });
-        content.replaceChildren(
+        set(
           el("h3", { text: "Choose your site's address" }),
           el("label", {}, "Site name", input),
           el("div", { class: "pub-addr" }, state.before ?? "https://", preview, state.after ?? ".pages.dev"),
@@ -213,7 +226,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
       case "yes": {
         const pages = Number(state.pages) || 0;
         const pageWord = `${pages} ${pages === 1 ? "page" : "pages"}${state.web ? ", with database and admin panel" : ""}`;
-        content.replaceChildren(
+        set(
           el("h3", { text: state.online ? "Ready to update" : "Ready to put online" }),
           el("p", {}, el("strong", { text: "Everyone on the internet will be able to see this." })),
           el("div", { class: "pub-addr", text: state.likely ?? "" }),
@@ -229,7 +242,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
       case "working": {
         const steps = Array.isArray(state.steps) ? state.steps : [];
         const now = Number(state.now) || 0;
-        content.replaceChildren(
+        set(
           el("h3", { text: "Putting your site online…" }),
           el("ol", { class: "pub-steps" }, steps.map((label, i) =>
             el("li", { class: i < now ? "done" : i === now ? "now" : null },
@@ -262,7 +275,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
           passEl.value = "";
           void send({ press: "admin", email, password }).finally(() => { submitBtn.disabled = false; });
         });
-        content.replaceChildren(
+        set(
           el("h3", { text: "Create your admin sign-in" }),
           el("p", {}, "Choose your email and password for ", el("strong", { text: `${state.address ?? ""}/admin` }), ". Your password is never saved in a log or on this computer."),
           state.wrong && problem(state.wrong),
@@ -275,7 +288,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
       case "online": {
         const address = safeUrl(state.address);
         const panel = safeUrl(state.panel);
-        content.replaceChildren(
+        set(
           el("h3", { text: "Your site is online" }),
           el("div", { class: "pub-addr", text: address ?? String(state.address ?? "") }),
           el("div", { class: "row" },
@@ -301,7 +314,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
         const b = state.button ?? { text: "Try again", do: "again" };
         const href = safeUrl(b.href);
         const pressAction = b.do === "signIn" ? "signIn" : b.do === "name" ? "start" : "go";
-        content.replaceChildren(
+        set(
           el("h3", { text: "Something needs attention" }),
           el("p", { text: state.says || "Could not finish publishing." }),
           el("div", { class: "row" },
@@ -318,7 +331,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
       }
 
       default:
-        content.replaceChildren(working("One moment…"));
+        set(working("One moment…"));
     }
   };
 
