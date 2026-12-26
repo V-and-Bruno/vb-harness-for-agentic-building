@@ -7,6 +7,7 @@ import { ConfigError, ParseError, codeOf } from "./errors.ts";
 import { isDir, join, readJson, writeJson } from "./fsx.ts";
 import * as parse from "./parse.ts";
 import type { Json } from "./parse.ts";
+import { isThinkingLevel, type ThinkingLevel } from "./ui/chats.ts";
 
 /** A time a reminder comes at, in the computer's own time: "2026-12-25T09:00". As text, a later one is greater. */
 export type Slot = string;
@@ -20,7 +21,7 @@ export interface Reminder {
   time: string;
   /** what the model is told to write */
   text: string;
-  model: { profile: string; model: string; thinking?: "off" | "low" | "medium" | "high" | "max" };
+  model: { profile: string; model: string; thinking?: ThinkingLevel };
   /** the user was told that this model does not run on this computer, and chose it */
   online: boolean;
   paused: boolean;
@@ -201,6 +202,6 @@ function slotIn(value: unknown): Slot {
 function modelOf(value: unknown): Reminder["model"] {
   const m = parse.object(value, "model");
   const t = m["thinking"];
-  const thinking = t === "off" || t === "low" || t === "medium" || t === "high" || t === "max" ? t : undefined;
+  const thinking = isThinkingLevel(t) ? t : undefined;
   return { profile: parse.str(m["profile"], "model.profile"), model: parse.str(m["model"], "model.model"), ...(thinking === undefined ? {} : { thinking }) };
 }

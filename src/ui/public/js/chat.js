@@ -314,7 +314,8 @@ export function streamReply(id, chat, again) {
   on("done", (d) => {
     thought?.done(d.thinkingMs);
     paint();
-    node.append(...pageRows(steps), ...[after(text, true, d.usage, d.buildable)].filter(Boolean));
+    const buildable = d.finish === "stopped" ? false : d.buildable;
+    node.append(...pageRows(steps), ...[after(text, true, d.usage, buildable)].filter(Boolean));
     announce("The reply is finished.");
     void end().then(guessNext);
   });

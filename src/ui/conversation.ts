@@ -330,8 +330,9 @@ export class Conversation {
     const usage = sumUse(uses);
     const read = [...bench.steps, ...(assistant?.steps ?? [])];
     const BUILDABLE = /\n?\[buildable\]\s*$/i;
-    const buildable = !reminder && BUILDABLE.test(text);
-    const cleanText = buildable ? text.replace(BUILDABLE, "").trimEnd() : text;
+    const hasBuildableTag = !reminder && BUILDABLE.test(text);
+    const buildable = hasBuildableTag && finish !== "stopped";
+    const cleanText = hasBuildableTag ? text.replace(BUILDABLE, "").trimEnd() : text;
     if (finish !== "stopped" || cleanText.trim() !== "" || thinking !== "") {
       this.#o.chats.append(chat.id, { role: "assistant", content: cleanText, model: `${profile.name} · ${model}`, finish, ...(reminder ? {} : { buildable }), ...(thinking === "" ? {} : { thinking }),
         ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null || startOff ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),

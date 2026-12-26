@@ -208,8 +208,12 @@ export class Builds {
 
   #background(id: string, work: Work): void {
     if (this.isRunning(id)) throw new ConfigError(`run ${id} is busy`);
-    const done = [...this.#jobs].filter(([, j]) => !j.running);
-    for (const [old] of done.slice(0, Math.max(0, done.length - MAX_FINISHED_JOBS))) this.#jobs.delete(old);
+    const done = [...this.#jobs].filter(([old, j]) => !j.running && old !== id);
+    for (const [old] of done.slice(0, Math.max(0, done.length - MAX_FINISHED_JOBS))) {
+      this.#jobs.delete(old);
+      const status = String(this.#open(old).readRun()["status"] ?? "");
+      if (status === "done" || status === "plan_rejected") this.#choices.delete(old);
+    }
     const job: Job = { stopping: false, running: true, error: null };
     this.#jobs.delete(id); // so the map stays in order of start
     this.#jobs.set(id, job);

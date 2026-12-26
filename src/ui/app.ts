@@ -49,7 +49,7 @@ import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
 import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
-import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice, THINKING_LEVELS, type ThinkingLevel } from "./chats.ts";
+import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice, type ThinkingLevel, isThinkingLevel } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
 import { DesignDirections, directionKey, inspectDesignState, patchCssRootTokens, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
 import { keepBranch } from "./keep.ts";
@@ -538,7 +538,7 @@ export class App {
     if (!isObject(data)) return null;
     const { profile, model, thinking } = data;
     if (typeof profile !== "string" || typeof model !== "string" || !MODEL_ID.test(model) || this.#loaded?.config.profiles.has(profile) !== true) return null;
-    const level = typeof thinking === "string" && (THINKING_LEVELS as readonly string[]).includes(thinking) ? (thinking as ThinkingLevel) : undefined;
+    const level = isThinkingLevel(thinking) ? thinking : undefined;
     return level === undefined ? { profile, model } : { profile, model, thinking: level };
   }
 
