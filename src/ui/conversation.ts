@@ -337,7 +337,7 @@ export class Conversation {
         ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null || startOff ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),
         ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }), ...(usage === null ? {} : { usage }) });
     }
-    events.event("done", { finish, ...(reminder ? {} : { buildable }), ...(ms === null ? {} : { thinkingMs: ms }), ...(usage === null ? {} : { usage }) });
+    events.event("done", { finish, ...(reminder || finish === "stopped" ? {} : { buildable }), ...(ms === null ? {} : { thinkingMs: ms }), ...(usage === null ? {} : { usage }) });
   }
 
   // A reminder's chat has one tool: asking the user for a change to the page. No projects, tool servers, skills or other
