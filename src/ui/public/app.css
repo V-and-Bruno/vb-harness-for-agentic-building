@@ -1054,8 +1054,22 @@ button.cover:hover { border-color: var(--accent); }
 dialog[open] { animation: dialog-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 .toast { animation: toast-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 
+/* Calm VBH loading skeletons (shown on frame 0 before hydration, and while opening a chat) */
+.skel { display: block; border-radius: 5px; background: linear-gradient(90deg, var(--hover) 25%, color-mix(in srgb, var(--text) 10%, var(--hover)) 50%, var(--hover) 75%) 100% 0 / 240% 100%; animation: skel-shimmer 1.6s ease-in-out infinite; }
+@keyframes skel-shimmer { to { background-position: -60% 0; } }
+.skel-list { display: grid; gap: 8px; padding: 14px 12px; }
+.skel-row { height: 22px; transform: var(--lean); }
+.skel-home { display: grid; justify-items: center; align-content: center; gap: 14px; width: 100%; max-width: 640px; min-height: 100%; margin: 0 auto; padding: 32px 16px; }
+.skel-title { width: 240px; height: 28px; transform: var(--lean); }
+.skel-sub { width: 180px; height: 14px; }
+.skel-hub { display: grid; gap: 12px; width: 100%; margin-top: 12px; padding: 18px 20px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--surface); }
+.skel-chat { display: grid; gap: 18px; width: 100%; max-width: 720px; margin: 0 auto; padding: 20px 0; }
+.skel-bubble { justify-self: end; width: 48%; height: 38px; border-radius: 12px; }
+.skel-line { height: 14px; }
+.skel.w80 { width: 80%; } .skel.w72 { width: 72%; } .skel.w64 { width: 64%; } .skel.w56 { width: 56%; }
+
 @media (prefers-reduced-motion: reduce) {
-  .side, .panel, .menu, .model-pop, dialog[open], .toast, .pg-toast, .user-actions, .msg-flash,
+  .skel, .side, .panel, .menu, .model-pop, dialog[open], .toast, .pg-toast, .user-actions, .msg-flash,
   .weekdays button::before, .tp-mer::before, .tm-scope::before,
   .mp-cell i::after, .mp-tab::before, .mp-row::before { animation: none !important; transition: none !important; }
 }

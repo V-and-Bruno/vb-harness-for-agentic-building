@@ -26,7 +26,14 @@
       <button id="new-chat" class="row-btn" type="button" data-icon="compose"><span class="path">New chat</span><kbd data-key="Alt+N"></kbd></button>
       <button id="find" class="row-btn" type="button" data-icon="search"><span class="path">Search</span><kbd data-key="Ctrl+K"></kbd></button>
       <button id="open-taskmaster" class="row-btn" type="button" data-icon="checks"><span class="path">Taskmaster</span><span id="taskmaster-waiting" class="count" hidden></span></button>
-      <nav id="chat-list" class="chats" aria-label="Chat list"></nav>
+      <nav id="chat-list" class="chats" aria-label="Chat list" aria-busy="true">
+        <div class="skel-list" aria-hidden="true">
+          <span class="skel skel-row w80"></span>
+          <span class="skel skel-row w64"></span>
+          <span class="skel skel-row w72"></span>
+          <span class="skel skel-row w56"></span>
+        </div>
+      </nav>
       <div id="limits" class="limits" aria-label="Limits of your assistants" hidden></div>
       <button id="level" class="row-btn level" type="button" aria-label="Your progress" hidden></button>
       <button id="open-settings" class="row-btn" type="button" data-icon="gear"><span class="path">Settings</span></button>
@@ -45,7 +52,17 @@
       <button id="open-panel" class="btn quiet" type="button" hidden></button>
     </header>
     <div id="banner" class="banner" role="status" hidden></div>
-    <section id="view" class="view"></section>
+    <section id="view" class="view" aria-busy="true">
+      <div class="skel-home" aria-hidden="true">
+        <span class="skel skel-title"></span>
+        <span class="skel skel-sub"></span>
+        <div class="skel-hub">
+          <span class="skel skel-line w72"></span>
+          <span class="skel skel-line w56"></span>
+          <span class="skel skel-line w64"></span>
+        </div>
+      </div>
+    </section>
     <footer id="composer" class="composer">
       <div class="box">
         <div id="attached" class="attached" hidden></div>
