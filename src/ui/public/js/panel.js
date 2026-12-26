@@ -131,15 +131,43 @@ function drawVerdict(node, here) {
     }
   }, { quiet: state !== "warn", primary: state === "warn" && edits > 0 });
   node.className = `verdict ${state}`;
-  node.replaceChildren(el("div", { class: "row" }, sign, words, el("span", { class: "grow" }), run, branch && !card.demo && button("Keep changes", () => keep(card, branch), { keep: state === "good" })), ...(failed.length > 0 ? [list] : []));
+  const keptTag = card.run.kept === true && el("span", { class: "tag good", text: "Kept" });
+  node.replaceChildren(el("div", { class: "row" }, sign, words, el("span", { class: "grow" }), run,
+    keptTag || (branch && !card.demo && button("Keep changes", () => keep(card, branch, () => drawVerdict(node, here)), { keep: state === "good" }))),
+    ...(failed.length > 0 ? [list] : []));
 }
 
-// How to bring the branch into the project. The harness itself never merges.
-function keep(card, branch) {
+// Bring the checked branch into the user's project with one click, keeping the terminal command tucked away as a fallback.
+function keep(card, branch, onKept) {
   const command = `git merge ${branch}`;
-  const box = dialog("Keep changes", el("div", { class: "stack" }, el("p", { text: `They are saved on their own branch, and ${card.project} does not have them yet. To add them, open a terminal in the project's folder and run:` }),
-    el("div", { class: "row command" }, el("code", { class: "grow", text: command }), copyButton(command)), el("p", { class: "note", text: "Don't want them? Then there is nothing to do: your project is as it was." })),
-  [button("Done", () => box.close(), { primary: true })]);
+  const status = el("div");
+  const manual = el("details", { class: "note" },
+    el("summary", { text: "Or run it in a terminal" }),
+    el("div", { class: "row command" }, el("code", { class: "grow", text: command }), copyButton(command)),
+  );
+  const body = el("div", { class: "stack" },
+    el("p", { text: `Add these checked changes to ${card.project}? Nothing is uploaded or pushed.` }),
+    el("p", { class: "note", text: "Don't want them? Just click Cancel — your project is still untouched." }),
+    status,
+    manual,
+  );
+  const goKeep = button("Keep changes", async () => {
+    goKeep.disabled = true;
+    status.replaceChildren(el("p", { class: "note", text: `Saving changes to ${card.project}…` }));
+    try {
+      const r = await post(`/api/runs/${card.runId}/keep`, { confirm: true });
+      card.run = { ...card.run, kept: true };
+      announce(`Changes kept in ${card.project}.`);
+      status.replaceChildren(el("p", { class: "good", text: r.alreadyKept ? `${card.project} already has these changes.` : `Saved to ${card.project}.` }));
+      box.actions.replaceChildren(button("Done", () => box.close(), { primary: true }));
+      onKept?.();
+    } catch (e) {
+      manual.open = true;
+      status.replaceChildren(problem(e.message));
+      goKeep.disabled = false;
+    }
+  }, { keep: true });
+  const box = dialog("Keep changes", body, [button("Cancel", () => box.close()), goKeep]);
 }
 
 // --- the tabs ---

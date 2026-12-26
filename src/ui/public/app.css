@@ -734,7 +734,7 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 .reuse-mark { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding-right: 4px; color: var(--faint); font-size: 12px; white-space: nowrap; }
 .reuse-mark .icon { width: 13px; height: 13px; }
 .stats ~ .reuse { margin: 14px 0; padding: 0; }
-.toasts { position: fixed; right: 22px; top: calc(var(--bar) + 10px); z-index: 40; display: grid; justify-items: end; gap: 8px; pointer-events: none; }
+.toasts { position: fixed; right: 22px; bottom: 22px; z-index: 40; display: grid; justify-items: end; gap: 8px; pointer-events: none; }
 .reached { position: relative; isolation: isolate; display: flex; align-items: center; gap: 11px; padding: 11px 30px; animation: reached 4.5s both; }
 .reached::before { content: ""; position: absolute; z-index: -1; inset: 0 8px; border-left: 6px solid var(--success); border-radius: 5px; background: var(--pop); box-shadow: var(--shadow); transform: var(--lean); }
 .reached strong, .reached small { display: block; }
@@ -753,6 +753,11 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 
 /* Other models a reply asked */
 .helpers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+.build > .helpers { padding: 8px 14px; }
+.helper-pill { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 12.5px; color: var(--faint); }
+.helper-pill strong { flex: none; color: var(--text); }
+.helper-pill[data-state="done"] > .icon { color: var(--success); }
+.helper-pill[data-state="failed"] > .icon { color: var(--danger); }
 .helper { min-width: 0; max-width: 100%; overflow: hidden; border: 1.5px solid var(--line); border-radius: 6px; font-size: 13px; }
 .helper > summary { gap: 8px; min-width: 0; max-width: 100%; padding: 7px 12px; color: var(--faint); }
 .helper > summary strong { flex: none; color: var(--text); }

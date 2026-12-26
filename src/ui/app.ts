@@ -53,6 +53,7 @@ import { ChatTools, SECRETS } from "./chat-tools.ts";
 import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice, THINKING_LEVELS, type ThinkingLevel } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
 import { DesignDirections, directionKey, inspectDesignState, patchCssRootTokens, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
+import { keepBranch } from "./keep.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
@@ -172,6 +173,7 @@ export class App {
       return jsonReply(await this.#changes(id, true).save(path, text, version));
     }],
     ["POST", /^\/api\/runs\/([\w-]+)\/check$/, async (_, [id = ""]) => jsonReply(await this.#changes(id, true).check())],
+    ["POST", /^\/api\/runs\/([\w-]+)\/keep$/, async (r, [id = ""]) => (r.remote ? errorReply(403, "keeping changes is only available on this computer") : jsonReply(await this.#keepRun(id, bodyOf(r))))],
     ["POST", /^\/api\/demo$/, (r) => this.#demo(bodyOf(r))],
 
     ["GET", /^\/api\/previews$/, async () => jsonReply(await this.#previews.list())],
@@ -620,6 +622,19 @@ export class App {
     return { files, branch, edits: Array.isArray(edits) ? edits.length : 0, checks: isObject(editChecks) ? editChecks["gates"] : null };
   }
 
+  async #keepRun(id: string, data: Json): Promise<Json> {
+    if (data["confirm"] !== true) throw new ParseError("confirm before keeping changes");
+    if (this.#demos.has(id)) throw new ParseError("a demo build has no project to keep into");
+    const builds = this.#buildsOf(id);
+    if (builds.isRunning(id)) throw new ConfigError("the build is still going: wait for it, or stop it first");
+    const { config } = this.#ready();
+    const run = builds.info(id);
+    const repo = String(run["repo"] ?? "");
+    const branch = String(run["branch"] ?? "");
+    const res = await keepBranch(repo, branch, gateEnv(this.#o.env, config.gateEnvAllow), join(this.#home, ".cache"));
+    return { ...res };
+  }
+
   #changes(id: string, writing = false): Changes {
     const builds = this.#buildsOf(id);
     if (writing && builds.isRunning(id)) throw new ConfigError("the build is still going: wait for it, or stop it first");
@@ -949,11 +964,12 @@ export class App {
   // --- assistants, limits, tool servers, skills, progress ---
 
   /** Profiles that are assistants, by profile name. */
-  #connected(): { profile: string; id: string; label: string; model: string; recommendedMode: string | null; models: readonly { id: string; label: string }[] }[] {
+  #connected(): { profile: string; id: string; label: string; model: string; recommendedMode: string | null; models: readonly { id: string; label: string }[]; plans: boolean; builds: boolean }[] {
+    const roles = this.#loaded?.config.roles;
     return [...(this.#loaded?.config.profiles.values() ?? [])].flatMap((p) => {
       const id = toolOf(p.baseUrl);
       const a = id === null ? undefined : this.#assistants.all.get(id);
-      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, recommendedMode: a.recommendedMode, models: a.models }];
+      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, recommendedMode: a.recommendedMode, models: a.models, plans: roles?.planner === p.name && roles?.implementer !== p.name, builds: roles?.implementer === p.name }];
     });
   }
 
@@ -968,7 +984,7 @@ export class App {
     const { config } = this.#loaded ?? {};
     return states.map((s) => {
       const mine = connected.find((c) => c.profile === s.id && c.id === s.id);
-      return { ...s, connected: mine !== undefined, model: mine?.model ?? "default", helper: config?.helpers.includes(s.id) ?? false, builds: config?.roles.implementer === s.id };
+      return { ...s, connected: mine !== undefined, model: mine?.model ?? "default", helper: config?.helpers.includes(s.id) ?? false, plans: config?.roles.planner === s.id && config?.roles.implementer !== s.id, builds: config?.roles.implementer === s.id };
     });
   }
 

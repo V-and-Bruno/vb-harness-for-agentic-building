@@ -1416,3 +1416,8 @@ its last step. The harness now tries once more as the computer's user. A name th
   change and sell it, but must keep the copyright notices and pass on `NOTICE`. That is why it was chosen over MIT.
 - **A new goal or new days off count from the day they are chosen.** `progress.json` keeps which ones applied from when (`rules`), so no
   change can end or shorten an old streak.
+
+## One-click Keep changes (1.2.1, approved by the owner on 2026-12-26)
+
+- **Why:** Asking a non-coder to open a terminal and run `git merge harness/...` at the very end of a successful build stopped them from finishing.
+- **How it stays safe (I3, I4, I11):** `src/ui/keep.ts` is the tenth approved `exec.run` site, reachable only via localhost-only `POST /api/runs/:id/keep` with `{ confirm: true }` (blocked on LAN, unreachable by any model or tool, refused for demos and running builds). It accepts only `^harness/r\d{8}-\d{6}-[0-9a-f]{4}$` branch names, refuses dirty checkouts, disables git hooks (`-c core.hooksPath=<empty>` and `--no-verify`), and aborts cleanly on conflict. `src/repo/git.ts`'s `gitAllowed` remains unchanged (no `merge` for builds or models), and the terminal command remains available in a collapsed fallback.

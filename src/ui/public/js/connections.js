@@ -97,6 +97,16 @@ function assistant(a, change, again) {
     setting("Model", "Which of its models to use by default.", dropdown(`Model of ${a.label}`, [...a.models.map((m) => [m.id, m.label]), ...(known ? [] : [[a.model, a.model]])], a.model, (model) => change("connect", { id: a.id, model }))),
     el("details", {}, el("summary", {}, icon("right"), "Use another model by name"), el("div", { class: "row" }, custom, button("Use", () => change("connect", { id: a.id, model: custom.value.trim() })))),
     setting("Other models may ask it", "Up to 4 questions in one reply. Each one counts toward your plan.", toggle(`Other models may ask ${a.label}`, a.helper, (helper) => change("connect", { id: a.id, helper }))),
+    !a.builds && setting("Plans and reviews builds", a.plans ? "Plans and reviews while your local model writes the code." : "Recommended with a small local model: lets this assistant plan and review while your local model writes the code.",
+      a.plans ? el("div", { class: "row" }, el("span", { class: "tag", text: "in use" }), button("Stop", async () => {
+        await post("/api/settings", { second: null });
+        await loadState();
+        await again();
+      }, { quiet: true })) : button("Use for planning", async () => {
+        await post("/api/settings", { second: a.id });
+        await loadState();
+        await again();
+      })),
     setting("Writes the code in Build", a.builds ? "It plans, writes and reviews. Choose another model for that in Models." : "Until you turn this on, Build keeps using your current model.",
       a.builds ? el("span", { class: "tag", text: "in use" }) : button("Use for builds", async () => {
         if (await confirmed(`Build with ${a.label}?`, `${a.label} then plans, writes and reviews every build. The code it needs is sent to that tool, and a build can use a good part of your 5-hour limit.`, "Use it")) await change("connect", { id: a.id, everything: true });
