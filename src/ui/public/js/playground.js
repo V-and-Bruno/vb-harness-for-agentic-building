@@ -454,17 +454,19 @@ export async function renderPlayground(opts = {}) {
       }, { icon: "eye", quiet: true })
       : (hasPreviewCmd && button("Live site", async () => {
         const seq = targetSeq;
+        const targetProject = pg.state.project;
+        const stale = () => seq !== targetSeq || pg.state.project !== targetProject;
         showToast("Starting live site…");
-        const view = await post("/api/previews/start", opts.runId ? { run: opts.runId } : { project: pg.state.project }).catch((e) => {
-          if (seq === targetSeq) showToast(e.message);
+        const view = await post("/api/previews/start", opts.runId ? { run: opts.runId } : { project: targetProject }).catch((e) => {
+          if (!stale()) showToast(e.message);
           return null;
         });
-        if (!view || seq !== targetSeq) return;
+        if (!view || stale()) return;
         for (let i = 0; i < 15 && view.alive && !view.ready; i += 1) {
           await new Promise((r) => setTimeout(r, 500));
-          if (seq !== targetSeq) return;
+          if (stale()) return;
           const list = await get("/api/previews").catch(() => []);
-          if (seq !== targetSeq) return;
+          if (stale()) return;
           const cur = list.find((p) => p.key === view.key);
           if (cur?.ready) {
             pg.state.previewUrl = cur.url;
@@ -474,7 +476,7 @@ export async function renderPlayground(opts = {}) {
             return;
           }
         }
-        if (seq !== targetSeq) return;
+        if (stale()) return;
         if (view.ready) {
           pg.state.previewUrl = view.url;
           pg.useLive = true;
