@@ -79,9 +79,14 @@ export function modelChoice() {
   return thinking ? { profile: m.profile, model: m.model, thinking } : { profile: m.profile, model: m.model };
 }
 
+let abilitiesSeq = 0;
+
 export async function loadAbilities() {
+  const seq = ++abilitiesSeq;
   const choice = modelChoice();
-  can = choice === null ? { images: false, tools: false } : await get(`/api/abilities?${new URLSearchParams({ profile: choice.profile, model: choice.model })}`).catch(() => can);
+  const next = choice === null ? { images: false, tools: false } : await get(`/api/abilities?${new URLSearchParams({ profile: choice.profile, model: choice.model })}`).catch(() => null);
+  if (seq !== abilitiesSeq) return;
+  if (next !== null) can = next;
   sync();
 }
 
@@ -496,39 +501,35 @@ export function pickModel(anchor = $("model")) {
   (box.querySelector('.mp-row[aria-checked="true"]') ?? box.querySelector(".mp-row"))?.focus({ focusVisible: false });
 }
 
+// --- sending messages ---
+
 export async function send() {
-  if ($("send").disabled) return;
-  dropGuess();
-  const live = streamOf(app.chat);
-  if (live !== null) await stop(true);
-  const text = input().value;
-  const command = /^\/(compact|clear)$/.exec(text.trim())?.[1];
-  if (command && app.chat) {
-    input().value = "";
-    return go(command);
-  }
-  const reads = mode === "chat" && can.tools ? project()?.name ?? "" : "";
-  if (mode === "build" && project() === null) {
-    sending = true;
-    say("Making the project…");
-    try {
-      await newProject(text);
-    } catch (e) {
-      return say(e.message, true);
-    } finally {
-      sending = false;
-      sync();
-    }
-  }
-  const body = mode === "build" ? { mode, text, project: project().name, model: modelChoice() } : { mode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
+  if ($("send").disabled || sending) return;
   sending = true;
-  say(null);
+  sync();
+  const sendMode = mode;
   try {
+    dropGuess();
+    const live = streamOf(app.chat);
+    if (live !== null) await stop(true);
+    const text = input().value;
+    const command = /^\/(compact|clear)$/.exec(text.trim())?.[1];
+    if (command && app.chat) {
+      input().value = "";
+      return go(command);
+    }
+    const reads = sendMode === "chat" && can.tools ? project()?.name ?? "" : "";
+    if (sendMode === "build" && project() === null) {
+      say("Making the project…");
+      await newProject(text);
+    }
+    const body = sendMode === "build" ? { mode: sendMode, text, project: project().name, model: modelChoice() } : { mode: sendMode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
+    say(null);
     const chat = app.chat ?? await post("/api/chats", { model: modelChoice() });
     await post(`/api/chats/${chat.id}/send`, body).then(async (sent) => {
       remember(draftKey(), "");
       input().value = "";
-      if (mode === "chat") [pictures, documents] = [[], []];
+      if (sendMode === "chat") [pictures, documents] = [[], []];
       await show(chat, sent, body);
     });
     say(null);

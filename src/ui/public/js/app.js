@@ -41,19 +41,25 @@ function chatSkeleton() {
   );
 }
 
+let openSeq = 0;
+
 async function openChat(id, focusIndex = null) {
   if (!await leave()) return;
+  const seq = ++openSeq;
   $("view").setAttribute("aria-busy", "true");
   $("view").replaceChildren(chatSkeleton());
   let chat;
   try {
     chat = await get(`/api/chats/${id}`);
   } catch (e) {
-    $("view").replaceChildren(el("div", { class: "home" }, el("h2", { text: "Could not open that chat" }), el("p", { class: "note", text: e.message }), button("Back to home", () => void openHome())));
+    if (seq === openSeq) {
+      $("view").removeAttribute("aria-busy");
+      $("view").replaceChildren(el("div", { class: "home" }, el("h2", { text: "Could not open that chat" }), el("p", { class: "note", text: e.message }), button("Back to home", () => void openHome())));
+    }
     throw e;
-  } finally {
-    $("view").removeAttribute("aria-busy");
   }
+  if (seq !== openSeq) return;
+  $("view").removeAttribute("aria-busy");
   app.chat = chat;
   loadDraft();
   setMode(chat.messages.at(-1)?.role === "build" ? "build" : "chat");
@@ -173,7 +179,9 @@ async function drawChats() {
   let group = null;
   const sorted = [...chats.filter(active), ...chats.filter((c) => !active(c))];
   $("chat-list").replaceChildren(...sorted.slice(0, SHOWN).flatMap((c) => {
-    const heading = group === (group = active(c) ? "In progress" : ageOf(c.updated)) ? [] : [el("div", { class: "heading", text: group })];
+    const nextGroup = active(c) ? "In progress" : ageOf(c.updated);
+    const heading = group === nextGroup ? [] : [el("div", { class: "heading", text: nextGroup })];
+    group = nextGroup;
     return [...heading, el("button", { type: "button", class: "row-btn chat-row", title: c.title, "aria-current": c.id === app.chat?.id ? "true" : null, onclick: () => openChat(c.id) }, c.reminder && icon("bell"), el("span", { class: "path", text: c.title }), stateOf(c))];
   }), ...(sorted.length > SHOWN ? [el("button", { type: "button", class: "row-btn", onclick: finder }, icon("search"), el("span", { class: "path", text: `Search all ${sorted.length.toLocaleString()} chats` }))] : []));
 }
