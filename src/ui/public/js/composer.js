@@ -54,8 +54,11 @@ const thinkingKey = (m) => `thinking.${m.profile}:${m.model}`;
 export function thinkingOf(m = model()) {
   const levels = m?.thinkingLevels;
   if (!Array.isArray(levels) || levels.length === 0) return null;
-  const fromChat = app.chat?.model?.profile === m.profile && app.chat.model.model === m.model ? app.chat.model.thinking : null;
-  if (fromChat && levels.includes(fromChat)) return fromChat;
+  const chatModel = app.chat?.model;
+  if (chatModel && chatModel.profile === m.profile && chatModel.model === m.model) {
+    if (chatModel.thinking && levels.includes(chatModel.thinking)) return chatModel.thinking;
+    return m.defaultThinking && levels.includes(m.defaultThinking) ? m.defaultThinking : levels[0];
+  }
   const fromPick = picked?.profile === m.profile && picked.model === m.model ? picked.thinking : null;
   if (fromPick && levels.includes(fromPick)) return fromPick;
   const saved = remembered(thinkingKey(m));
@@ -282,9 +285,9 @@ export function others() {
 }
 
 /** Quiet plan-limit strip for an assistant tab, or local-computer note. */
-function quotaStrip(group, activeModel) {
+function quotaStrip(group) {
   if (group.assistant === null) {
-    return el("div", { class: "mp-quota" }, activeModel?.error ? "Not running on this computer" : "Runs on this computer");
+    return el("div", { class: "mp-quota" }, group.models.every((m) => m.error) ? "Not running on this computer" : "Runs on this computer");
   }
   const entry = limitsOf(group.assistant.id);
   const win = (minutes) => entry?.windows?.find((w) => w.minutes === minutes && typeof w.used === "number") ?? null;
@@ -318,7 +321,7 @@ function rowNote(m, group, localProfiles) {
   if (m.error) return group.assistant ? "not installed" : "not running";
   if (group.assistant && m.model === "default") return "Your plan decides";
   if (!group.assistant && localProfiles > 1) return m.profile;
-  return "";
+  return null;
 }
 
 export function pickModel(anchor = $("model")) {
@@ -421,7 +424,7 @@ export function pickModel(anchor = $("model")) {
       );
     }));
 
-    const quota = quotaStrip(group, activeModel);
+    const quota = quotaStrip(group);
     const under = quota ? el("div", { class: "mp-under" }, quota) : null;
 
     const cueText = levels.length === 0
@@ -469,8 +472,9 @@ export function pickModel(anchor = $("model")) {
       cellsWrap.append(cell);
     }
 
+    const thinkTitle = activeGroup.id === group.id ? "Thinking" : `Thinking · ${nameOf(activeModel)}`;
     const foot = el("div", { class: "mp-foot" },
-      el("div", { class: "mp-say" }, el("b", { text: "Thinking" }), cueEl),
+      el("div", { class: "mp-say" }, el("b", { text: thinkTitle }), cueEl),
       cellsWrap,
     );
 
@@ -479,7 +483,7 @@ export function pickModel(anchor = $("model")) {
       el("button", { type: "button", class: "mp-link", onclick: () => { close(); go("settings", "models"); } }, icon("sliders"), "More models…"),
     );
 
-    box.replaceChildren(head, el("div", { class: "mp-body" }, rows, under), foot, links);
+    box.replaceChildren(head, el("div", { class: "mp-body" }, rows, under), foot, ...(links ? [links] : []));
   };
 
   render();
@@ -487,6 +491,7 @@ export function pickModel(anchor = $("model")) {
   place();
   document.addEventListener("pointerdown", outside, true);
   document.addEventListener("keydown", onKey, true);
+  (box.querySelector('.mp-row[aria-checked="true"]') ?? box.querySelector(".mp-row"))?.focus({ focusVisible: false });
 }
 
 export async function send() {

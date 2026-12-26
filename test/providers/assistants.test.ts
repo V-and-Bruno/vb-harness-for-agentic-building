@@ -195,3 +195,24 @@ test("assistants: thinking levels are parsed, validated, and passed into argv wh
   fs.writeFileSync(tools.file, JSON.stringify(list));
   assert.throws(() => new Assistants({ env: { ...process.env } as Env, dir, file: tools.file }), ParseError);
 }));
+
+test("ui: changing thinking level persists on the chat without adding a handover note", () => withDir(async (dir) => {
+  const cfg = join(dir, "config.json");
+  fs.writeFileSync(cfg, JSON.stringify({
+    profiles: { local: { baseUrl: "http://127.0.0.1:19999/v1", model: "demo" } },
+    roles: { planner: "local", implementer: "local", fixer: "local", reviewer: "local", verifier: "local", summarizer: "local", rescuer: "local", tester: "local" },
+  }));
+  const app = new App({ configPath: cfg, token: "tok", env: { PATH: "" }, pipelineFor: () => { throw new Error("unused"); } });
+  try {
+    const made = JSON.parse(String((await app.call({ method: "POST", path: "/api/chats", query: {}, headers: {}, body: JSON.stringify({ model: { profile: "local", model: "demo", thinking: "low" } }), remote: false })).body)) as { id: string; model: { thinking?: string }; messages: unknown[] };
+    assert.equal(made.model.thinking, "low");
+    const updated = JSON.parse(String((await app.call({ method: "POST", path: `/api/chats/${made.id}/model`, query: {}, headers: {}, body: JSON.stringify({ profile: "local", model: "demo", thinking: "high" }), remote: false })).body)) as { model: { thinking?: string }; messages: unknown[] };
+    assert.equal(updated.model.thinking, "high");
+    assert.equal(updated.messages.length, 0);
+    // Invalid thinking value is stripped rather than stored.
+    const stripped = JSON.parse(String((await app.call({ method: "POST", path: `/api/chats/${made.id}/model`, query: {}, headers: {}, body: JSON.stringify({ profile: "local", model: "demo", thinking: "turbo" }), remote: false })).body)) as { model: { thinking?: string } };
+    assert.equal(stripped.model.thinking, undefined);
+  } finally {
+    await app.close();
+  }
+}));

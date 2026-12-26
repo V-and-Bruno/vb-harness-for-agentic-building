@@ -1008,7 +1008,6 @@ button.cover:hover { border-color: var(--accent); }
 
 /* Model & thinking popover (01A slanted provider ribbon + 01C five-cell thinking bar) */
 .model-pop { position: fixed; z-index: 20; width: min(384px, calc(100vw - 16px)); border-radius: 10px; background: var(--pop); box-shadow: var(--shadow); animation: appear 0.14s ease-out; --mp-track: color-mix(in srgb, var(--text) 12%, var(--pop)); --mp-rest: color-mix(in srgb, var(--text) 42%, var(--pop)); --mp-ramp: linear-gradient(90deg, #62d6ff, #a58bff 50%, #ff8ac4); }
-@keyframes appear { from { opacity: 0; transform: translateY(3px) scale(0.99); } }
 .mp-head { padding: 11px 18px 9px; color: var(--faint); font-size: 12px; font-weight: 600; }
 .mp-tabs { display: flex; flex-wrap: nowrap; gap: 2px; padding: 11px 13px 10px; overflow-x: auto; scrollbar-width: none; }
 .mp-tab { position: relative; isolation: isolate; flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 28px; padding: 0 9px; border: 0; background: none; color: var(--faint); font-size: 12.5px; font-weight: 600; white-space: nowrap; transition: color 0.14s; }
