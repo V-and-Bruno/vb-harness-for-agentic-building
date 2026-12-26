@@ -102,6 +102,9 @@ type Handler = (request: Request, args: string[]) => Promise<Reply> | Reply;
 const THINKING_TO_EFFORT: Record<ThinkingLevel, Profile["thinking"]["effort"]> = {
   off: "none", low: "low", medium: "medium", high: "high", max: "xhigh",
 };
+const THINKING_TO_BUDGET: Record<ThinkingLevel, number> = {
+  off: 0, low: 1024, medium: 4096, high: 12288, max: 24576,
+};
 
 /** Apply a composer model pick to a build's config, replacing every role that used the default implementer. */
 function configForChoice(config: Config, choice: ModelChoice | null | undefined): Config {
@@ -109,8 +112,14 @@ function configForChoice(config: Config, choice: ModelChoice | null | undefined)
   const base = config.profiles.get(choice.profile);
   if (base === undefined) return config;
   const profiles = new Map(config.profiles);
-  const effort = choice.thinking === undefined ? null : THINKING_TO_EFFORT[choice.thinking];
-  profiles.set(choice.profile, { ...base, model: choice.model, ...(effort === null ? {} : { thinking: { ...base.thinking, effort } }) });
+  const thinking = choice.thinking === undefined
+    ? base.thinking
+    : {
+      ...base.thinking,
+      effort: THINKING_TO_EFFORT[choice.thinking],
+      budgetTokens: base.thinking.control === "budget" || base.thinking.budgetTokens === 0 ? THINKING_TO_BUDGET[choice.thinking] : base.thinking.budgetTokens,
+    };
+  profiles.set(choice.profile, { ...base, model: choice.model, thinking });
   const prev = config.roles.implementer;
   const roles = { ...config.roles } as Record<Role, string>;
   for (const role of ROLES) {
@@ -341,7 +350,7 @@ export class App {
   }
 
   async #state(remote = false): Promise<Json> {
-    return { version: VERSION, ...(remote ? {} : { runtime: { node: process.version, platform: process.platform }, configPath: this.#file }), configured: this.#loaded !== null, buildProfile: this.#loaded?.config.roles.implementer ?? null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", chats: this.#chatList(remote), models: await this.#modelList(),
+    return { version: VERSION, ...(remote ? {} : { runtime: { node: process.version, platform: process.platform }, configPath: this.#file }), configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", chats: this.#chatList(remote), models: await this.#modelList(),
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }

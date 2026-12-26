@@ -256,7 +256,7 @@ export class Assistants {
     }));
   }
 
-  /** @returns static models plus any models reported by the tool's read-only listModels command (cached 5 min) */
+  /** @returns static models plus any models reported by the tool's read-only listModels command (cached 5 min; failures 30 s) */
   modelsOf(id: string): Promise<readonly { id: string; label: string }[]> {
     const a = this.get(id);
     if (a.listModels === null || this.#find(a) === null) return Promise.resolve(a.models);

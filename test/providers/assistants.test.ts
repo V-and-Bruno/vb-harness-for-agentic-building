@@ -284,7 +284,9 @@ test("assistants: modelsOf discovers valid provider/model ids, filters junk, and
 
   const a = new Assistants({ env: { ...process.env } as Env, dir, file: tools.file });
   const [first, second] = await Promise.all([a.modelsOf("dyn"), a.modelsOf("dyn")]);
+  const third = await a.modelsOf("dyn");
   assert.deepEqual(first.map((m) => m.id), ["default", "alpha/model-one", "beta/model-two"]);
   assert.deepEqual(second.map((m) => m.id), ["default", "alpha/model-one", "beta/model-two"]);
+  assert.deepEqual(third.map((m) => m.id), ["default", "alpha/model-one", "beta/model-two"]);
   assert.equal(fs.readFileSync(countFile, "utf8").trim().split("\n").length, 1);
 }));
