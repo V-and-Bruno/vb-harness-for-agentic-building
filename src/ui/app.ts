@@ -19,7 +19,7 @@ import { McpClient } from "../mcp.ts";
 import { AnyStream, Gateway } from "../model/gateway.ts";
 import { Http, type HttpLike, isOk } from "../model/http.ts";
 import { placeOf } from "../model/place.ts";
-import { ENV_NAME, type Profile, ROLES, type Role } from "../model/profiles.ts";
+import { ENV_NAME, type Profile } from "../model/profiles.ts";
 import { Probe, describeCapabilities } from "../model/probe.ts";
 import { Stream } from "../model/stream.ts";
 import { MODES, SECOND_PROFILE, SECOND_ROLES, currentMode, primaryProfile, secondProfile } from "../modes.ts";
@@ -49,7 +49,8 @@ import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
 import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
-import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice, type ThinkingLevel, isThinkingLevel } from "./chats.ts";
+import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
+import { MODEL_ID, configForChoice, defaultThinkingFor, parseModelChoice } from "./model-choice.ts";
 import { Conversation, checkImages } from "./conversation.ts";
 import { DesignDirections, directionKey, inspectDesignState, patchCssRootTokens, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
 import { keepBranch } from "./keep.ts";
@@ -70,7 +71,6 @@ const PROGRAM = slash(fileURLToPath(new URL("../cli/main.ts", import.meta.url)))
 const INSTALLED = fileURLToPath(new URL("../..", import.meta.url)).replace(/[\\/]$/, "");
 const TYPES: Record<string, string> = { css: "text/css; charset=utf-8", js: SCRIPT, woff2: "font/woff2", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json", txt: "text/plain; charset=utf-8" };
 const STATIC = /^\/(?:[a-z][a-z-]*|js\/[a-z][a-z-]*|fonts\/[A-Za-z][A-Za-z-]*)\.(css|js|woff2|svg|png|webmanifest|txt)$/;
-const MODEL_ID = /^[\w.:/@-]{1,200}$/;
 /** How long one step of an import reads, so the page can show how far it is. */
 const IMPORT_BUDGET_MS = 1500;
 const NO_MODEL = "set up a model provider first (Settings)";
@@ -99,33 +99,17 @@ export interface AppOptions {
 interface Loaded { config: Config; projects: Projects; conversation: Conversation; probe: Probe; suggestions: Suggestions }
 type Handler = (request: Request, args: string[]) => Promise<Reply> | Reply;
 
-const THINKING_TO_EFFORT: Record<ThinkingLevel, Profile["thinking"]["effort"]> = {
-  off: "none", low: "low", medium: "medium", high: "high", max: "xhigh",
-};
-const THINKING_TO_BUDGET: Record<ThinkingLevel, number> = {
-  off: 0, low: 1024, medium: 4096, high: 12288, max: 24576,
-};
+/** Safe git branch name extracted from a run record, or null when missing/unsafe. */
+function branchOf(run: Json): string | null {
+  return typeof run["branch"] === "string" && /^[\w./-]+$/.test(run["branch"]) && !run["branch"].startsWith("-") ? run["branch"] : null;
+}
 
-/** Apply a composer model pick to a build's config, replacing every role that used the default implementer. */
-function configForChoice(config: Config, choice: ModelChoice | null | undefined): Config {
-  if (choice == null) return config;
-  const base = config.profiles.get(choice.profile);
-  if (base === undefined) return config;
-  const profiles = new Map(config.profiles);
-  const thinking = choice.thinking === undefined
-    ? base.thinking
-    : {
-      ...base.thinking,
-      effort: THINKING_TO_EFFORT[choice.thinking],
-      budgetTokens: base.thinking.control === "budget" || base.thinking.budgetTokens === 0 ? THINKING_TO_BUDGET[choice.thinking] : base.thinking.budgetTokens,
-    };
-  profiles.set(choice.profile, { ...base, model: choice.model, thinking });
-  const prev = config.roles.implementer;
-  const roles = { ...config.roles } as Record<Role, string>;
-  for (const role of ROLES) {
-    if (roles[role] === prev) roles[role] = choice.profile;
+/** Apply validated VB Scoot design tokens through ScootTools, throwing ParseError on rejection. */
+async function applyScootTokens(scoot: ScootTools, tokens: Record<string, string>): Promise<void> {
+  for (const [name, value] of Object.entries(tokens)) {
+    const out = await scoot.call("scoot_design", { name, value });
+    if (!out.ok) throw new ParseError(out.text);
   }
-  return { ...config, profiles, roles };
 }
 
 /**
@@ -395,9 +379,7 @@ export class App {
       const tool = toolOf(profile.baseUrl);
       const a = tool === null ? null : this.#assistants.get(tool);
       const thinkingLevels = a !== null ? [...(a.thinking?.levels ?? [])] : ["off", "low", "medium", "high"];
-      const defaultThinking = a !== null ? (a.thinking?.default ?? null)
-        : profile.thinking.effort === "none" || profile.thinking.budgetTokens === 0 ? "off"
-          : profile.thinking.effort === "low" || profile.thinking.effort === "high" ? profile.thinking.effort : "medium";
+      const defaultThinking = defaultThinkingFor(profile, a !== null ? (a.thinking?.default ?? null) : undefined);
       return { ...m, place: placeOf(profile, m.model), reminds: m.model !== "auto" && this.#onlyAnswers(profile), thinkingLevels, defaultThinking };
     });
   }
@@ -535,11 +517,7 @@ export class App {
 
   // A choice from the page, when its profile is configured.
   #modelChoice(data: unknown): ModelChoice | null {
-    if (!isObject(data)) return null;
-    const { profile, model, thinking } = data;
-    if (typeof profile !== "string" || typeof model !== "string" || !MODEL_ID.test(model) || this.#loaded?.config.profiles.has(profile) !== true) return null;
-    const level = isThinkingLevel(thinking) ? thinking : undefined;
-    return level === undefined ? { profile, model } : { profile, model, thinking: level };
+    return parseModelChoice(data, this.#loaded?.config.profiles);
   }
 
   // --- builds ---
@@ -564,7 +542,7 @@ export class App {
     const setup = run["status"] === "failed" && isDir(repo) ? { setupFixes: (await this.#runFixes(repo, run)).map(fixView) } : {};
     const stack = isDir(repo) ? this.#loaded.projects.stackFor(repo) : null;
     const scoot = stack !== null && isScoot(stack);
-    const branch = typeof run["branch"] === "string" && /^[\w./-]+$/.test(run["branch"]) && !run["branch"].startsWith("-") ? run["branch"] : null;
+    const branch = branchOf(run);
     const kept = scoot && branch !== null && run["status"] === "done" && isDir(repo) ? await this.#isKept(repo, branch) : false;
     return {
       ...setup,
@@ -604,7 +582,7 @@ export class App {
     if (runId !== "") {
       const run = this.#buildsOf(runId).info(runId);
       runRepo = String(run["repo"] ?? "");
-      if (typeof run["branch"] === "string" && /^[\w./-]+$/.test(run["branch"]) && !run["branch"].startsWith("-")) branch = run["branch"];
+      branch = branchOf(run);
       if (projectName === "" && isDir(runRepo)) {
         const want = realpath(runRepo);
         const match = projects.list().find((p) => isDir(p.path) && realpath(p.path) === want);
@@ -664,12 +642,19 @@ export class App {
     return { ...res };
   }
 
+  /** Resolve the home folder, config, and raw env for either a user build or a scripted demo build. */
+  #buildContext(builds: Builds): { home: string; config: Config; env: Env } {
+    if (builds === this.#demos) {
+      return { home: this.#demoDir, config: loadConfig(join(this.#demoDir, "config.json"), this.#o.env), env: demoEnv(this.#o.env) };
+    }
+    return { home: this.#home, config: this.#ready().config, env: this.#o.env };
+  }
+
   #changes(id: string, writing = false): Changes {
     const builds = this.#buildsOf(id);
     if (writing && builds.isRunning(id)) throw new ConfigError("the build is still going: wait for it, or stop it first");
-    const home = builds === this.#demos ? this.#demoDir : this.#home;
-    const config = builds === this.#demos ? loadConfig(join(home, "config.json"), this.#o.env) : this.#ready().config;
-    return new Changes(reattach({ config, store: builds.store(id), env: builds === this.#demos ? demoEnv(this.#o.env) : this.#o.env, cacheDir: join(home, ".cache") }));
+    const { home, config, env } = this.#buildContext(builds);
+    return new Changes(reattach({ config, store: builds.store(id), env, cacheDir: join(home, ".cache") }));
   }
 
   // {"project": name} serves a copy of the project's last commit, {"run": id} what a build made.
@@ -763,8 +748,7 @@ export class App {
     return { root: proj.path, project: proj.name, runId: null, stack, previewUrl: preview?.url ?? null };
   }
 
-  async #designState(query: Request["query"]): Promise<Json> {
-    const target = await this.#designTarget({ project: query["project"], run: query["run"] });
+  #inspectDesign(target: { root: string; project: string; runId: string | null; stack: Stack | null; previewUrl: string | null }, stylesheet: string | null) {
     return inspectDesignState({
       root: target.root,
       project: target.project,
@@ -772,8 +756,13 @@ export class App {
       runId: target.runId,
       previewUrl: target.previewUrl,
       protectedPaths: target.stack?.protectedPaths ?? [],
-      stylesheet: query["stylesheet"] ?? null,
-    }) as unknown as Json;
+      stylesheet,
+    });
+  }
+
+  async #designState(query: Request["query"]): Promise<Json> {
+    const target = await this.#designTarget({ project: query["project"], run: query["run"] });
+    return this.#inspectDesign(target, query["stylesheet"] ?? null) as unknown as Json;
   }
 
   async #designTokens(data: Json): Promise<Reply> {
@@ -784,15 +773,7 @@ export class App {
     if (!["live", "run", "preview"].includes(apply)) throw new ParseError("apply: expected live, run, or preview");
 
     const target = await this.#designTarget({ project, run });
-    const state = inspectDesignState({
-      root: target.root,
-      project: target.project,
-      stackName: target.stack?.name ?? null,
-      runId: target.runId,
-      previewUrl: target.previewUrl,
-      protectedPaths: target.stack?.protectedPaths ?? [],
-      stylesheet,
-    });
+    const state = this.#inspectDesign(target, stylesheet);
     const validated = validateDesignTokens(state.kind, data["tokens"], state.roles);
 
     if (apply === "live") {
@@ -805,40 +786,47 @@ export class App {
         target: apply === "run" ? `build ${target.runId ?? ""}` : `preview copy of ${target.project}`,
       });
     }
-    if (apply === "run") {
-      if (target.runId === null) throw new ParseError("apply=run requires a build run id (your main checkout is never edited directly)");
-      const changes = this.#changes(target.runId, true);
-      if (state.kind === "scoot") {
-        const builds = this.#buildsOf(target.runId);
-        const home = builds === this.#demos ? this.#demoDir : this.#home;
-        const config = builds === this.#demos ? loadConfig(join(home, "config.json"), this.#o.env) : this.#ready().config;
-        const env = gateEnv(builds === this.#demos ? demoEnv(this.#o.env) : this.#o.env, config.gateEnvAllow);
-        const setup = reattach({ config, store: builds.store(target.runId), env, cacheDir: join(home, ".cache") });
-        const hasPkg = isFile(join(setup.worktree.root, "node_modules/vb-scoot/package.json"));
-        if (hasPkg) {
-          const scoot = new ScootTools({ root: setup.worktree.root, runner: setup.runner, protectedPaths: setup.stack.protectedPaths });
-          for (const [name, value] of Object.entries(validated.tokens)) {
-            const out = await scoot.call("scoot_design", { name, value });
-            if (!out.ok) throw new ParseError(out.text);
-          }
-          if (await setup.worktree.isDirty()) {
-            const commit = await setup.worktree.commit("design: update theme tokens\n\nUpdated from the Design Playground.");
-            return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated, commit });
-          }
-        } else if (isFile(join(setup.worktree.root, "vbs.json"))) {
-          const open = await changes.read("vbs.json");
-          const nextText = patchScootJsonText(open.text, validated.tokens);
-          await changes.save("vbs.json", nextText, open.version);
+    if (apply === "run") return this.#applyDesignToRun(target, state, validated);
+    return this.#applyDesignToPreview(target, state, validated);
+  }
+
+  async #applyDesignToRun(
+    target: { root: string; project: string; runId: string | null; stack: Stack | null },
+    state: ReturnType<typeof inspectDesignState>,
+    validated: ReturnType<typeof validateDesignTokens>,
+  ): Promise<Reply> {
+    if (target.runId === null) throw new ParseError("apply=run requires a build run id (your main checkout is never edited directly)");
+    const changes = this.#changes(target.runId, true);
+    if (state.kind === "scoot") {
+      const builds = this.#buildsOf(target.runId);
+      const { home, config, env: rawEnv } = this.#buildContext(builds);
+      const env = gateEnv(rawEnv, config.gateEnvAllow);
+      const setup = reattach({ config, store: builds.store(target.runId), env, cacheDir: join(home, ".cache") });
+      if (isFile(join(setup.worktree.root, "node_modules/vb-scoot/package.json"))) {
+        const scoot = new ScootTools({ root: setup.worktree.root, runner: setup.runner, protectedPaths: setup.stack.protectedPaths });
+        await applyScootTokens(scoot, validated.tokens);
+        if (await setup.worktree.isDirty()) {
+          const commit = await setup.worktree.commit("design: update theme tokens\n\nUpdated from the Design Playground.");
+          return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated, commit });
         }
-        return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated });
+      } else if (isFile(join(setup.worktree.root, "vbs.json"))) {
+        const open = await changes.read("vbs.json");
+        await changes.save("vbs.json", patchScootJsonText(open.text, validated.tokens), open.version);
       }
-      if (state.stylesheet === null) throw new ParseError("no stylesheet detected in this build to update");
-      const open = await changes.read(state.stylesheet);
-      const nextCss = patchCssRootTokens(open.text, validated.tokens);
-      await changes.save(state.stylesheet, nextCss, open.version);
       return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated });
     }
-    // apply === "preview": only ever mutates the detached preview copy (never the user's main checkout, I11).
+    if (state.stylesheet === null) throw new ParseError("no stylesheet detected in this build to update");
+    const open = await changes.read(state.stylesheet);
+    await changes.save(state.stylesheet, patchCssRootTokens(open.text, validated.tokens), open.version);
+    return jsonReply({ ok: true, applied: "run", kind: state.kind, ...validated });
+  }
+
+  // Only ever mutates the detached preview copy (never the user's main checkout, I11).
+  async #applyDesignToPreview(
+    target: { root: string; project: string; stack: Stack | null },
+    state: ReturnType<typeof inspectDesignState>,
+    validated: ReturnType<typeof validateDesignTokens>,
+  ): Promise<Reply> {
     if (!target.project || !/^[\w.-]+$/.test(target.project) || target.project === "." || target.project === "..") {
       throw new ParseError("invalid project name for preview");
     }
@@ -852,10 +840,7 @@ export class App {
       if (isFile(join(previewDir, "node_modules/vb-scoot/package.json"))) {
         const env = gateEnv(this.#o.env, this.#ready().config.gateEnvAllow);
         const scoot = new ScootTools({ root: previewDir, runner: new Runner(previewDir, env), protectedPaths: target.stack?.protectedPaths ?? [] });
-        for (const [name, value] of Object.entries(validated.tokens)) {
-          const out = await scoot.call("scoot_design", { name, value });
-          if (!out.ok) throw new ParseError(out.text);
-        }
+        await applyScootTokens(scoot, validated.tokens);
       } else if (isFile(full)) {
         fs.writeFileSync(full, patchScootJsonText(fs.readFileSync(full, "utf8"), validated.tokens));
       }
@@ -1046,8 +1031,8 @@ export class App {
   }
 
   #connections(): Json {
-    const { config } = this.#ready();
-    return { chat: config.chat, canSuggest: this.#ready().suggestions.model(null) !== null, helpers: config.helpers, profiles: [...config.profiles.values()].map((p) => ({ name: p.name, model: this.#nameOf({ profile: p.name, model: p.model }), assistant: toolOf(p.baseUrl) !== null })),
+    const { config, suggestions } = this.#ready();
+    return { chat: config.chat, canSuggest: suggestions.model(null) !== null, helpers: config.helpers, profiles: [...config.profiles.values()].map((p) => ({ name: p.name, model: this.#nameOf({ profile: p.name, model: p.model }), assistant: toolOf(p.baseUrl) !== null })),
       skills: skillStates(this.#skills, config.skills), skillsFolder: join(this.#home, "skills"),
       servers: [...config.mcp.values()].map((s) => ({ ...s, keySet: s.keyEnv === null ? null : Boolean(this.#o.env[s.keyEnv]) })) };
   }

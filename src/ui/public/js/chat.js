@@ -252,7 +252,12 @@ export function streamReply(id, chat, again) {
   const body = el("div", { class: "prose" });
   const node = el("div", { class: "msg" }, wait, body);
   const source = new EventSource(`/api/streams/${id}`);
-  let [text, timer, thought, looked, asked, ended] = ["", null, null, null, null, false];
+  let text = "";
+  let timer = null;
+  let thought = null;
+  let looked = null;
+  let asked = null;
+  let ended = false;
   const paint = () => {
     timer = null;
     const follow = isAtEnd();
@@ -261,8 +266,12 @@ export function streamReply(id, chat, again) {
   };
   const on = (name, use) => source.addEventListener(name, (ev) => {
     if (ended) return;
+    let payload = {};
+    if (ev.data !== undefined) {
+      try { payload = JSON.parse(ev.data); } catch { return; }
+    }
     const follow = isAtEnd();
-    use(ev.data === undefined ? {} : JSON.parse(ev.data));
+    use(payload);
     if (follow && app.chat?.id === chat.id) toEnd();
   });
   const end = async () => {
@@ -395,17 +404,17 @@ function setup() {
       box.replaceChildren(problem(e.message), button("Try again", () => drawHome(), { primary: true }));
     }
   };
-  let was = null;
+  let lastSetup = null;
   const look = async () => {
     const { up, installed } = await whatRuns();
     const all = up.flatMap((p) => p.models.map((model) => ({ kind: p.kind, baseUrl: p.baseUrl, model })));
     if (!box.isConnected || box.querySelector("button:disabled")) return; // left, or busy with a click
     if (all.length === 1 && !connected) return use(all[0]);
     const now = JSON.stringify([all, installed?.kind]);
-    if (now === was) return;
-    was = now;
-    const mine = all.length > 0 || app.state.android ? null : (await get("/api/assistants")).find((a) => a.installed && a.signedIn === true);
-    const main = firstStep(all, installed, mine, use);
+    if (now === lastSetup) return;
+    lastSetup = now;
+    const signedInAssistant = all.length > 0 || app.state.android ? null : (await get("/api/assistants")).find((a) => a.installed && a.signedIn === true);
+    const main = firstStep(all, installed, signedInAssistant, use);
     const more = button("Other choices", () => menu(more, [
       ...all.slice(1, 7).map((m) => ({ label: `Use ${m.model}`, icon: "chip", action: () => use(m) })),
       { label: `Use ${assistantNames()}`, icon: "people", action: () => go("settings", "assistants") },
@@ -416,7 +425,7 @@ function setup() {
   };
   void (async () => {
     do {
-      await look().catch((e) => { if (was === null) box.replaceChildren(problem(e.message)); });
+      await look().catch((e) => { if (lastSetup === null) box.replaceChildren(problem(e.message)); });
       await new Promise((r) => setTimeout(r, 4000));
     } while (box.isConnected && !app.state.configured);
   })();
