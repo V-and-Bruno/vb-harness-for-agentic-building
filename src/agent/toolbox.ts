@@ -216,7 +216,9 @@ export class Toolbox {
       ok = false;
     }
     const shown = Object.fromEntries(Object.entries(args).map(([k, v]) => [k, textOf(v).slice(0, 120)]));
-    this.calls.push({ tool: name.slice(0, 40), args: shown, ok, outcome: (result.split("\n", 1)[0] ?? "").trim().slice(0, 160) });
+    const firstLine = (result.split("\n", 1)[0] ?? "").trim();
+    const outcome = (name === "ask_model" && shown["model"] ? `${shown["model"]}: ${firstLine}` : firstLine).slice(0, 160);
+    this.calls.push({ tool: name.slice(0, 40), args: shown, ok, outcome });
     return name === "ask_user" && ok ? result : fence(result);
   }
 

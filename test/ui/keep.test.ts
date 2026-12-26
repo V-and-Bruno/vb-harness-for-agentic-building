@@ -51,6 +51,18 @@ test("keepBranch: rejects non-harness branch names and dirty checkouts, merges c
   // Re-running is idempotent.
   const again = await keepBranch(dir, branch, env);
   assert.equal(again.alreadyKept, true);
+
+  // Merge conflict aborts cleanly so the checkout is never left mid-merge.
+  const conflictBranch = "harness/r20261226-120100-cafe";
+  await git(dir, "checkout", "-q", "-b", conflictBranch);
+  fs.writeFileSync(join(dir, "index.html"), "<h1>From build</h1>\n");
+  await git(dir, "commit", "-q", "-am", "build edit");
+  await git(dir, "checkout", "-q", "main");
+  fs.writeFileSync(join(dir, "index.html"), "<h1>From main</h1>\n");
+  await git(dir, "commit", "-q", "-am", "main edit");
+  await assert.rejects(() => keepBranch(dir, conflictBranch, env), ConfigError);
+  const st = await git(dir, "status", "--porcelain");
+  assert.equal(st.stdout.trim(), "", "checkout must remain clean after aborted conflict");
 }));
 
 test("POST /api/runs/:id/keep: requires confirmation and rejects remote/LAN requests", () => withDir(async (dir) => {

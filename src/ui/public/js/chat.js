@@ -66,7 +66,7 @@ function message(m, before, isLast) {
     return el("div", { class: "msg user" }, m.content && said(m.content), m.images?.length > 0 && el("div", { class: "row" }, m.images.map((src, i) => el("img", { src, alt: `Picture ${i + 1}` }))),
       m.files?.length > 0 && el("div", { class: "row" }, m.files.map((f) => el("span", { class: "chip" }, icon("file"), f.name))), m.reads && el("p", { class: "note", text: `Could look at ${m.reads}` }));
   }
-  const missed = missedHelper(before?.content, m.helpers);
+  const missed = missedHelper(before?.role === "user" ? before.content : null, m.helpers);
   return el("div", { class: "msg" }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, read.length > 0 && lookups(read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
     m.finish === "length" && el("p", { class: "note", text: "The answer was cut off: the model reached its limit." }),
     missed && el("p", { class: "note", text: `Note: ${missed} was not asked for this reply.` }),

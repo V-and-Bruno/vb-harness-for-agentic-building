@@ -58,12 +58,14 @@ test("I3: the scanner detects ways around exec.ts", () => {
 
 // --- I4: no push, remote write, merge or gh call in any code path ---
 
-// Processes start in nine places only (docs/decisions.md, M8, the project picker, and "Getting a first build through",
-// approved by the owner on 2026-11-18, "Assistants", approved on 2026-12-24, and "Publish button for VB Scoot", approved
-// on 2026-12-26): the git wrapper, the gate runner, the fixed provider subcommands (DESIGN.md 11.2), the first-start
-// browser opener (11.1), the confirmed "new project" command (11.3), the confirmed one-click setup fixes, Preview (the
-// stack's "preview" dev server on 127.0.0.1), the assistants the user connected (assistants.json), which only read, and
-// VB Scoot one-click publish (`vbs deploy --json`, localhost-only, human-triggered, never reachable by a model).
+// Processes start in ten places only (docs/decisions.md, M8, the project picker, "Getting a first build through"
+// approved by the owner on 2026-11-18, "Assistants" approved on 2026-12-24, "Publish button for VB Scoot" and
+// "One-click Keep changes" approved on 2026-12-26): the git wrapper, the gate runner, the fixed provider subcommands
+// (DESIGN.md 11.2), the first-start browser opener (11.1), the confirmed "new project" command (11.3), the confirmed
+// one-click setup fixes, Preview (the stack's "preview" dev server on 127.0.0.1), the assistants the user connected
+// (assistants.json), VB Scoot one-click publish (`vbs deploy --json`, localhost-only, human-triggered), and one-click
+// Keep changes (`git merge --no-edit --no-verify` for `harness/` branches only, hooks disabled, localhost-only,
+// human-confirmed, never reachable by a model).
 test("I4: only known places start processes", () => {
   const sites = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts")).flatMap((f) =>
     read(f).split("\n").flatMap((l, i) => (/\bexec\.(?:run|start)\(/.test(l) ? [`${f}:${i + 1}`] : [])));
@@ -79,6 +81,8 @@ test("I4: only known places start processes", () => {
 test("I4: keep only merges harness/ branches locally with confirmation, never from LAN or a model", () => {
   const keep = read("src/ui/keep.ts");
   assert.match(keep, /HARNESS_BRANCH = \/\^harness\\\/r\\d\{8\}-\\d\{6\}-\[0-9a-f\]\{4\}\$\//);
+  assert.match(keep, /core\.hooksPath=/, "keep disables git hooks (I3)");
+  assert.match(keep, /"--no-verify"/, "keep passes --no-verify on merge");
   assert.doesNotMatch(keep, /exec\.start\(/);
   const app = read("src/ui/app.ts");
   const keepFn = /  async #keepRun\([^]*?\n  \}/.exec(app)?.[0] ?? "";

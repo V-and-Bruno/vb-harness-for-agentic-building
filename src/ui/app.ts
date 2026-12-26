@@ -631,7 +631,7 @@ export class App {
     const run = builds.info(id);
     const repo = String(run["repo"] ?? "");
     const branch = String(run["branch"] ?? "");
-    const res = await keepBranch(repo, branch, gateEnv(this.#o.env, config.gateEnvAllow));
+    const res = await keepBranch(repo, branch, gateEnv(this.#o.env, config.gateEnvAllow), join(this.#home, ".cache"));
     return { ...res };
   }
 
@@ -964,11 +964,12 @@ export class App {
   // --- assistants, limits, tool servers, skills, progress ---
 
   /** Profiles that are assistants, by profile name. */
-  #connected(): { profile: string; id: string; label: string; model: string; recommendedMode: string | null; models: readonly { id: string; label: string }[] }[] {
+  #connected(): { profile: string; id: string; label: string; model: string; recommendedMode: string | null; models: readonly { id: string; label: string }[]; plans: boolean; builds: boolean }[] {
+    const roles = this.#loaded?.config.roles;
     return [...(this.#loaded?.config.profiles.values() ?? [])].flatMap((p) => {
       const id = toolOf(p.baseUrl);
       const a = id === null ? undefined : this.#assistants.all.get(id);
-      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, recommendedMode: a.recommendedMode, models: a.models }];
+      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, recommendedMode: a.recommendedMode, models: a.models, plans: roles?.planner === p.name && roles?.implementer !== p.name, builds: roles?.implementer === p.name }];
     });
   }
 

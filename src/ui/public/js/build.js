@@ -232,7 +232,7 @@ function draw(card) {
   if (over) void loadResult(card);
   const changed = over ? card.result?.files ?? [] : [];
   redraw(parts.results, changed.map((f) => [f.path, f.added, f.removed]), () => results(card, changed));
-  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.online?.address, run.stopping, card.lost, running, all.length], () => next(card, { running, done, all, facts }));
+  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.online?.address, run.stopping, card.lost, running, all.length, card.events.length > 0], () => next(card, { running, done, all, facts }));
   redraw(parts.more.lastChild, [card.seq, over, run.error], () => details(card, facts));
   const passed = status === "done" && all.length > 0 && done === all.length;
   card.whole = passed;
@@ -316,7 +316,7 @@ function unaskedAssistant(request, asked) {
 }
 
 /** A connected assistant that can plan & review while a local model writes the code. */
-const plannerAssistant = () => REMOTE ? null : (app.state.assistants ?? []).find((a) => !a.builds) ?? null;
+const plannerAssistant = () => REMOTE ? null : (app.state.assistants ?? []).find((a) => !a.builds && !a.plans) ?? null;
 
 function next(card, { running, done, all }) {
   const { run } = card;
