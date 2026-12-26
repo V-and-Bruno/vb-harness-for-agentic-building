@@ -174,16 +174,41 @@ export const remember = (key, value) => { try { localStorage.setItem(`harness.${
 export const remembered = (key) => { try { return localStorage.getItem(`harness.${key}`) ?? ""; } catch { return ""; } };
 
 const lastPart = new Map(); // which part of each page was open last
+let tabGroup = 0;
 /** A long page in short parts. parts: [name, draw] with draw giving the part's elements; the one open last opens again */
 export function tabbed(label, parts) {
-  const body = el("div", { class: "stack", role: "tabpanel" });
-  const show = (name) => {
+  const group = `tabs-${++tabGroup}`;
+  const panelId = `${group}-panel`;
+  const body = el("div", { id: panelId, class: "stack", role: "tabpanel" });
+  const show = (name, focus = false) => {
     lastPart.set(label, name);
-    for (const tab of tabs.children) tab.setAttribute("aria-selected", String(tab.textContent === name));
+    for (const tab of tabs.children) {
+      const on = tab.textContent === name;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      if (on) {
+        body.setAttribute("aria-labelledby", tab.id);
+        if (focus) tab.focus();
+      }
+    }
     body.setAttribute("aria-label", name);
     body.replaceChildren(...parts.find(([n]) => n === name)[1]().filter(Boolean));
   };
-  const tabs = el("div", { class: "tabs", role: "tablist", "aria-label": label }, parts.map(([name]) => el("button", { type: "button", role: "tab", onclick: () => show(name) }, name)));
+  const onKey = (e) => {
+    const list = [...tabs.children];
+    const i = list.indexOf(e.target);
+    if (i < 0) return;
+    let next = -1;
+    if (e.key === "ArrowRight") next = (i + 1) % list.length;
+    else if (e.key === "ArrowLeft") next = (i - 1 + list.length) % list.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = list.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    show(list[next].textContent, true);
+  };
+  const tabs = el("div", { class: "tabs", role: "tablist", "aria-label": label, onkeydown: onKey },
+    parts.map(([name], i) => el("button", { id: `${group}-tab-${i}`, type: "button", role: "tab", "aria-controls": panelId, onclick: () => show(name) }, name)));
   show(lastPart.get(label) ?? parts[0][0]);
   return [tabs, body];
 }

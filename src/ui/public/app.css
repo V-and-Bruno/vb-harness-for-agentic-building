@@ -828,12 +828,13 @@ button.cover:hover { border-color: var(--accent); }
 @media (max-width: 760px) {
   .settings .steps { grid-template-columns: 1fr; gap: 14px; }
   .steps li { padding: 1px 0 0 40px; }
-  .settings .setting:has(> .btn) { flex-wrap: wrap; }
-  .settings .setting:has(> .btn) > span:first-child { flex-basis: 100%; }
+  .settings .setting:has(> .btn, > .row) { flex-wrap: wrap; }
+  .settings .setting:has(> .btn, > .row) > span:first-child { flex-basis: 100%; }
 }
 
 /* Live Design Playground (v1 + v2 + v3) */
 .panel.is-design { width: clamp(420px, var(--panel, 54vw), calc(100vw - var(--room))); }
+@media (max-width: 1080px) { .panel.is-design { width: min(780px, 100vw); } }
 .pg-root, .pg-shell { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; }
 .pg-theme-bar { display: grid; gap: 8px; flex: none; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .pg-bar-row { gap: 10px 14px; }
