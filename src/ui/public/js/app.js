@@ -106,8 +106,7 @@ function drawPanelButton(chat) {
   if (!$("open-panel").hidden) {
     $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
   }
-  const activeProj = selectedProject() ?? app.projects.find((p) => p.name === chat?.messages.findLast((m) => m.role === "build")?.project) ?? app.projects[0] ?? null;
-  const canDesign = !REMOTE && app.state.configured && !settingsOpen && !padOpen && activeProj !== null;
+  const canDesign = !REMOTE && app.state.configured && !settingsOpen && !padOpen;
   $("open-design").hidden = !canDesign;
   if (canDesign) {
     const active = isDesignOpen();
@@ -275,7 +274,7 @@ app.views = {
   home: openHome, taskmaster: openTaskmaster, find: finder, chat: openChat, settings: openSettings, panel: openPanel,
   design: (opts = {}) => {
     const card = opts.card ?? (app.chat ? latest() : null);
-    const activeProj = opts.project ?? selectedProject()?.name ?? card?.project ?? app.projects[0]?.name;
+    const activeProj = opts.project ?? selectedProject()?.name ?? card?.project ?? null;
     return openDesignPanel({ ...opts, card: card && isOver(card) ? card : null, project: activeProj, chatId: opts.chatId ?? app.chat?.id ?? null });
   },
   askDesign: (text, opts) => askDesign(text, opts),

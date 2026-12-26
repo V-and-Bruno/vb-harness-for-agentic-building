@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { app, get, go, post } from "./api.js";
-import { announce, button, el, icon, problem, working } from "./dom.js";
+import { announce, button, dropdown, el, icon, problem, working } from "./dom.js";
 
 // Design Mode (08 — "Describe it"): one calm prompt box with mood words, colour dots, and Apply,
 // over a live preview where clicking any section targets just that part. Pure DOM + CSSOM only (I15).
@@ -139,20 +139,49 @@ function parseQuickPhrase(text) {
   return null;
 }
 
+function blankCanvasState() {
+  return {
+    project: null,
+    siteName: "Untitled design",
+    kind: "blank",
+    tokens: {},
+    roles: {},
+    routes: ["/"],
+    previewUrl: null,
+    pages: [{
+      route: "/",
+      sections: [
+        { id: "hero", kind: "hero", title: "Hero", summary: "Describe the look you want above, or click any section to shape it." },
+        { id: "features", kind: "features", title: "Highlights", summary: "Key points, services, or products in your chosen look." },
+        { id: "cta", kind: "cta", title: "Call to action", summary: "A clear next step for visitors." },
+        { id: "footer", kind: "footer", title: "Footer", summary: "" },
+      ],
+    }],
+  };
+}
+
 function designRequestText(state, moodId, accentHex, partTitle = null, note = null) {
   const mood = moodById(moodId);
   const colour = COLOURS.find((c) => c.hex === accentHex);
   const colourLabel = colour ? `${colour.name.toLowerCase()} (${accentHex})` : accentHex;
+  const target = state.project ? state.project : "a new website";
   if (note && partTitle) {
-    return `In ${state.project}, update the "${partTitle}" section: ${note}`;
+    return state.project
+      ? `In ${state.project}, update the "${partTitle}" section: ${note}`
+      : `Build a website with a ${mood.label.toLowerCase()} look and ${colourLabel} accent. For the "${partTitle}" section: ${note}`;
   }
   if (note) {
-    return `Update the look of ${state.project}: ${note}`;
+    return state.project
+      ? `Update the look of ${state.project}: ${note}`
+      : `Build a website with this look: ${note} (${mood.label.toLowerCase()} feel, ${colourLabel} accent).`;
   }
   if (state.kind === "scoot") {
-    return `Update ${state.project}'s look to a ${mood.label.toLowerCase()} feel (palette: ${mood.palette}, style: ${mood.look}, accent colour: ${colourLabel}).`;
+    return `Update ${target}'s look to a ${mood.label.toLowerCase()} feel (palette: ${mood.palette}, style: ${mood.look}, accent colour: ${colourLabel}).`;
   }
-  return `Update ${state.project}'s look to a ${mood.label.toLowerCase()} feel with a ${colourLabel} accent colour (background ${mood.vars.bg}, surface ${mood.vars.surface}, text ${mood.vars.text}, corner radius ${mood.vars.radius}).`;
+  if (!state.project) {
+    return `Build a new website with a ${mood.label.toLowerCase()} feel and a ${colourLabel} accent colour (background ${mood.vars.bg}, surface ${mood.vars.surface}, text ${mood.vars.text}, corner radius ${mood.vars.radius}).`;
+  }
+  return `Update ${target}'s look to a ${mood.label.toLowerCase()} feel with a ${colourLabel} accent colour (background ${mood.vars.bg}, surface ${mood.vars.surface}, text ${mood.vars.text}, corner radius ${mood.vars.radius}).`;
 }
 
 /**
@@ -161,18 +190,18 @@ function designRequestText(state, moodId, accentHex, partTitle = null, note = nu
  */
 export async function renderPlayground(opts = {}) {
   const root = el("div", { class: "pg-root" }, working("Opening Design"));
-  const activeProject = opts.project || app.projects[0]?.name || "";
-  if (!activeProject && !opts.runId) {
-    root.replaceChildren(el("div", { class: "empty" }, icon("palette"), el("p", { text: "Add or choose a project first to open Design." })));
-    return [root];
-  }
+
+  const loadDesignTarget = async (projectName) => {
+    if (!projectName && !opts.runId) return blankCanvasState();
+    const q = new URLSearchParams();
+    if (projectName) q.set("project", projectName);
+    if (opts.runId) q.set("run", opts.runId);
+    return get(`/api/design/state?${q}`);
+  };
 
   let state;
   try {
-    const q = new URLSearchParams();
-    if (activeProject) q.set("project", activeProject);
-    if (opts.runId) q.set("run", opts.runId);
-    state = await get(`/api/design/state?${q}`);
+    state = await loadDesignTarget(opts.project || null);
   } catch (e) {
     root.replaceChildren(problem(e.message));
     return [root];
@@ -284,12 +313,49 @@ export async function renderPlayground(opts = {}) {
   );
 
   const chipsRow = el("div", { class: "pg-chips" });
+  const targetRow = el("div", { class: "pg-target-row" });
   const sayBox = el("div", { class: "pg-say-box" }, form, chipsRow);
-  sayWrap.append(sayBox);
+  sayWrap.append(targetRow, sayBox);
+
+  const switchTarget = async (projectName) => {
+    try {
+      const next = await loadDesignTarget(projectName);
+      pg.state = next;
+      pg.baseTokens = { ...next.tokens };
+      pg.mood = moodFromState(next);
+      pg.accent = accentFromState(next);
+      pg.savedMood = pg.mood;
+      pg.savedAccent = pg.accent;
+      pg.useLive = Boolean(next.previewUrl);
+      pg.selectedPart = null;
+      pg.applied = false;
+      syncPartChip();
+      drawTargetBar();
+      drawControls();
+      drawCorner();
+      drawPreview();
+    } catch (e) {
+      showToast(e.message);
+    }
+  };
+
+  const drawTargetBar = () => {
+    if (opts.runId) {
+      targetRow.hidden = true;
+      return;
+    }
+    targetRow.hidden = false;
+    const choices = [[null, "Blank canvas"], ...app.projects.map((p) => [p.name, p.name])];
+    const current = pg.state.project ?? null;
+    targetRow.replaceChildren(
+      el("span", { class: "note", text: "Designing" }),
+      dropdown("Design", choices, current, (val) => void switchTarget(val)),
+    );
+  };
 
   const applyChanges = async () => {
     const tokens = applyMoodAndAccent(pg.state, pg.baseTokens, pg.mood, pg.accent);
-    if (opts.runId) {
+    if (opts.runId && pg.state.project) {
       try {
         await post("/api/design/tokens", {
           project: pg.state.project,
@@ -374,7 +440,7 @@ export async function renderPlayground(opts = {}) {
       drawCorner();
     }, { icon: nextDev, quiet: true, title: `See it on a ${nextDev}` });
 
-    const hasPreviewCmd = Boolean(app.projects.find((p) => p.name === pg.state.project)?.preview);
+    const hasPreviewCmd = Boolean(pg.state.project && app.projects.find((p) => p.name === pg.state.project)?.preview);
     const liveBtn = pg.state.previewUrl
       ? button(pg.useLive ? "Sketch" : "Live site", () => {
         pg.useLive = !pg.useLive;
@@ -522,6 +588,7 @@ export async function renderPlayground(opts = {}) {
     frameWrap.replaceChildren(specimen);
   };
 
+  drawTargetBar();
   drawControls();
   drawCorner();
   drawPreview();
