@@ -66,12 +66,6 @@ export function thinkingOf(m = model()) {
   return m.defaultThinking && levels.includes(m.defaultThinking) ? m.defaultThinking : levels[0];
 }
 
-/** The model Build actually runs (roles.implementer), or null if none. */
-const buildModel = () => {
-  const { models, buildProfile } = app.state;
-  return models.find((m) => m.profile === buildProfile) ?? models[0] ?? null;
-};
-
 /** The model this chat uses, or the one a new chat will use. */
 const model = () => {
   const { models } = app.state;
@@ -134,15 +128,14 @@ export function sync() {
   $("care").hidden = !building || !configured || REMOTE;
   pick("care", careIcon(app.state.mode), efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
   $("model").hidden = models.length === 0;
-  const shown = building ? buildModel() : m;
-  if (shown) {
-    const lv = building ? null : thinkingOf(shown);
-    pick("model", assistantOf(shown) ? "people" : "chip", nameOf(shown), {
-      bad: Boolean(shown.error),
+  if (m) {
+    const lv = thinkingOf(m);
+    pick("model", assistantOf(m) ? "people" : "chip", nameOf(m), {
+      bad: Boolean(m.error),
       suffix: lv ? THINKING_LABEL[lv] : null,
-      title: shown.error
-        ? `${nameOf(shown)} is not ${assistantOf(shown) ? "installed" : "running"}`
-        : building ? `Build uses ${nameOf(shown)} (change in Settings → Models or Assistants)` : lv ? `${shown.label} · Thinking: ${THINKING_LABEL[lv]}` : shown.label,
+      title: m.error
+        ? `${nameOf(m)} is not ${assistantOf(m) ? "installed" : "running"}`
+        : lv ? `${m.label} · Thinking: ${THINKING_LABEL[lv]}` : m.label,
     });
   }
   input().placeholder = reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
@@ -198,7 +191,7 @@ async function newProject(text) {
 
 function hint(building, p) {
   if (!app.state.configured) return "Choose a model first.";
-  const m = building ? buildModel() : model();
+  const m = model();
   if (m?.error) return [`${nameOf(m)} is not ${assistantOf(m) ? "installed" : "running"}.`, REMOTE ? null : button(assistantOf(m) ? "Open Assistants" : "Open Models", () => go("settings", assistantOf(m) ? "assistants" : "models"), { quiet: true })];
   if (app.chat?.reminder && m && m.place !== "here") return m.place === "online" ? "Online model: this chat and your page are sent to it." : "This model runs on another computer in your network.";
   if (!building) return null;
@@ -527,7 +520,7 @@ export async function send() {
       sync();
     }
   }
-  const body = mode === "build" ? { mode, text, project: project().name } : { mode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
+  const body = mode === "build" ? { mode, text, project: project().name, model: modelChoice() } : { mode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
   sending = true;
   say(null);
   try {

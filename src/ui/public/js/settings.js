@@ -293,12 +293,12 @@ async function helpTab() {
       if (c.area === "model" || c.area === "config") {
         return el("span", { class: "row check-fix" },
           button("Open Models", () => go("settings", "models"), { primary: true }),
-          (app.state.assistants?.length ?? 0) > 0 && button("Open Assistants", () => go("settings", "assistants")),
+          button("Open Assistants", () => go("settings", "assistants")),
         );
       }
       if (c.area === "repository") return el("span", { class: "row check-fix" }, button("Open Projects", () => go("settings", "projects"), { primary: true }));
       if (c.area === "git") return el("span", { class: "row check-fix" }, link("https://git-scm.com/downloads", "Get Git"));
-      if (c.area === "node" || c.area === "gate") return el("span", { class: "row check-fix" }, link("https://nodejs.org/en/download", "Get Node.js"));
+      if (c.area === "node" || (c.area === "gate" && /\b(?:node|npm)\b/i.test(c.detail ?? ""))) return el("span", { class: "row check-fix" }, link("https://nodejs.org/en/download", "Get Node.js"));
       return null;
     };
     list.replaceChildren(el("p", { class: ready ? "good" : "problem", text: ready ? "Everything is ready." : "Something needs fixing:" }),

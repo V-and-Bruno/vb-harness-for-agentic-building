@@ -10,7 +10,7 @@ import { Gateway, promptOf } from "../../src/model/gateway.ts";
 import { Assistants, INSTALL_PKG, readAssistants, toolOf, useOf } from "../../src/providers/assistants.ts";
 import { App } from "../../src/ui/app.ts";
 import { type FakeTools, fakeTools } from "../support/fake-tools.ts";
-import { parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
+import { git, gitEnv, parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
 
 const withTools = (body: (a: Assistants, tools: FakeTools) => Promise<void>) => () => withDir(async (dir) => {
   const tools = fakeTools(dir);
@@ -215,4 +215,76 @@ test("ui: changing thinking level persists on the chat without adding a handover
   } finally {
     await app.close();
   }
+}));
+
+test("ui: build mode uses the model and thinking level picked in the composer", () => withDir(async (dir) => {
+  const repo = join(dir, "proj");
+  writeFiles(repo, { "package.json": JSON.stringify({ name: "proj", scripts: { test: "node -e \"\"" } }) });
+  const env = gitEnv(dir);
+  await git(repo, env, "init", "-q");
+  await git(repo, env, "-c", "user.name=t", "-c", "user.email=t@t", "add", ".");
+  await git(repo, env, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+  const cfg = join(dir, "config.json");
+  fs.writeFileSync(cfg, JSON.stringify({
+    profiles: {
+      local: { baseUrl: "http://127.0.0.1:19999/v1", model: "offline-model" },
+      other: { baseUrl: "http://127.0.0.1:19998/v1", model: "default" },
+    },
+    roles: { planner: "local", implementer: "local", fixer: "local", reviewer: "local", verifier: "local", summarizer: "local", rescuer: "local", tester: "local" },
+    projects: [{ name: "proj", path: repo }],
+    stacks: { proj: { detect: ["package.json"], gates: { test: { argv: ["node", "-e", ""] } } } },
+  }));
+  const seen: { roles: Record<string, string>; profiles: ReadonlyMap<string, { model: string; thinking: { effort: string } }> }[] = [];
+  let started!: () => void;
+  const done = new Promise<void>((r) => { started = r; });
+  const app = new App({
+    configPath: cfg,
+    token: "tok",
+    env: { ...process.env } as Env,
+    pipelineFor: (config) => ({
+      start: async () => {
+        seen.push(config);
+        started();
+        return { runId: "r20260101-000000-0000", status: "done", exitCode: 0, outcome: null, questions: [], issues: [], planPath: null, error: null, dryRun: null };
+      },
+      answer: async () => { throw new Error("unused"); },
+      resume: async () => { throw new Error("unused"); },
+    }) as never,
+  });
+  try {
+    const made = JSON.parse(String((await app.call({ method: "POST", path: "/api/chats", query: {}, headers: {}, body: JSON.stringify({ model: { profile: "other", model: "provider/picked-model", thinking: "high" } }), remote: false })).body)) as { id: string };
+    const sent = await app.call({ method: "POST", path: `/api/chats/${made.id}/send`, query: {}, headers: {}, body: JSON.stringify({ mode: "build", text: "add a footer", project: "proj", model: { profile: "other", model: "provider/picked-model", thinking: "high" } }), remote: false });
+    assert.equal(sent.status, 200, String(sent.body));
+    await done;
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]!.roles["implementer"], "other");
+    assert.equal(seen[0]!.roles["planner"], "other");
+    assert.equal(seen[0]!.profiles.get("other")?.model, "provider/picked-model");
+    assert.equal(seen[0]!.profiles.get("other")?.thinking.effort, "high");
+  } finally {
+    await app.close();
+  }
+}));
+
+test("assistants: modelsOf discovers valid provider/model ids, filters junk, and caches", () => withDir(async (dir) => {
+  const script = join(dir, "list-cli.mjs");
+  const countFile = join(dir, "calls.txt");
+  fs.writeFileSync(script, `
+    import * as fs from "node:fs";
+    fs.appendFileSync(${JSON.stringify(countFile)}, "x\\n");
+    process.stdout.write("alpha/model-one\\n--bad-flag\\nnot-a-slash\\nbeta/model-two extra\\nalpha/model-one\\n");
+  `);
+  const cmd = process.platform === "win32" ? join(dir, "list-cli.cmd") : join(dir, "list-cli");
+  fs.writeFileSync(cmd, process.platform === "win32" ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  if (process.platform !== "win32") fs.chmodSync(cmd, 0o755);
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8")) as Record<string, Record<string, unknown>>;
+  list["dyn"] = { ...list["one"], label: "Dyn", command: cmd, listModels: { argv: ["models"] }, models: [{ id: "default", label: "Plan default" }] };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+
+  const a = new Assistants({ env: { ...process.env } as Env, dir, file: tools.file });
+  const [first, second] = await Promise.all([a.modelsOf("dyn"), a.modelsOf("dyn")]);
+  assert.deepEqual(first.map((m) => m.id), ["default", "alpha/model-one", "beta/model-two"]);
+  assert.deepEqual(second.map((m) => m.id), ["default", "alpha/model-one", "beta/model-two"]);
+  assert.equal(fs.readFileSync(countFile, "utf8").trim().split("\n").length, 1);
 }));

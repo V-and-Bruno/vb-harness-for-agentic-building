@@ -226,7 +226,8 @@ export class Assistants {
   readonly #dir: string;
   readonly #limits = new Map<string, Limits>();
   readonly #asking = new Map<string, Promise<Limits | null>>();
-  readonly #modelsCache = new Map<string, { at: number; list: readonly { id: string; label: string }[] }>();
+  readonly #modelsCache = new Map<string, { at: number; ttl: number; list: readonly { id: string; label: string }[] }>();
+  readonly #listing = new Map<string, Promise<readonly { id: string; label: string }[]>>();
 
   /** @param o.dir where its empty working folder goes, under .cache */
   /** programs whose version was checked */
@@ -256,26 +257,38 @@ export class Assistants {
   }
 
   /** @returns static models plus any models reported by the tool's read-only listModels command (cached 5 min) */
-  async modelsOf(id: string): Promise<readonly { id: string; label: string }[]> {
+  modelsOf(id: string): Promise<readonly { id: string; label: string }[]> {
     const a = this.get(id);
-    if (a.listModels === null || this.#find(a) === null) return a.models;
+    if (a.listModels === null || this.#find(a) === null) return Promise.resolve(a.models);
     const cached = this.#modelsCache.get(id);
-    if (cached && Date.now() - cached.at < LIMITS_TTL_MS) return cached.list;
-    try {
-      const res = await this.#run(a, a.listModels.argv, { cwd: this.#empty(), timeoutSec: SHORT_SEC });
-      if (!res.success) return a.models;
-      const seen = new Set(a.models.map((m) => m.id));
-      const dynamic = res.stdout.split(/\r?\n/)
-        .map((line) => line.trim().split(/\s+/)[0] ?? "")
-        .filter((m) => /^[a-z0-9_.-]+\/[a-z0-9_.:/-]+$/i.test(m) && ASSISTANT_MODEL.test(m) && !seen.has(m) && (seen.add(m), true))
-        .slice(0, 40)
-        .map((m) => ({ id: m, label: m }));
-      const list = [...a.models, ...dynamic];
-      this.#modelsCache.set(id, { at: Date.now(), list });
-      return list;
-    } catch {
-      return a.models;
+    if (cached && Date.now() - cached.at < cached.ttl) return Promise.resolve(cached.list);
+    let listing = this.#listing.get(id);
+    if (listing === undefined) {
+      const argv = a.listModels.argv;
+      listing = (async () => {
+        try {
+          const res = await this.#run(a, argv, { cwd: this.#empty(), timeoutSec: SHORT_SEC });
+          if (!res.success) {
+            this.#modelsCache.set(id, { at: Date.now(), ttl: 30_000, list: a.models });
+            return a.models;
+          }
+          const seen = new Set(a.models.map((m) => m.id));
+          const dynamic = res.stdout.split(/\r?\n/)
+            .map((line) => line.trim().split(/\s+/)[0] ?? "")
+            .filter((m) => /^[a-z0-9_.-]+\/[a-z0-9_.:/-]+$/i.test(m) && ASSISTANT_MODEL.test(m) && !seen.has(m) && (seen.add(m), true))
+            .slice(0, 40)
+            .map((m) => ({ id: m, label: m }));
+          const list = [...a.models, ...dynamic];
+          this.#modelsCache.set(id, { at: Date.now(), ttl: LIMITS_TTL_MS, list });
+          return list;
+        } catch {
+          this.#modelsCache.set(id, { at: Date.now(), ttl: 30_000, list: a.models });
+          return a.models;
+        }
+      })().finally(() => this.#listing.delete(id));
+      this.#listing.set(id, listing);
     }
+    return listing;
   }
 
   /** @returns the last limits a tool reported in this session */

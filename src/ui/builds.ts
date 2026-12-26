@@ -14,6 +14,7 @@ import { isAlive } from "../state/lock.ts";
 import { Notes } from "../state/notes.ts";
 import { reasonText } from "../state/reasons.ts";
 import { RunStore, newRunId } from "../state/run-store.ts";
+import type { ModelChoice } from "./chats.ts";
 import type { EventSink } from "./http.ts";
 
 const RUN_ID = /^r\d{8}-\d{6}-[0-9a-f]{4}$/;
@@ -33,7 +34,7 @@ export const LOST = "this build ended before it saved its status, so its reason 
 export interface BuildsOptions {
   runsDir: string;
   /** made when a run starts, so config changes apply */
-  pipeline: () => Pick<Pipeline, "start" | "answer" | "resume">;
+  pipeline: (choice?: ModelChoice | null) => Pick<Pipeline, "start" | "answer" | "resume">;
   /** what the build card needs beyond run.json: one-click fixes, whether there is a preview */
   extras?: (run: Json) => Promise<Json>;
   pollMs?: number;
@@ -58,10 +59,10 @@ export class Builds {
   has(id: string): boolean { return this.#jobs.has(id) || (RUN_ID.test(id) && isDir(this.#open(id).dir)); }
 
   /** @returns the run id. @throws ParseError when the request is empty or the repository is not a folder */
-  start(request: string, repo: string): string {
+  start(request: string, repo: string, choice?: ModelChoice | null): string {
     if (request.trim() === "") throw new ParseError("write what to build");
     if (!isDir(repo)) throw new ParseError(`the repository ${repo.slice(0, 200)} is not a folder`);
-    return this.begin((runId, stop) => this.#o.pipeline().start({ repo, request, runId, stop }));
+    return this.begin((runId, stop) => this.#o.pipeline(choice).start({ repo, request, runId, stop }));
   }
 
   /** Run something that makes a run with the given id, such as the demo. */
