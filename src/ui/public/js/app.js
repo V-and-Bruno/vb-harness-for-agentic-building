@@ -32,16 +32,26 @@ async function leave({ settings = false, notepad = false } = {}) {
   return true;
 }
 
-async function openChat(id) {
+async function openChat(id, focusIndex = null) {
   const chat = await get(`/api/chats/${id}`);
   if (!await leave()) return;
   app.chat = chat;
   loadDraft();
   setMode(chat.messages.at(-1)?.role === "build" ? "build" : "chat");
-  drawChat();
+  drawChat(focusIndex);
   drawTop();
   await drawChats();
   if (chat.reminder) await loadReminders();
+}
+
+function parseChatHash() {
+  const m = /^#chat=([^&]+)(?:&m=(\d+))?$/.exec(location.hash);
+  if (!m) return null;
+  try {
+    return { id: decodeURIComponent(m[1]), index: m[2] === undefined ? null : Number(m[2]) };
+  } catch {
+    return null;
+  }
 }
 
 async function openHome() {
@@ -317,10 +327,17 @@ document.addEventListener("visibilitychange", () => {
   void loadReminders();
 });
 
+window.addEventListener("hashchange", () => {
+  const target = parseChatHash();
+  if (target) void openChat(target.id, target.index).catch(() => {});
+});
+
 try {
   await loadState();
   await loadProgress();
-  await openHome();
+  const linked = parseChatHash();
+  if (linked) await openChat(linked.id, linked.index).catch(() => openHome());
+  else await openHome();
   void loadLimits();
   void loadTaskmaster();
   void loadReminders();

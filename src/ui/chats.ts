@@ -48,6 +48,8 @@ export interface Message {
   helpers?: HelperAnswer[];
   /** what the reply cost, only when the server counted it */
   usage?: TokenUse;
+  /** whether the reply contains a concrete plan or change worth sending to Build mode */
+  buildable?: boolean;
   /** the skill the user named for this message */
   skill?: string;
   runId?: string;
