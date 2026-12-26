@@ -68,12 +68,26 @@ test("I4: only known places start processes", () => {
   const sites = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts")).flatMap((f) =>
     read(f).split("\n").flatMap((l, i) => (/\bexec\.(?:run|start)\(/.test(l) ? [`${f}:${i + 1}`] : [])));
   const allowed = ["src/cli/ui-command.ts", "src/gates/runner.ts", "src/project-setup.ts", "src/projects.ts",
-    "src/providers/actions.ts", "src/providers/assistants.ts", "src/repo/git.ts", "src/ui/previews.ts", "src/ui/publish.ts"];
+    "src/providers/actions.ts", "src/providers/assistants.ts", "src/repo/git.ts", "src/ui/keep.ts", "src/ui/previews.ts", "src/ui/publish.ts"];
   assert.deepEqual([...new Set(sites.map((s) => s.split(":")[0]))].sort(), allowed, sites.join("\n"));
   for (const f of allowed) assert.equal(sites.filter((s) => s.startsWith(`${f}:`)).length, 1, f);
   const importers = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts") && /import (?!type)[^;]*exec\.ts"/.test(read(f)));
   for (const f of importers) assert.doesNotMatch(read(f), /import \{[^}]*\b(?:run|start)\b[^}]*\} from "[^"]*exec\.ts"/, `${f}: call it as exec.run`);
   assert.doesNotMatch(read("src/gates/runner.ts"), /exec\.start\(/, "gates never leave a process running");
+});
+
+test("I4: keep only merges harness/ branches locally with confirmation, never from LAN or a model", () => {
+  const keep = read("src/ui/keep.ts");
+  assert.match(keep, /HARNESS_BRANCH = \/\^harness\\\/r\\d\{8\}-\\d\{6\}-\[0-9a-f\]\{4\}\$\//);
+  assert.doesNotMatch(keep, /exec\.start\(/);
+  const app = read("src/ui/app.ts");
+  const keepFn = /  async #keepRun\([^]*?\n  \}/.exec(app)?.[0] ?? "";
+  assert.match(keepFn, /data\["confirm"\] !== true/, "keep requires explicit user confirmation");
+  const srv = read("src/ui/server.ts");
+  assert.doesNotMatch(srv, /LAN_POST = \[[^\]]*keep/);
+  for (const file of ["src/ui/workbench.ts", "src/ui/chat-tools.ts", "src/ui/conversation.ts", "src/scoot/tools.ts", "src/run.ts"]) {
+    assert.doesNotMatch(read(file), /keep\.ts|\/keep\b|keepBranch/, file);
+  }
 });
 
 test("I4: publish only runs vbs deploy --json locally, never from LAN or a model", () => {

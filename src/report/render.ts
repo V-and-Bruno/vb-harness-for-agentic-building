@@ -55,7 +55,7 @@ export function plainSummary(data: RunFiles): PlainSummary {
   const isDone = (id: string): boolean => data.states.get(id)?.state === "done";
   const made = all.filter((t) => isDone(t.id)).map((t) => t.title);
   const open = all.filter((t) => !isDone(t.id)).map((t) => `${t.title} (${plainState(data.states.get(t.id))})`);
-  const noPlan = status === "dry_run" ? "Nothing was started: this was a dry run." : status === "failed" ? "The build ended before a plan was made." : "No plan has been made yet.";
+  const noPlan = status === "dry_run" ? "Nothing was started: this was a dry run." : status === "failed" ? "The build ended before a plan was made." : status === "done" ? "Nothing was built: the plan had no pieces." : "No plan has been made yet.";
   const left = all.length === 0 ? [noPlan] : open.length === 0 ? ["Nothing: every piece of the plan is finished."] : open;
   const next: string[] = [];
   if (stringsOf(run["questions"]).length > 0) next.push(`Answer the questions in the app (or with ${code(`harness answer ${data.runId}`)}): the build waits for you.`);

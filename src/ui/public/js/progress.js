@@ -167,11 +167,18 @@ export function sentence({ done, clean, record }) {
 export const recordNow = () => (isOn() ? now.record : null);
 
 /** Below a build that has just ended: the first task on the list, else the closest milestone, or a good place to stop. suggest: when no task waits */
-export function nextStep(suggest) {
+export function nextStep(suggest, justBuilt = "") {
   if (!isOn()) return null;
   if (now.today >= now.goal) return stopHere();
   const row = (mark, title, text, action) => el("div", { class: "home-note" }, mark, el("span", { class: "grow" }, el("strong", { text: title }), el("small", { text })), action);
-  if (now.nextTask) return row(badge("tasks"), "Next on your list", now.nextTask, button("Build it", () => go("build", now.nextTask), { icon: "build" }));
+  if (now.nextTask) {
+    const built = String(justBuilt ?? "").trim().toLowerCase();
+    const task = now.nextTask.trim().toLowerCase();
+    if (built !== "" && (built === task || built.includes(task))) {
+      return row(badge("tasks"), "Built from your list", now.nextTask, button("Tick off in Taskmaster", () => go("taskmaster"), { icon: "tasks" }));
+    }
+    return row(badge("tasks"), "Next on your list", now.nextTask, button("Build it", () => go("build", now.nextTask), { icon: "build" }));
+  }
   const next = closest(1)[0];
   return row(next && badgeOf(next), next ? `Close to: ${next.name}` : "What is next?", next ? `${next.text}. ${next.now.toLocaleString()} of ${next.goal.toLocaleString()}.` : "", button("Suggest a next piece", suggest, { icon: "sparkles" }));
 }

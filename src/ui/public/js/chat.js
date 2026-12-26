@@ -66,8 +66,10 @@ function message(m, before, isLast) {
     return el("div", { class: "msg user" }, m.content && said(m.content), m.images?.length > 0 && el("div", { class: "row" }, m.images.map((src, i) => el("img", { src, alt: `Picture ${i + 1}` }))),
       m.files?.length > 0 && el("div", { class: "row" }, m.files.map((f) => el("span", { class: "chip" }, icon("file"), f.name))), m.reads && el("p", { class: "note", text: `Could look at ${m.reads}` }));
   }
+  const missed = missedHelper(before?.content, m.helpers);
   return el("div", { class: "msg" }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, read.length > 0 && lookups(read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
     m.finish === "length" && el("p", { class: "note", text: "The answer was cut off: the model reached its limit." }),
+    missed && el("p", { class: "note", text: `Note: ${missed} was not asked for this reply.` }),
     pageRows(m.read), after(m.content, isLast, m.usage));
 }
 
@@ -128,6 +130,34 @@ function extractDesignDirections(text) {
   return found;
 }
 
+/** If the user explicitly wrote "ask <Assistant>" and no helper row matches it, return that assistant's label. */
+function missedHelper(prompt, helpers = []) {
+  if (!prompt) return null;
+  for (const a of app.state.assistants ?? []) {
+    const escaped = a.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!new RegExp(`\\bask\\s+${escaped}\\b`, "i").test(prompt)) continue;
+    const hit = (helpers ?? []).some((h) => h.model === a.profile || calledOf(h.model).toLowerCase() === a.label.toLowerCase());
+    if (!hit) return a.label;
+  }
+  return null;
+}
+
+/** Turn a chatty reply into a clean, direct build request (no intro filler, closing question, or raw ** marks). */
+function buildRequestFrom(text) {
+  const paras = String(text ?? "").replace(/\r\n/g, "\n").trim().split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  const LEAD = /^(?:sure|of course|certainly|great|happy to|here(?:'s| is| are)|absolutely|good idea)\b/i;
+  const TAIL = /^(?:would you like|want me to|let me know|feel free|if you(?:'d| would) like|shall i|do you want)\b/i;
+  if (paras.length > 1 && LEAD.test(paras[0]) && paras[0].length < 180) paras.shift();
+  while (paras.length > 1 && (TAIL.test(paras.at(-1)) || (paras.at(-1).endsWith("?") && paras.at(-1).length < 180))) paras.pop();
+  return paras.join("\n\n")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^[-*_]{3,}\s*$/gm, "")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/__([^_\n]+)__/g, "$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 const after = (text, isLast, use) => {
   if (!text?.trim()) return null;
   const directions = !REMOTE && !app.chat?.reminder ? extractDesignDirections(text) : [];
@@ -147,7 +177,7 @@ const after = (text, isLast, use) => {
       }
       await go("design", { view: (sanitized ?? directions).length > 1 ? "compare" : "canvas", ...(sanitized ? { directions: sanitized } : {}), chatId });
     }, { icon: "palette", quiet: true, title: "Compare these design directions live in the Design Playground" }),
-    isLast && !app.chat?.reminder && button("Build this", () => go("build", text), { icon: "build", quiet: true, title: "Put this in the box, ready to build" }),
+    isLast && !app.chat?.reminder && button("Build this", () => go("build", buildRequestFrom(text)), { icon: "build", quiet: true, title: "Put a clean build request in the box" }),
     reuseMark(use),
   );
 };
