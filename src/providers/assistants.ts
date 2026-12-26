@@ -19,10 +19,13 @@ export const ASSISTANTS_FILE = fileURLToPath(new URL("../../assistants.json", im
 export const TOOL_URL = /^tool:([a-z][a-z0-9-]{0,30})$/;
 /** Goes into argv, so it can never look like an option. */
 export const ASSISTANT_MODEL = /^\w[\w.:/@-]{0,199}$/;
+/** Fixed npm package name for user-confirmed global install (I4, I10). */
+export const INSTALL_PKG = /^(?:@[a-z0-9][\w.-]{0,100}\/)?[a-z0-9][\w.-]{0,100}$/;
 const PROXY_ENV = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USER", "LOGNAME"];
 const MAX_OUTPUT = 32 * 1024 * 1024;
 const MAX_LINE = 4 * 1024 * 1024;
 const SHORT_SEC = 30;
+const INSTALL_SEC = 300;
 /** Limits are asked for again after this long. */
 const LIMITS_TTL_MS = 5 * 60 * 1000;
 
@@ -65,6 +68,8 @@ export interface Assistant {
   id: string;
   label: string;
   command: string;
+  /** npm package installed globally when the user clicks Install (null = link to site only) */
+  install: string | null;
   places: readonly string[];
   site: string;
   /** the first version that keeps to what `ask` allows; an older one, or one that does not say, is not used */
@@ -95,7 +100,7 @@ export interface Assistant {
 }
 
 /** What the page shows about one tool. */
-export interface AssistantState { id: string; label: string; site: string; signIn: string; installed: boolean; signedIn: boolean | null; models: readonly { id: string; label: string }[]; takesMcp: boolean; noLimits: string | null }
+export interface AssistantState { id: string; label: string; site: string; signIn: string; install: string | null; installed: boolean; signedIn: boolean | null; models: readonly { id: string; label: string }[]; takesMcp: boolean; noLimits: string | null }
 
 export interface AskOptions {
   id: string;
@@ -125,7 +130,7 @@ export function readAssistants(file: string = ASSISTANTS_FILE): Map<string, Assi
 function parseAssistant(id: string, raw: unknown): Assistant {
   if (!TOOL_URL.test(`tool:${id}`)) parse.fail(`assistants.${id}`, "a name of lower-case letters, digits and -", id);
   const h = parse.object(raw, id);
-  parse.knownKeys(h, ["label", "command", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "autoTrust", "models", "status", "ask", "events", "limits", "noLimits", "sessions", "export"], id);
+  parse.knownKeys(h, ["label", "command", "install", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "autoTrust", "models", "status", "ask", "events", "limits", "noLimits", "sessions", "export"], id);
   const list = (from: Json, key: string, at: string): readonly string[] => parse.strings(from[key] ?? [], `${at}.${key}`);
   const text = (from: Json, key: string, at: string): string | null => (from[key] == null ? null : parse.str(from[key], `${at}.${key}`));
   const match = (value: unknown, at: string): Match => parse.object(value ?? {}, at);
@@ -145,8 +150,10 @@ function parseAssistant(id: string, raw: unknown): Assistant {
   });
   const status = h["status"] == null ? null : parse.object(h["status"], `${id}.status`);
   const limits = h["limits"] == null ? null : parse.object(h["limits"], `${id}.limits`);
+  const pkg = text(h, "install", id);
+  if (pkg !== null && !INSTALL_PKG.test(pkg)) parse.fail(`${id}.install`, "a valid npm package name", pkg);
   return {
-    id, label: parse.str(h["label"], `${id}.label`), command: parse.str(h["command"], `${id}.command`), places: list(h, "places", id), site: parse.str(h["site"], `${id}.site`), atLeast: text(h, "atLeast", id),
+    id, label: parse.str(h["label"], `${id}.label`), command: parse.str(h["command"], `${id}.command`), install: pkg, places: list(h, "places", id), site: parse.str(h["site"], `${id}.site`), atLeast: text(h, "atLeast", id),
     signIn: parse.str(h["signIn"], `${id}.signIn`), env: list(h, "env", id), contextTokens: parse.int(h["contextTokens"], `${id}.contextTokens`, 1024),
     recommendedMode: text(h, "recommendedMode", id),
     autoTrust: list(h, "autoTrust", id),
@@ -216,7 +223,7 @@ export class Assistants {
   states(): Promise<AssistantState[]> {
     return Promise.all([...this.all.values()].map(async (a) => {
       const installed = this.#find(a) !== null;
-      return { id: a.id, label: a.label, site: a.site, signIn: a.signIn, installed, signedIn: installed ? await this.#signedIn(a) : null, models: a.models, takesMcp: a.ask.mcp.length > 0, noLimits: a.noLimits };
+      return { id: a.id, label: a.label, site: a.site, signIn: a.signIn, install: a.install === null ? null : `npm install -g ${a.install}`, installed, signedIn: installed ? await this.#signedIn(a) : null, models: a.models, takesMcp: a.ask.mcp.length > 0, noLimits: a.noLimits };
     }));
   }
 
@@ -338,17 +345,36 @@ export class Assistants {
     this.#current.add(cli);
   }
 
-  // The one place a tool is started. The arguments come from assistants.json, never from a model or a page.
+  /** Install an assistant's CLI globally via npm, only after the user clicks Install (I4, I10). */
+  async install(id: string): Promise<{ ok: boolean; output: string; installed: boolean }> {
+    const a = this.get(id);
+    if (a.install === null || !INSTALL_PKG.test(a.install)) throw new ParseError(`${a.label} must be installed from ${a.site}`);
+    const options: exec.ExecOptions = { cwd: this.#empty(), env: gateEnv(this.#env, PROXY_ENV), timeoutSec: INSTALL_SEC, maxOutput: 262_144 };
+    try {
+      const r = await this.#exec(["npm", "install", "-g", a.install], options);
+      const output = redact(`${r.stdout}\n${r.stderr}`).trim().slice(-4000);
+      return { ok: r.success, output, installed: this.#find(a) !== null };
+    } catch (error) {
+      if (error instanceof CommandNotFoundError || error instanceof UnsafeArgumentError) return { ok: false, output: error.message, installed: false };
+      throw error;
+    }
+  }
+
+  // The one place a tool (or its user-confirmed installer) is started. Arguments come from assistants.json only.
   async #run(a: Assistant, args: readonly string[], { env = [], signal, ...rest }: RunOptions): Promise<exec.ExecResult> {
     const cli = this.#find(a);
     if (cli === null) throw new ModelUnavailableError(`${a.label} is not installed on this computer`);
     const options: exec.ExecOptions = { ...rest, env: gateEnv(this.#env, [...PROXY_ENV, ...a.env, ...env]), maxOutput: MAX_OUTPUT, ...(signal ? { signal } : {}) };
     try {
-      return await exec.run([cli, ...args], options);
+      return await this.#exec([cli, ...args], options);
     } catch (error) {
       if (error instanceof CommandNotFoundError || error instanceof UnsafeArgumentError) throw new ModelUnavailableError(`${a.label} could not be started: ${messageOf(error)}`);
       throw error;
     }
+  }
+
+  #exec(argv: readonly string[], options: exec.ExecOptions): Promise<exec.ExecResult> {
+    return exec.run(argv, options);
   }
 
   #find(a: Assistant): string | null {
@@ -357,7 +383,8 @@ export class Assistants {
     const home = exec.envLookup(this.#env, "USERPROFILE") ?? exec.envLookup(this.#env, "HOME");
     if (home === undefined) return null;
     const names = exec.isWindows() ? [`${a.command}.exe`, `${a.command}.cmd`] : [a.command];
-    return a.places.flatMap((place) => [join(home, place), ...names.map((n) => join(home, place, n))]).find(isFile) ?? null;
+    const places = exec.isWindows() ? [...a.places, "AppData/Roaming/npm"] : a.places;
+    return places.flatMap((place) => [join(home, place), ...names.map((n) => join(home, place, n))]).find(isFile) ?? null;
   }
 
   // The copy it reads, or an empty folder of its own, with only the harness's settings for this tool in it.

@@ -105,7 +105,7 @@ test("a paired device may build, but not run commands, change settings or touch 
   const [chat, run] = ["/api/chats/c20260101-000000-abcdef", "/api/runs/r20260101-000000-abcd"];
   assert.equal((await lan("GET", "/api/state", paired)).status, 200);
   for (const path of ["/api/chats", `${chat}/compact`, `${chat}/clear`, `${run}/resume`]) assert.equal((await lan("POST", path, paired, "{}")).status, 200, path);
-  for (const path of ["/api/settings", "/api/config", "/api/appearance", "/api/providers/use", "/api/providers/action", "/api/projects/link", "/api/projects/clone", "/api/projects/pick",
+  for (const path of ["/api/settings", "/api/config", "/api/appearance", "/api/providers/use", "/api/providers/action", "/api/assistants/install", "/api/projects/link", "/api/projects/clone", "/api/projects/pick",
     "/api/projects/init-git", "/api/projects/fix", `${run}/fix`, `${run}/file`, `${run}/check`, "/api/previews/start", "/api/publish/press", "/api/import/sessions", "/api/import/chats", "/api/lan/start", "/api/lan/stop", "/api/lan/code"]) {
     assert.equal((await lan("POST", path, paired, "{}")).status, 403, path);
   }

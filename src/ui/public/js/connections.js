@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { app, get, go, loadState, post } from "./api.js";
-import { button, choices, confirmed, copyButton, dropdown, el, icon, problem, tabbed } from "./dom.js";
+import { button, choices, confirmed, copyButton, dialog, dropdown, el, icon, problem, tabbed, working } from "./dom.js";
 import { limitGraph, loadLimits } from "./limits.js";
 
 // Settings, Assistants: the tools the user signed in to. Settings, Skills and tools: tool servers, skills, and when a long
@@ -36,17 +36,50 @@ export async function assistantsTab(again) {
   };
   return [
     el("p", { text: "Use the plans you already pay for. Hand a chat over to one of these at any time, or let your models ask them for help. They read and answer; only VB Harness changes files, and only after your checks pass." }),
-    ...all.map((a) => assistant(a, change)),
+    ...all.map((a) => assistant(a, change, again)),
     el("div", { class: "row" }, button("Look again", again, { quiet: true, icon: "again" })),
     el("p", { class: "note", text: "You sign in with each tool itself, in a terminal. VB Harness never sees your password or key. What you send goes to that tool's company, and counts toward your plan." }),
   ];
 }
 
-function assistant(a, change) {
+function installAssistant(a, again) {
+  const body = el("div", { class: "stack" },
+    el("p", { text: `Install ${a.label} on this computer? VB Harness will run:` }),
+    el("div", { class: "row command" }, el("code", { class: "grow", text: a.install }), copyButton(a.install)),
+    el("p", { class: "note", text: "You will still sign in to your own account afterwards." }),
+  );
+  const guide = el("a", { class: "btn quiet", href: a.site, target: "_blank", rel: "noopener noreferrer" }, icon("external"), "Install guide");
+  const goInstall = button("Install", async () => {
+    body.replaceChildren(working(`Installing ${a.label}… this can take a minute.`));
+    box.actions.replaceChildren();
+    try {
+      const r = await post("/api/assistants/install", { id: a.id, confirm: true });
+      if (r.ok) {
+        box.close();
+        await loadState();
+        await again();
+        return;
+      }
+      body.replaceChildren(
+        problem(`Could not install ${a.label} automatically.`),
+        r.output && el("pre", { text: r.output }),
+        el("p", { class: "note", text: "You can install it yourself using the guide below, then click Look again." }),
+      );
+      box.actions.replaceChildren(guide, button("Close", () => box.close(), { primary: true }));
+    } catch (e) {
+      body.replaceChildren(problem(e.message));
+      box.actions.replaceChildren(guide, button("Close", () => box.close(), { primary: true }));
+    }
+  }, { icon: "download", primary: true });
+  const box = dialog(`Install ${a.label}`, body, [guide, button("Cancel", () => box.close()), goInstall]);
+}
+
+function assistant(a, change, again) {
   const state = a.connected ? "connected" : !a.installed ? "not installed" : a.signedIn === false ? "not signed in" : "ready";
   const head = el("div", { class: "row" }, el("strong", { class: "assistant-name", text: a.label }), el("span", { class: a.connected ? "good" : "faint", text: state }), el("span", { class: "grow" }),
     a.connected ? button("Disconnect", () => change("disconnect", { id: a.id }), { quiet: true }) : a.installed ? button("Connect", () => change("connect", { id: a.id }), { primary: a.signedIn !== false }) :
-      el("a", { class: "btn", href: a.site, target: "_blank", rel: "noopener noreferrer" }, icon("external"), "Install it"));
+      a.install ? button("Install", () => installAssistant(a, again), { icon: "download" }) :
+        el("a", { class: "btn", href: a.site, target: "_blank", rel: "noopener noreferrer" }, icon("external"), "Install it"));
   const signIn = a.installed && a.signedIn === false && el("div", { class: "row" }, el("span", { text: "Sign in first. In a terminal, run" }), el("code", { text: a.signIn }), copyButton(a.signIn));
   if (!a.connected) return el("section", { class: "item" }, head, signIn);
   const custom = el("input", { class: "input", placeholder: "Another model's name", spellcheck: "false", "aria-label": "Another model's name" });
