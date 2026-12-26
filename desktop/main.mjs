@@ -4,7 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, app, dialog, nativeTheme, screen, session, shell, utilityProcess } from "electron";
+import { BrowserWindow, Menu, app, dialog, nativeImage, nativeTheme, screen, session, shell, utilityProcess } from "electron";
 
 // VB Harness as a desktop app: one window that shows the harness's own page, and the harness in a helper process beside
 // it. The page gets no special powers here: it is sandboxed as in a browser, and links open in the user's own browser.
@@ -12,7 +12,7 @@ import { BrowserWindow, Menu, app, dialog, nativeTheme, screen, session, shell, 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const IS_MAC = process.platform === "darwin";
 // build.appId in package.json. From its source folder the app has a name of its own: Windows remembers an icon by name.
-const APP_ID = `net.vandbruno.vb-harness${app.isPackaged ? "" : ".source"}`;
+const APP_ID = `net.vandbruno.vb-harness${app.isPackaged ? "" : ".dev"}`;
 const BAR = 46; // the strip at the top of the page, --bar in app.css
 const STOP_MS = 5000;
 const BUSY = ["starting", "planning", "running"];
@@ -90,14 +90,17 @@ function createWindow() {
   const { width: w, height: h } = (bounds.x === undefined ? screen.getPrimaryDisplay() : screen.getDisplayMatching(bounds)).workAreaSize;
   const width = Math.min(bounds.width ?? 1360, w); // never larger than the screen, or its lower edge is out of sight
   const height = Math.min(bounds.height ?? 860, h - 8);
+  const winIcon = path.join(HERE, process.platform === "win32" ? "icon.ico" : "icon.png");
+  const iconImage = nativeImage.createFromPath(winIcon);
   win = new BrowserWindow({
-    ...bounds, width, height, minWidth: 420, minHeight: 480, show: false, title: "VB Harness", icon: path.join(HERE, "icon.png"),
+    ...bounds, width, height, minWidth: 420, minHeight: 480, show: false, title: "VB Harness", icon: iconImage.isEmpty() ? winIcon : iconImage,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#171717" : "#ffffff",
     titleBarStyle: "hidden", trafficLightPosition: { x: 16, y: 16 },
     ...(IS_MAC ? {} : { titleBarOverlay: { color: "#00000000", symbolColor: "#8a8a8a", height: BAR - 1 } }),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   // Run from its source folder, the program file is Electron's own: without this the taskbar and the Dock show its icon.
+  if (process.platform === "win32" && !iconImage.isEmpty()) win.setIcon(iconImage);
   if (!app.isPackaged) {
     if (process.platform === "win32") win.setAppDetails({ appId: APP_ID, appIconPath: path.join(HERE, "icon.ico"), appIconIndex: 0, relaunchCommand: `"${process.execPath}" "${HERE}"`, relaunchDisplayName: "VB Harness" });
     else if (IS_MAC) app.dock?.setIcon(path.join(HERE, "icon.png"));

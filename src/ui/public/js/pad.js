@@ -181,6 +181,29 @@ export function pad({ label, placeholder, onchange }) {
     for (const l of some) setKind(l, same ? "p" : kind);
     touch();
   }
+  /** Find the start/end indices of the top-level (# h1) section containing line. */
+  function sectionBounds(line) {
+    const all = lines();
+    const idx = all.indexOf(line);
+    let start = 0;
+    for (let i = idx; i >= 0; i -= 1) {
+      if (all[i].dataset.kind === "h1") { start = i; break; }
+    }
+    let end = all.length;
+    for (let i = idx + 1; i < all.length; i += 1) {
+      if (all[i].dataset.kind === "h1") { end = i; break; }
+    }
+    return { all, start, end };
+  }
+
+  function findHeading(all, start, end, name) {
+    const low = name.toLowerCase();
+    for (let i = start; i < end; i += 1) {
+      if (all[i].dataset.kind === "h2" && all[i].textContent.trim().toLowerCase() === low) return i;
+    }
+    return -1;
+  }
+
   function toggleDone(line) {
     const done = line.dataset.done !== "";
     setKind(line, "check", { done });
@@ -189,13 +212,31 @@ export function pad({ label, placeholder, onchange }) {
       const finish = () => {
         line.classList.remove("just-done");
         if (!line.isConnected || line.dataset.done !== "") return;
-        // Move the completed task to the bottom of its consecutive checklist block.
-        let tail = line;
-        while (tail.nextElementSibling?.dataset?.kind === "check") tail = tail.nextElementSibling;
-        if (tail !== line) tail.after(line);
+        const { all, start, end } = sectionBounds(line);
+        const compIdx = findHeading(all, start, end, "Completed");
+        if (compIdx !== -1) {
+          all[compIdx].after(line);
+        } else {
+          // Move the completed task to the bottom of its consecutive checklist block.
+          let tail = line;
+          while (tail.nextElementSibling?.dataset?.kind === "check") tail = tail.nextElementSibling;
+          if (tail !== line) tail.after(line);
+        }
         touch();
       };
       setTimeout(finish, 380);
+    } else {
+      const { all, start, end } = sectionBounds(line);
+      const dueIdx = findHeading(all, start, end, "Due");
+      const compIdx = findHeading(all, start, end, "Completed");
+      const myIdx = all.indexOf(line);
+      if (dueIdx !== -1 && compIdx !== -1 && myIdx > compIdx) {
+        let after = all[dueIdx];
+        while (after.nextElementSibling && after.nextElementSibling !== all[compIdx] && after.nextElementSibling.dataset?.kind === "check") {
+          after = after.nextElementSibling;
+        }
+        after.after(line);
+      }
     }
     touch();
   }

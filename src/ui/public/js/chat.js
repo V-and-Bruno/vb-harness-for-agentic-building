@@ -5,7 +5,7 @@ import { runNow, when } from "./reminders.js";
 import { REMOTE, app, assistantNames, get, go, loadState, post, probed } from "./api.js";
 import { buildCard } from "./build.js";
 import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } from "./composer.js";
-import { $, alive, announce, button, copyButton, el, icon, menu, problem, working } from "./dom.js";
+import { $, alive, announce, button, copy, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
 import { homeNote, homeProgress, loadProgress } from "./progress.js";
@@ -40,11 +40,11 @@ function place(atHome) {
   $("starters").hidden = !atHome || !app.state.configured;
 }
 
-export function drawChat() {
+export function drawChat(focusIndex = null) {
   place(false);
   const { messages } = app.chat;
   const col = el("div", { class: "col" });
-  messages.forEach((m, i) => col.append(message(m, messages[i - 1], i === messages.length - 1)));
+  messages.forEach((m, i) => col.append(message(m, messages[i - 1], i === messages.length - 1, i)));
   const live = streams.get(app.chat.id);
   if (live) col.append(live.node);
   if (app.chat.writing && !live) col.append(el("div", { class: "msg" }, working("Reading your page and writing")));
@@ -53,24 +53,44 @@ export function drawChat() {
   grows.disconnect();
   grows.observe(col);
   grows.observe(view());
+  if (focusIndex !== null) {
+    const target = col.querySelector(`[data-msg-index="${focusIndex}"]`);
+    if (target) {
+      atEnd = false;
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.classList.add("msg-flash");
+      setTimeout(() => target.classList.remove("msg-flash"), 1600);
+      return;
+    }
+  }
   atEnd = true;
   toEnd();
 }
 
-function message(m, before, isLast) {
+function message(m, before, isLast, index) {
   if (m.role === "build") return buildCard(m.runId, m.project, before?.content).node;
   if (m.reminder) return el("p", { class: "remark", title: m.content }, icon("bell"), ` ${when(m.reminder.slot)}${m.reminder.missed ? ", missed while the app was closed" : ""}`);
   if (m.role === "note") return el("div", { class: "remark" }, el("p", { text: m.content }), app.chat.reminder && isLast && m.content.startsWith("This was not written") && button("Try again", () => runNow(app.chat.reminder)));
   const read = m.read?.filter((s) => !s.tool.startsWith("page")) ?? [];
   if (m.role === "user") {
-    return el("div", { class: "msg user" }, m.content && said(m.content), m.images?.length > 0 && el("div", { class: "row" }, m.images.map((src, i) => el("img", { src, alt: `Picture ${i + 1}` }))),
-      m.files?.length > 0 && el("div", { class: "row" }, m.files.map((f) => el("span", { class: "chip" }, icon("file"), f.name))), m.reads && el("p", { class: "note", text: `Could look at ${m.reads}` }));
+    const queryUrl = () => `${location.origin}${location.pathname}#chat=${encodeURIComponent(app.chat.id)}&m=${index}`;
+    const actions = m.content && el("div", { class: "row user-actions" },
+      copyButton(m.content),
+      button("Copy link", (btn) => {
+        void copy(queryUrl(), btn);
+        history.replaceState(null, "", `#chat=${encodeURIComponent(app.chat.id)}&m=${index}`);
+      }, { icon: "link", quiet: true, title: "Copy a link to this message" }),
+    );
+    return el("div", { class: "msg-wrap user-wrap", "data-msg-index": String(index) },
+      el("div", { class: "msg user" }, m.content && said(m.content), m.images?.length > 0 && el("div", { class: "row" }, m.images.map((src, i) => el("img", { src, alt: `Picture ${i + 1}` }))),
+        m.files?.length > 0 && el("div", { class: "row" }, m.files.map((f) => el("span", { class: "chip" }, icon("file"), f.name))), m.reads && el("p", { class: "note", text: `Could look at ${m.reads}` })),
+      actions);
   }
   const missed = missedHelper(before?.role === "user" ? before.content : null, m.helpers);
-  return el("div", { class: "msg" }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, read.length > 0 && lookups(read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
+  return el("div", { class: "msg", "data-msg-index": String(index) }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, read.length > 0 && lookups(read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
     m.finish === "length" && el("p", { class: "note", text: "The answer was cut off: the model reached its limit." }),
     missed && el("p", { class: "note", text: `Note: ${missed} was not asked for this reply.` }),
-    pageRows(m.read), after(m.content, isLast, m.usage));
+    pageRows(m.read), after(m.content, isLast, m.usage, m.buildable));
 }
 
 /** What a reply did with the Taskmaster page. */
@@ -158,11 +178,15 @@ function buildRequestFrom(text) {
     .trim();
 }
 
-const after = (text, isLast, use) => {
-  if (!text?.trim()) return null;
-  const directions = !REMOTE && !app.chat?.reminder ? extractDesignDirections(text) : [];
+const BUILDABLE_TAG = /\n?\[buildable\]\s*$/i;
+const cleanReply = (text) => String(text ?? "").replace(BUILDABLE_TAG, "").trimEnd();
+
+const after = (text, isLast, use, buildable) => {
+  const shown = cleanReply(text);
+  if (!shown.trim()) return null;
+  const directions = !REMOTE && !app.chat?.reminder ? extractDesignDirections(shown) : [];
   return el("div", { class: "row after" },
-    copyButton(text),
+    copyButton(shown),
     directions.length > 0 && button("Open in Design Playground", async () => {
       const proj = app.projects[0]?.name;
       const chatId = app.chat?.id ?? null;
@@ -177,7 +201,7 @@ const after = (text, isLast, use) => {
       }
       await go("design", { view: (sanitized ?? directions).length > 1 ? "compare" : "canvas", ...(sanitized ? { directions: sanitized } : {}), chatId });
     }, { icon: "palette", quiet: true, title: "Compare these design directions live in the Design Playground" }),
-    isLast && !app.chat?.reminder && button("Build this", () => go("build", buildRequestFrom(text)), { icon: "build", quiet: true, title: "Put a clean build request in the box" }),
+    isLast && !app.chat?.reminder && buildable !== false && button("Build this", () => go("build", buildRequestFrom(shown)), { icon: "build", quiet: true, title: "Put a clean build request in the box" }),
     reuseMark(use),
   );
 };
@@ -193,7 +217,7 @@ function lookups(steps = []) {
   const label = el("span");
   let [n, project] = [0, true];
   const add = (s) => {
-    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:" }[s.tool] ?? "Looked at";
+    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for" }[s.tool] ?? "Looked at";
     list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma"].includes(s.tool) ? " (it did not work)" : " (not found)"}` }));
     project &&= !["skill", "mcp", "figma"].includes(s.tool);
     label.textContent = `${project ? "Looked at your project" : "Looked things up"} (${n += 1})`;
@@ -232,7 +256,7 @@ export function streamReply(id, chat, again) {
   const paint = () => {
     timer = null;
     const follow = isAtEnd();
-    body.replaceChildren(markdown(text));
+    body.replaceChildren(markdown(cleanReply(text)));
     if (follow) toEnd();
   };
   const on = (name, use) => source.addEventListener(name, (ev) => {
@@ -290,7 +314,7 @@ export function streamReply(id, chat, again) {
   on("done", (d) => {
     thought?.done(d.thinkingMs);
     paint();
-    node.append(...pageRows(steps), ...[after(text, true, d.usage)].filter(Boolean));
+    node.append(...pageRows(steps), ...[after(text, true, d.usage, d.buildable)].filter(Boolean));
     announce("The reply is finished.");
     void end().then(guessNext);
   });

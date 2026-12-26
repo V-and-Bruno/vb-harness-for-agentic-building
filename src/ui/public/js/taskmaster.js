@@ -20,6 +20,63 @@ let home = null; // the block on the start page
 let unsaved = false;
 let timer = 0;
 let saving = Promise.resolve();
+let activeScope = "__all__"; // "__all__", "__global__", or a "# Heading" name
+
+/** Group checklist items inside each top-level (# Heading) section into Due and Completed. */
+function organizeByStatus(markdown) {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const sections = [];
+  let cur = { head: null, body: [] };
+  for (const l of lines) {
+    if (/^#\s+\S/.test(l)) {
+      if (cur.head !== null || cur.body.length > 0) sections.push(cur);
+      cur = { head: l, body: [] };
+    } else {
+      cur.body.push(l);
+    }
+  }
+  if (cur.head !== null || cur.body.length > 0) sections.push(cur);
+  const out = [];
+  for (const s of sections) {
+    if (s.head !== null) out.push(s.head);
+    const due = [];
+    const done = [];
+    const other = [];
+    for (const l of s.body) {
+      if (/^##\s+(?:Due|Completed)\s*$/i.test(l) || /^---+$/.test(l.trim())) continue;
+      if (/^\s*[-*]\s+\[ \](?:\s|$)/.test(l)) due.push(l);
+      else if (/^\s*[-*]\s+\[[xX]\](?:\s|$)/.test(l)) done.push(l);
+      else if (l.trim() !== "") other.push(l);
+    }
+    if (other.length > 0) out.push(...other);
+    if (due.length > 0 || done.length > 0) {
+      out.push("## Due", ...(due.length > 0 ? due : ["- [ ] "]));
+      if (done.length > 0) out.push("## Completed", ...done);
+    }
+    out.push("");
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+}
+
+/** Parse top-level (# Heading) named task lists from the page. */
+function scopesOf(markdown) {
+  const names = [];
+  for (const l of markdown.split("\n")) {
+    const m = /^#\s+(.+?)\s*$/.exec(l);
+    if (m && !names.includes(m[1])) names.push(m[1]);
+  }
+  return names;
+}
+
+/** Apply scope visibility to lines in the editor without altering stored Markdown. */
+function applyScope(editorNode) {
+  let current = "__global__";
+  for (const line of editorNode.children) {
+    if (line.dataset.kind === "h1") current = line.textContent.trim() || "__global__";
+    const visible = activeScope === "__all__" || current === activeScope;
+    line.hidden = !visible;
+  }
+}
 
 /** Fetch what is new, and show it: the number in the sidebar always, the page while it is open. */
 export async function loadTaskmaster() {
@@ -33,7 +90,10 @@ export async function loadTaskmaster() {
   drawBadge();
   drawHomeTasks();
   if (!page?.node.isConnected) return;
-  if (isNew && !unsaved) page.pad.set(data.text);
+  if (isNew && !unsaved) {
+    page.pad.set(data.text);
+    page.drawScopes();
+  }
   drawRequests();
 }
 
@@ -52,12 +112,54 @@ onReminders(() => {
 export async function drawTaskmaster() {
   const asks = el("div", { class: "stack" });
   const state = el("span", { class: "note", role: "status" });
+  const scopesBar = el("div", { class: "row tm-scopes", role: "tablist", "aria-label": "Task lists" });
   const editor = pad({ label: "Taskmaster", placeholder: "Write what needs doing, one line each", onchange: () => {
     unsaved = true;
     state.textContent = "";
+    drawScopes();
     clearTimeout(timer);
     timer = setTimeout(() => void save(), 500);
   } });
+  const drawScopes = () => {
+    const named = scopesOf(editor.get());
+    if (activeScope !== "__all__" && activeScope !== "__global__" && !named.includes(activeScope)) activeScope = "__all__";
+    const items = [["__all__", "All"], ["__global__", "Global"], ...named.map((n) => [n, n])];
+    scopesBar.replaceChildren(
+      ...items.map(([id, label]) => el("button", {
+        type: "button",
+        role: "tab",
+        class: "tm-scope",
+        "aria-selected": String(activeScope === id),
+        onclick: () => { activeScope = id; drawScopes(); },
+      }, label)),
+      el("button", {
+        type: "button",
+        class: "tm-scope add",
+        title: "Add a named or session task list",
+        onclick: () => {
+          const input = el("input", { class: "input", placeholder: "e.g. Website launch, Session notes", maxlength: "60", "aria-label": "List name" });
+          const box = dialog("New task list", el("div", { class: "stack" }, el("p", { class: "note", text: "Creates a named section so these tasks stay separate from Global tasks." }), input), [
+            button("Cancel", () => box.close()),
+            button("Add list", () => {
+              const name = input.value.trim();
+              if (!name) return;
+              const cur = editor.get().trimEnd();
+              const next = `${cur ? `${cur}\n\n` : ""}# ${name}\n## Due\n- [ ] `;
+              activeScope = name;
+              editor.set(next);
+              unsaved = true;
+              drawScopes();
+              void save();
+              box.close();
+              editor.node.focus();
+            }, { primary: true }),
+          ]);
+          input.focus();
+        },
+      }, icon("plus"), "New list"),
+    );
+    applyScope(editor.node);
+  };
   const tools = TOOLS.map((t) => t === null ? el("span", { class: "gap" }) :
     el("button", { type: "button", class: "icon-btn", "data-do": t[0], title: t[1], "aria-label": t[1], onmousedown: (ev) => ev.preventDefault(), onclick: () => {
       editor.do(t[0]);
@@ -68,13 +170,21 @@ export async function drawTaskmaster() {
     for (const b of tools) if (b.dataset.do in on) b.setAttribute("aria-pressed", String(on[b.dataset.do]));
   };
   const bar = el("div", { class: "row tools", role: "toolbar", "aria-label": "Formatting" }, tools, el("span", { class: "grow" }), state,
+    button(el("span", { text: "Group Due / Done" }), () => {
+      const organized = organizeByStatus(editor.get());
+      editor.set(organized);
+      unsaved = true;
+      drawScopes();
+      void save();
+    }, { icon: "checks", quiet: true, title: "Separate unchecked tasks under Due and checked tasks under Completed" }),
     app.state.configured && el("button", { type: "button", class: "btn quiet", title: "Build the line you are on, or what you selected", onmousedown: (ev) => ev.preventDefault(), onclick: () => void build(editor) }, icon("build"), el("span", { text: "Build this" })),
     app.state.configured && button(el("span", { text: "Reminder" }), () => editReminder(), { icon: "bell", quiet: true, title: "Have a model read this page and write to you at set times" }),
     app.state.configured && button(el("span", { text: "Auto-accept" }), trust, { icon: "shield", quiet: true, title: "Choose models that may change this page without asking" }),
     button(el("span", { text: "Share" }), connect, { icon: "plug", quiet: true, title: "Let another AI session use this page" }));
-  const node = el("div", { class: "taskmaster" }, asks, reminderList(), bar, editor.node);
-  page = { node, asks, state, pad: editor };
+  const node = el("div", { class: "taskmaster" }, asks, reminderList(), scopesBar, bar, editor.node);
+  page = { node, asks, state, pad: editor, drawScopes };
   editor.set(data.text);
+  drawScopes();
   $("view").replaceChildren(node);
   const watch = () => node.isConnected ? press() : document.removeEventListener("selectionchange", watch);
   document.addEventListener("selectionchange", watch);

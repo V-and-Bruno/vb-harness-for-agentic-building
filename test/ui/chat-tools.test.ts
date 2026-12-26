@@ -13,7 +13,7 @@ import { git, makeRepo, parallelTest as test, withDir, writeFiles } from "../sup
 import { type Ui, eventsIn, streamed, withUi } from "../support/ui.ts";
 
 const FILES = { "README.md": "# Shop\n", "src/price.rb": "def price = 41\n", ".env": "SECRET=tracked\n", "keys/server.pem": "PRIVATE tracked\n", "package-lock.json": "{}\n" };
-const NAMES = ["find_symbol", "list_dir", "read_file", "search"];
+const NAMES = ["find_symbol", "list_dir", "read_design", "read_file", "search"];
 
 interface Shop { tmp: string; repo: string; env: Env; open(room?: number): Promise<ChatTools> }
 const withShop = (body: (s: Shop) => Promise<void>) => () => withDir(async (tmp) => {
@@ -44,6 +44,9 @@ test("it reads, lists and searches tracked files, inside the fence", withShop(as
   assert.ok((await tools.call("find_symbol", { name: "price" })).includes("src/price.rb"));
   const listed = inside(await tools.call("list_dir", { path: "." })).split("\n");
   assert.deepEqual(["README.md", "keys/", "package-lock.json", "src/"].filter((f) => !listed.includes(f)), []);
+  const design = inside(await tools.call("read_design", {}));
+  assert.ok(JSON.parse(design)["kind"], "read_design returns fenced JSON design state");
+  assert.equal(tools.steps.at(-1)?.tool, "read_design");
 }));
 
 test("untracked files and secrets are not there", withShop(async ({ open }) => {
@@ -115,8 +118,17 @@ test("a reply looks things up and answers", withChat({ reply: (_, n) => {
   assert.deepEqual([result?.role, result?.tool_call_id], ["tool", "c9"]);
   assert.match(String(result?.content), /<untrusted-data id="[0-9a-f]+">.*def price = 41.*<\/untrusted-data/s);
   const { messages } = (await get(`/api/chats/${chat}`)).json;
-  assert.deepEqual([messages.at(-1).content, messages.at(-1).read], ["Let me look.\n\nThe price is 41.", [{ tool: "read_file", target: "src/price.rb", ok: true }]]);
+  assert.deepEqual([messages.at(-1).content, messages.at(-1).read, messages.at(-1).buildable], ["Let me look.\n\nThe price is 41.", [{ tool: "read_file", target: "src/price.rb", ok: true }], false]);
   assert.ok(!JSON.stringify(messages).includes("def price"), "what was read is not kept in the chat");
+}));
+
+test("buildable tag is stripped from replies and saved as buildable: true", withChat({ reply: () => streamed([{ content: "Add a dark header bar to index.html.\n[buildable]" }]) }, async ({ get, post, chat }) => {
+  const { stream } = (await post(`/api/chats/${chat}/send`, { text: "Plan a header", mode: "chat" })).json;
+  const events = eventsIn((await get(`/api/streams/${stream}`)).body);
+  assert.equal((events.find(([name]) => name === "done")?.[1] as { buildable?: boolean })?.buildable, true);
+  const { messages } = (await get(`/api/chats/${chat}`)).json;
+  assert.equal(messages.at(-1).content, "Add a dark header bar to index.html.");
+  assert.equal(messages.at(-1).buildable, true);
 }));
 
 test("a model that never stops looking things up is stopped", withChat({ reply: (b) => b["tool_choice"] === "none" ? streamed([{ content: "Enough." }]) :

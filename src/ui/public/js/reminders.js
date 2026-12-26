@@ -135,6 +135,34 @@ const sameModel = (a, b) => a?.profile === b?.profile && a?.model === b?.model;
 export const agrees = (m) => m.place === "here" || confirmed(`Send your page to ${nameOf(m)}?`, `${where(m)} Your whole Taskmaster page and this chat are sent to it, each time.`, "Use it");
 const where = (m) => m.place === "online" ? `${nameOf(m)} is an online model: it does not run on this computer.` : `${nameOf(m)} runs on another computer in your network.`;
 
+/** VBH-themed time picker (replaces native browser time popup). Returns { node, value() -> "HH:MM" }. */
+function timePicker(initial = "09:00") {
+  const [rawH, rawM] = String(initial ?? "09:00").split(":").map((n) => Number.parseInt(n, 10));
+  let h24 = Number.isFinite(rawH) && rawH >= 0 && rawH <= 23 ? rawH : 9;
+  let min = Number.isFinite(rawM) && rawM >= 0 && rawM <= 59 ? Math.floor(rawM / 5) * 5 : 0;
+  let pm = h24 >= 12;
+  let h12 = h24 % 12 || 12;
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const hours = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => [n, pad2(n)]);
+  const mins = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map((n) => [n, pad2(n)]);
+  const wrap = el("div", { class: "time-pick", role: "group", "aria-label": "Time" });
+  const drawTime = () => {
+    const amBtn = el("button", { type: "button", class: "tp-mer", "aria-pressed": String(!pm), onclick: () => { pm = false; drawTime(); } }, "AM");
+    const pmBtn = el("button", { type: "button", class: "tp-mer", "aria-pressed": String(pm), onclick: () => { pm = true; drawTime(); } }, "PM");
+    wrap.replaceChildren(
+      dropdown("Hour", hours, h12, (v) => { h12 = v; drawTime(); }),
+      el("span", { class: "tp-colon", "aria-hidden": "true", text: ":" }),
+      dropdown("Minute", mins, min, (v) => { min = v; drawTime(); }),
+      el("div", { class: "tp-ampm", role: "group", "aria-label": "AM or PM" }, amBtn, pmBtn),
+    );
+  };
+  drawTime();
+  return {
+    node: wrap,
+    value: () => `${pad2((h12 % 12) + (pm ? 12 : 0))}:${pad2(min)}`,
+  };
+}
+
 /** Add a reminder, or change one. */
 export function editReminder(r = null) {
   const models = app.state.models.filter((m) => m.reminds && (!m.error || sameModel(m, r?.model)));
@@ -143,7 +171,7 @@ export function editReminder(r = null) {
   const title = el("input", { class: "input", value: r?.title ?? "", maxlength: "80", placeholder: "Daily goal", "aria-label": "Name" });
   const text = el("textarea", { class: "input", rows: "4", maxlength: "4000", placeholder: "Read my page and write my goal for today in three short lines.", "aria-label": "What should it write?" });
   text.value = r?.text ?? "";
-  const time = el("input", { class: "input", type: "time", value: r?.time ?? "09:00", "aria-label": "Time" });
+  const time = timePicker(r?.time ?? "09:00");
   const pills = el("div", { class: "weekdays", role: "group", "aria-label": "Days" }, WEEK.map((d) => el("button", { type: "button", "aria-pressed": String(days.has(d)), onclick: (ev) => {
     if (!days.delete(d)) days.add(d);
     ev.currentTarget.setAttribute("aria-pressed", String(days.has(d)));
@@ -155,7 +183,8 @@ export function editReminder(r = null) {
     // Asked while the click still counts, or the browser does not show its question.
     if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
     try {
-      await post("/api/reminders", { id: r?.id ?? null, title: title.value, text: text.value, days: [...days], time: time.value, model: chosen && { profile: chosen.profile, model: chosen.model }, online: chosen !== null && chosen.place !== "here" });
+      const keepThinking = r?.model && chosen && sameModel(chosen, r.model) && r.model.thinking ? { thinking: r.model.thinking } : {};
+      await post("/api/reminders", { id: r?.id ?? null, title: title.value, text: text.value, days: [...days], time: time.value(), model: chosen && { profile: chosen.profile, model: chosen.model, ...keepThinking }, online: chosen !== null && chosen.place !== "here" });
       box.close();
       await loadReminders();
     } catch (e) {
@@ -172,6 +201,6 @@ export function editReminder(r = null) {
   };
   drawModel();
   const field = (label, ...what) => el("div", { class: "field" }, el("label", { text: label }), what);
-  const box = dialog(r === null ? "New reminder" : "Edit reminder", el("div", { class: "stack reminder-form" }, field("Name", title), field("What should it write?", text), field("When", el("div", { class: "row" }, pills, time)), field("Model", model), wrong), [button("Cancel", () => box.close()), save]);
+  const box = dialog(r === null ? "New reminder" : "Edit reminder", el("div", { class: "stack reminder-form" }, field("Name", title), field("What should it write?", text), field("When", el("div", { class: "row" }, pills, time.node)), field("Model", model), wrong), [button("Cancel", () => box.close()), save]);
   title.focus();
 }

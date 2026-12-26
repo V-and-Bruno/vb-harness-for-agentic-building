@@ -329,12 +329,15 @@ export class Conversation {
     const { ms } = thinkingTime;
     const usage = sumUse(uses);
     const read = [...bench.steps, ...(assistant?.steps ?? [])];
-    if (finish !== "stopped" || text.trim() !== "" || thinking !== "") {
-      this.#o.chats.append(chat.id, { role: "assistant", content: text, model: `${profile.name} · ${model}`, finish, ...(thinking === "" ? {} : { thinking }),
+    const BUILDABLE = /\n?\[buildable\]\s*$/i;
+    const buildable = !reminder && BUILDABLE.test(text);
+    const cleanText = buildable ? text.replace(BUILDABLE, "").trimEnd() : text;
+    if (finish !== "stopped" || cleanText.trim() !== "" || thinking !== "") {
+      this.#o.chats.append(chat.id, { role: "assistant", content: cleanText, model: `${profile.name} · ${model}`, finish, ...(reminder ? {} : { buildable }), ...(thinking === "" ? {} : { thinking }),
         ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null || startOff ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),
         ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }), ...(usage === null ? {} : { usage }) });
     }
-    events.event("done", { finish, ...(ms === null ? {} : { thinkingMs: ms }), ...(usage === null ? {} : { usage }) });
+    events.event("done", { finish, ...(reminder ? {} : { buildable }), ...(ms === null ? {} : { thinkingMs: ms }), ...(usage === null ? {} : { usage }) });
   }
 
   // A reminder's chat has one tool: asking the user for a change to the page. No projects, tool servers, skills or other
