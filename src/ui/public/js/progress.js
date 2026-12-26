@@ -6,6 +6,7 @@ import { badge, pennant, sign } from "./badges.js";
 import { $, announce, button, choices, el, icon, remember, remembered, tabbed } from "./dom.js";
 import { slant } from "./limits.js";
 import { buildCover, week } from "./collection.js";
+import { reuseTotal } from "./reuse.js";
 
 // Points, levels, a daily goal, a streak and milestones. The server counts them from checked work only; this file shows
 // them, and celebrates when one is reached.
@@ -249,9 +250,10 @@ export async function progressTab(again) {
   const reached = open().length === 0 ? "You reached every milestone." : `${met.toLocaleString()} of ${now.milestones.length} reached. These are the closest:`;
   return tabbed("Progress", [["Now", () => [
     el("div", { class: "stats flat" }, stats()),
-    el("h3", { text: "The last 14 days" }),
+    el("h3", {}, "The last ", el("span", { class: "two-weeks", text: "14" }), el("span", { class: "one-week", text: "7" }), " days"),
     el("div", { class: "days", role: "img", "aria-label": now.days.map((d) => `${day(d.day)}: ${many(d.parts, "piece")}`).join(", ") }, now.days.map((d, i) => dayBar(d.parts, top, `${day(d.day)}: ${many(d.parts, "checked piece")}`, i === now.days.length - 1 ? "today" : day(d.day).slice(0, 2)))),
     el("p", { class: "note", text: `${many(now.parts, "piece")} checked, ${many(now.builds, "build")} with nothing left out, ${many(now.caught, "wrong answer")} caught before you saw ${now.caught === 1 ? "it" : "them"}. Best run of first tries: ${now.bestRow}.` }),
+    reuseTotal({ cached: now.reused, savedMs: now.savedMs }),
     el("div", { class: "row" }, now.thisWeek.pieces > 0 && button("This week", () => week(now.thisWeek, true), { icon: "eye" }), now.lastWeek.pieces > 0 && button("Last week", () => week(now.lastWeek), { icon: "eye" })),
   ]], ["Collection", () => shelf(builds)], ["Milestones", () => [
     el("p", { class: "note", text: reached }),

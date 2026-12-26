@@ -47,6 +47,19 @@ test("the runs folder is counted, and what was reached outlives a run", () => wi
   assert.equal(new ProgressBook(home).read(3, NOW).points, 0);
 }));
 
+test("tokens reused from memory add up over builds and chats, and only when a server counted them", () => withDir((home) => {
+  const dir = join(home, "runs", "r20261020-100000-abcd");
+  fs.mkdirSync(dir, { recursive: true });
+  writeJson(join(dir, "run.json"), { status: "done" });
+  const turn = (tokens: object): string => `${JSON.stringify({ seq: 1, at: ago(0), stage: "task.implement", kind: "accepted", task: "T1", tokens })}\n`;
+  fs.writeFileSync(join(dir, "events.jsonl"), turn({ in: 100, out: 5 }));
+  assert.equal(new ProgressBook(home).read(3, NOW).reused, 0);
+  fs.appendFileSync(join(dir, "events.jsonl"), turn({ in: 100, out: 5, cached: 80 }));
+  assert.equal(new ProgressBook(home).read(3, NOW, { reused: 20 }).reused, 100);
+  fs.rmSync(dir, { recursive: true });
+  assert.equal(new ProgressBook(home).read(3, NOW).reused, 100, "a deleted run or chat takes nothing away");
+}));
+
 test("chats, helpers, ticked tasks and distinct models earn milestones and points", () => {
   const p = count([], 3, NOW, { chats: 2, helpers: 1, tasks: 3, models: 2 });
   assert.equal(p.points, 2 * POINTS.chat + 1 * POINTS.helper + 3 * POINTS.task);

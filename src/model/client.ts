@@ -13,6 +13,7 @@ import { type HttpLike, type HttpResponse, errorText, isOk } from "./http.ts";
 import { type Capabilities, authHeaders } from "./probe.ts";
 import type { Profile, Role } from "./profiles.ts";
 import { BYTES_PER_TOKEN, estimate, estimateMessages } from "./tokens.ts";
+import { cachedOf, tokenCount, withTime } from "./usage.ts";
 import * as wire from "./wire.ts";
 import type { ChatMessage } from "./wire.ts";
 
@@ -22,7 +23,8 @@ export interface Messages {
   history?: readonly ChatMessage[];
 }
 
-export interface Usage { in: number; out: number; thinking: number }
+/** cached: prompt tokens (part of `in`) the server still had in memory; 0 when it does not say */
+export interface Usage { in: number; out: number; thinking: number; cached: number; /** about how long reading those would have taken */ savedMs?: number }
 
 export interface Completion<T> {
   text: string;
@@ -184,7 +186,7 @@ export class Client {
     let body = buildBody(call, messages, schema ?? null, json, tools, options.maxOutputTokens ?? profile.maxOutputTokens);
     if (!thinking) body = wire.thinkingOff(body, caps.thinkingControl);
     const started = this.#clock();
-    const usage: Usage = { in: 0, out: 0, thinking: 0 };
+    const usage: Usage = { in: 0, out: 0, thinking: 0, cached: 0 };
     const once = (b: Json): Promise<[Outcome, Json]> => this.#attempt(call, b, usage, json, parser, tools !== null);
     let first: Outcome;
     [first, body] = await once(body);
@@ -211,7 +213,7 @@ export class Client {
       throw new ModelOutputError(`${label}: the answer did not fit in maxOutputTokens: ${first.message}` +
         (retried ? `; the retry with thinking off then failed: ${outcome.message}` : ""), first.reason);
     }
-    return { text: outcome.text, value: outcome.value as T, usage, ms: this.#since(started), retriedWithoutThinking: retried && thinking,
+    return { text: outcome.text, value: outcome.value as T, usage: withTime(usage, caps.promptTps), ms: this.#since(started), retriedWithoutThinking: retried && thinking,
       model: caps.modelId, profile: profile.name, toolCalls: outcome.toolCalls };
   }
 
@@ -223,7 +225,7 @@ export class Client {
     const profile = this.#o.config.profiles.get(name);
     if (profile === undefined) throw new ModelUnavailableError(`no profile ${name}`);
     const call: Call = { role: "implementer", label, profile, caps: await this.#o.probe(profile) };
-    const [outcome] = await this.#attempt(call, buildBody(call, messages, null, false, null, profile.maxOutputTokens), { in: 0, out: 0, thinking: 0 }, false, undefined, false);
+    const [outcome] = await this.#attempt(call, buildBody(call, messages, null, false, null, profile.maxOutputTokens), { in: 0, out: 0, thinking: 0, cached: 0 }, false, undefined, false);
     if (!outcome.ok) throw new ModelOutputError(`${label}: ${outcome.message}`, outcome.reason);
     return outcome.text;
   }
@@ -240,7 +242,7 @@ export class Client {
     if (items.length > 1) {
       try {
         const batch = await this.complete(role, build(items), { label: `${label}.batch`, parser: batchParser(parser, items.length), schema: batchSchema(schema, items.length) });
-        return batch.value.map((value, i) => ({ ...batch, value, usage: i === 0 ? batch.usage : { in: 0, out: 0, thinking: 0 } }));
+        return batch.value.map((value, i) => ({ ...batch, value, usage: i === 0 ? batch.usage : { in: 0, out: 0, thinking: 0, cached: 0 } }));
       } catch (error) {
         if (!(error instanceof ModelOutputError || error instanceof ContextOverflowError)) throw error;
       }
@@ -537,6 +539,7 @@ function addUsage(total: Usage, body: Json, res: HttpResponse): void {
   total.in += u.in;
   total.out += u.out;
   total.thinking += u.thinking;
+  total.cached += u.cached;
 }
 
 /**
@@ -550,11 +553,12 @@ function usageOf(body: Json, res: HttpResponse): Usage {
   const reasoning = estimate(wire.reasoningField(message));
   const calls = Array.isArray(message["tool_calls"]) && message["tool_calls"].length > 0 ? message["tool_calls"] : null;
   const cut = wire.firstChoice(res.json)?.["finish_reason"] === "length" || (!isOk(res) && CUT_OFF.test(errorText(res)));
-  const count = (value: unknown): number | null => (typeof value === "number" && Number.isInteger(value) ? value : null);
   const details = isObject(reported["completion_tokens_details"]) ? reported["completion_tokens_details"] : {};
+  const prompt = tokenCount(reported["prompt_tokens"]) ?? estimateMessages(body["messages"] as ChatMessage[]);
   return {
-    in: count(reported["prompt_tokens"]) ?? estimateMessages(body["messages"] as ChatMessage[]),
-    out: count(reported["completion_tokens"]) ?? (cut ? Number(body["max_tokens"]) : estimate(message["content"]) + reasoning + estimate(calls)),
-    thinking: count(details["reasoning_tokens"]) ?? reasoning,
+    in: prompt,
+    out: tokenCount(reported["completion_tokens"]) ?? (cut ? Number(body["max_tokens"]) : estimate(message["content"]) + reasoning + estimate(calls)),
+    thinking: tokenCount(details["reasoning_tokens"]) ?? reasoning,
+    cached: Math.min(cachedOf(res.json), prompt),
   };
 }

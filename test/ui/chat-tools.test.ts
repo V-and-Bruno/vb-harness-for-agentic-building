@@ -8,7 +8,7 @@ import type { Env } from "../../src/exec.ts";
 import { join } from "../../src/fsx.ts";
 import { Git } from "../../src/repo/git.ts";
 import { ChatTools, MAX_LOOKUPS } from "../../src/ui/chat-tools.ts";
-import { type ChatBody, type FakeLlm, type Reply, ok, withLlm } from "../support/fake-llm.ts";
+import { isChatStream, type ChatBody, type FakeLlm, type Reply, ok, withLlm } from "../support/fake-llm.ts";
 import { git, makeRepo, parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
 import { type Ui, eventsIn, streamed, withUi } from "../support/ui.ts";
 
@@ -90,11 +90,11 @@ const RECORD = { id: "1", type: "function", function: { name: "record_value", ar
 const withChat = (o: { native?: boolean; reply: (body: ChatBody, n: number) => Reply }, body: (ui: Ui & { llm: FakeLlm; chat: string; streams: () => ChatBody[] }) => Promise<void>) =>
   withShop(async ({ tmp, repo, env }) => {
     let n = -1;
-    const chat = (b: ChatBody): Reply => (b["stream"] ? o.reply(b, (n += 1)) : b["tools"] && o.native !== false ? ok(null, { finish: "tool_calls", tool_calls: [RECORD] }) : ok("OK"));
+    const chat = (b: ChatBody): Reply => (isChatStream(b) ? o.reply(b, (n += 1)) : b["tools"] && o.native !== false ? ok(null, { finish: "tool_calls", tool_calls: [RECORD] }) : ok("OK"));
     const { FIGMA_TOKEN: _, ...parent } = process.env as Env;
     await withLlm({ chat }, (llm) => withUi(tmp, { env: { ...parent, ...env }, config: {
       profiles: { default: { baseUrl: llm.baseUrl, model: "test-model" } }, gateEnvAllow: ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"], projects: [{ name: "shop", path: repo }] } },
-    async (ui) => body({ ...ui, llm, chat: (await ui.post("/api/chats")).json.id, streams: () => llm.chats.filter((b) => b["stream"]) })));
+    async (ui) => body({ ...ui, llm, chat: (await ui.post("/api/chats")).json.id, streams: () => llm.chats.filter(isChatStream) })));
   });
 
 test("a reply looks things up and answers", withChat({ reply: (_, n) => {

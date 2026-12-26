@@ -4,6 +4,7 @@
 import { ModelOutputError } from "../errors.ts";
 import type { Diagnostic } from "../gates/gate.ts";
 import { type Messages, OUT_OF_ROOM } from "../model/client.ts";
+import { tokensOf } from "../model/usage.ts";
 import { type Task, readonlyTests, writable, writtenTests } from "../plan/plan.ts";
 import { renderPrompt } from "../prompts.ts";
 import { normalizedOrNull } from "../repo/paths.ts";
@@ -150,7 +151,7 @@ export class PipelineWork {
     a.emit(stage, "stage_started");
     try {
       const c = await a.ctx.client.complete(role, messages, { label: `${a.task.id}.${label}`, parser: (raw) => parseEditSet(raw, allowEmpty), schema: EDIT_SET_SCHEMA });
-      a.emit(stage, "accepted", { subject: `${c.value.edits.length + c.value.tests.length} edits`, model: c.model, profile: c.profile, tokens: { in: c.usage.in, out: c.usage.out }, ms: c.ms });
+      a.emit(stage, "accepted", { subject: `${c.value.edits.length + c.value.tests.length} edits`, model: c.model, profile: c.profile, tokens: tokensOf(c.usage), ms: c.ms });
       return c.value;
     } catch (error) {
       if (!(error instanceof ModelOutputError)) throw error;

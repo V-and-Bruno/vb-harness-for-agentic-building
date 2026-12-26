@@ -10,6 +10,7 @@ import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
 import { homeNote, homeProgress, loadProgress } from "./progress.js";
 import { makeWebsite } from "./projects.js";
+import { reuseMark } from "./reuse.js";
 import { homeTasks } from "./taskmaster.js";
 import { whatRuns } from "./settings.js";
 
@@ -67,7 +68,7 @@ function message(m, before, isLast) {
   }
   return el("div", { class: "msg" }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, read.length > 0 && lookups(read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
     m.finish === "length" && el("p", { class: "note", text: "The answer was cut off: the model reached its limit." }),
-    pageRows(m.read), after(m.content, isLast));
+    pageRows(m.read), after(m.content, isLast, m.usage));
 }
 
 /** What a reply did with the Taskmaster page. */
@@ -127,7 +128,7 @@ function extractDesignDirections(text) {
   return found;
 }
 
-const after = (text, isLast) => {
+const after = (text, isLast, use) => {
   if (!text?.trim()) return null;
   const directions = !REMOTE && !app.chat?.reminder ? extractDesignDirections(text) : [];
   return el("div", { class: "row after" },
@@ -147,6 +148,7 @@ const after = (text, isLast) => {
       await go("design", { view: (sanitized ?? directions).length > 1 ? "compare" : "canvas", ...(sanitized ? { directions: sanitized } : {}), chatId });
     }, { icon: "palette", quiet: true, title: "Compare these design directions live in the Design Playground" }),
     isLast && !app.chat?.reminder && button("Build this", () => go("build", text), { icon: "build", quiet: true, title: "Put this in the box, ready to build" }),
+    reuseMark(use),
   );
 };
 
@@ -258,7 +260,7 @@ export function streamReply(id, chat, again) {
   on("done", (d) => {
     thought?.done(d.thinkingMs);
     paint();
-    node.append(...pageRows(steps), ...[after(text, true)].filter(Boolean));
+    node.append(...pageRows(steps), ...[after(text, true, d.usage)].filter(Boolean));
     announce("The reply is finished.");
     void end().then(guessNext);
   });

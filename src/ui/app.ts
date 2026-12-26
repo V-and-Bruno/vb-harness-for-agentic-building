@@ -1030,7 +1030,7 @@ export class App {
 
   #progressNow(): Json {
     const rewards = this.#loaded?.config.rewards ?? { on: true, goal: 3, sound: false, rest: [] };
-    let [chats, helpers, messages, longestChat] = [0, 0, 0, 0];
+    let [chats, helpers, messages, longestChat, reused, savedMs] = [0, 0, 0, 0, 0, 0];
     const models = new Set<string>();
     for (const s of this.#chats.list()) {
       try {
@@ -1042,13 +1042,15 @@ export class App {
         for (const m of replies) {
           if (m.model) models.add(m.model);
           helpers += m.helpers?.length ?? 0;
+          reused += m.usage?.cached ?? 0;
+          savedMs += m.usage?.savedMs ?? 0;
         }
       } catch { /* unreadable chat file */ }
     }
     const pad = this.#notepad.text();
     const tasks = (pad.match(/^[ \t]*[-*][ \t]+\[[xX]\]/gm) ?? []).length;
     const nextTask = /^[ \t]*[-*] \[ \][ \t]+(\S.*)$/m.exec(pad)?.[1]?.trim() ?? null;
-    return { ...rewards, nextTask, last: this.#lastBuild(), ...this.#progress.read(rewards.goal, new Date(), { chats, helpers, tasks, models: models.size, messages, longestChat, projects: this.#loaded?.projects.list().length ?? 0 }, rewards.rest) };
+    return { ...rewards, nextTask, last: this.#lastBuild(), ...this.#progress.read(rewards.goal, new Date(), { chats, helpers, tasks, models: models.size, messages, longestChat, reused, savedMs, projects: this.#loaded?.projects.list().length ?? 0 }, rewards.rest) };
   }
 
   // The user's latest build, to go on with. Demos and builds that went wrong are not worth coming back to.

@@ -1,5 +1,5 @@
 {
-  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask' and 'limits' are fixed arguments; only {model}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead, 'atLeast' is the first version that keeps to them (an older one is not used), 'onlyAnswers' says that it can run no commands, change no files and send nothing, which a reminder needs, and what a tool is asked goes to its standard input.",
+  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask' and 'limits' are fixed arguments; only {model}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead, 'atLeast' is the first version that keeps to them (an older one is not used), 'onlyAnswers' says that it can run no commands, change no files and send nothing, which a reminder needs, 'usage' says where a tool counts its tokens ('in' lists every part of what was read, as some tools count reused tokens apart), and what a tool is asked goes to its standard input.",
   "_skills": [".agents/skills", ".claude/skills"],
   "claude": {
     "label": "Claude",
@@ -39,6 +39,7 @@
         { "minutes": 300, "used": "rate_limit_info.unifiedWindows.five_hour.utilization", "resets": "rate_limit_info.unifiedWindows.five_hour.resetsAt", "whole": 1 },
         { "minutes": 10080, "used": "rate_limit_info.unifiedWindows.seven_day.utilization", "resets": "rate_limit_info.unifiedWindows.seven_day.resetsAt", "whole": 1 }
       ] },
+      { "is": { "type": "result" }, "usage": { "in": ["usage.input_tokens", "usage.cache_creation_input_tokens", "usage.cache_read_input_tokens"], "out": ["usage.output_tokens"], "cached": ["usage.cache_read_input_tokens"] } },
       { "is": { "type": "result", "is_error": true }, "error": "result" }
     ],
     "limits": {
@@ -80,6 +81,7 @@
       { "is": { "type": "item.completed", "item.type": "agent_message" }, "text": "item.text", "block": true },
       { "is": { "type": "item.completed", "item.type": "reasoning" }, "thinking": "item.text", "block": true },
       { "is": { "type": "item.started", "item.type": "command_execution" }, "read": "item.type", "target": ["item.command"] },
+      { "is": { "type": "turn.completed" }, "usage": { "in": ["usage.input_tokens"], "out": ["usage.output_tokens"], "cached": ["usage.cached_input_tokens"] } },
       { "is": { "type": "turn.failed" }, "error": "error.message" },
       { "is": { "type": "error" }, "error": "message" }
     ],
@@ -125,6 +127,7 @@
       { "is": { "type": "message", "role": "assistant" }, "text": "content" },
       { "is": { "type": "tool_use" }, "read": "tool_name", "target": ["parameters.file_path", "parameters.absolute_path", "parameters.path", "parameters.pattern"] },
       { "is": { "type": "error", "severity": "error" }, "error": "message" },
+      { "is": { "type": "result" }, "usage": { "in": ["stats.input_tokens"], "out": ["stats.output_tokens"], "cached": ["stats.cached"] } },
       { "is": { "type": "result", "status": "error" }, "error": "error.message" }
     ],
     "noLimits": "This tool does not report how much of its limit is left.",
@@ -151,6 +154,7 @@
     "events": [
       { "is": { "type": "text" }, "text": "part.text", "block": true },
       { "is": { "type": "tool_use" }, "read": "part.tool", "target": ["part.state.input.filePath", "part.state.input.path", "part.state.input.pattern"] },
+      { "is": { "type": "step_finish" }, "usage": { "in": ["part.tokens.input", "part.tokens.cache.read", "part.tokens.cache.write"], "out": ["part.tokens.output"], "cached": ["part.tokens.cache.read"] } },
       { "is": { "type": "error" }, "error": "error.data.message" },
       { "is": { "type": "error" }, "error": "error.message" }
     ],

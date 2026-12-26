@@ -8,6 +8,7 @@ import { Http, errorText, readText } from "./http.ts";
 import type { Env } from "../exec.ts";
 import { authHeaders } from "./probe.ts";
 import type { Profile } from "./profiles.ts";
+import { type TokenUse, reportedUse } from "./usage.ts";
 import { type ChatMessage, type ThinkingControl, firstChoice, reasoningField, thinkingOff, tryJson } from "./wire.ts";
 
 /** One piece of a streamed reply. */
@@ -31,12 +32,16 @@ export interface StreamRequest {
   tools?: readonly unknown[] | null;
   /** "none" when tools are listed only because earlier messages used them */
   toolChoice?: string | null;
+  /** ask the server to count tokens: only for one the probe saw do it, as a strict one refuses the field */
+  countTokens?: boolean;
 }
 
 export interface StreamResult {
   /** "stop", "length", "stopped" (by the user) or another finish reason */
   finish: string;
   calls: StreamedCall[];
+  /** the server's own counts; absent when it sent none */
+  usage?: TokenUse;
 }
 
 /** Tool calls in one reply, and characters of one call's arguments: more is a model gone wrong. */
@@ -65,6 +70,7 @@ export class Stream {
     if (request.thinkingOff) body = thinkingOff(body, request.thinkingOff);
     if (request.tools) body["tools"] = request.tools;
     if (request.tools && request.toolChoice) body["tool_choice"] = request.toolChoice;
+    if (request.countTokens) body["stream_options"] = { include_usage: true };
     const reply = new Reply(request.onPiece);
     try {
       const res = await this.#http.open(`${profile.baseUrl}/chat/completions`, body, { headers: authHeaders(profile, this.#env), timeoutSec: profile.timeoutSec, signal });
@@ -98,6 +104,8 @@ class Reply {
   readonly #inline = new InlineThinking();
   readonly #calls = new Map<number, StreamedCall & { truncated: boolean }>();
   #finish: string | null = null;
+  // The newest counts: most servers send them once at the end, in an event without a choice; some with every piece.
+  #counts: Json = {};
 
   constructor(onPiece: (piece: Piece) => void) {
     this.#onPiece = onPiece;
@@ -111,6 +119,7 @@ class Reply {
       const message = isObject(event["error"]) ? event["error"]["message"] : event["error"];
       throw new ModelUnavailableError(`stream error: ${redact(message).slice(0, 300)}`);
     }
+    if (isObject(event)) for (const key of ["usage", "timings"]) if (isObject(event[key])) this.#counts[key] = event[key];
     const choice = firstChoice(event);
     if (choice === null) return;
     const delta = isObject(choice["delta"]) ? choice["delta"] : {};
@@ -125,7 +134,8 @@ class Reply {
     this.#inline.flush().forEach(this.#onPiece);
     const all = [...this.#calls].sort(([a], [b]) => a - b).map(([, c]) => c);
     const calls = all.filter((c) => c.name !== "").map(({ id, name, arguments: args }) => ({ id, name, arguments: args }));
-    return { finish: all.some((c) => c.truncated) ? "length" : (this.#finish ?? "stop"), calls };
+    const usage = reportedUse(this.#counts);
+    return { finish: all.some((c) => c.truncated) ? "length" : (this.#finish ?? "stop"), calls, ...(usage === null ? {} : { usage }) };
   }
 
   // A tool call arrives in pieces: its name and id first, then its arguments a little at a time.

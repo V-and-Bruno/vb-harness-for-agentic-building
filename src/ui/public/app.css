@@ -624,7 +624,7 @@ dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding
   *, ::before, ::after { transition: none !important; }
   .alive { animation: none; color: var(--faint); background: none; }
   .spin { animation-duration: 4s; }
-  dialog[open], .menu, .landing, .landing .stamp, .got, .reached, .level-up > *, .line[data-kind="check"]::before, .line[data-done]::before, .line[data-done]::after, .line.just-done, .tick input, .task input[type="checkbox"], .task input[type="checkbox"]:checked::after, .task.completing button > span { animation: none; }
+  dialog[open], .menu, .landing, .landing .lane i, .landing .stamp, .got, .reached, .level-up > *, .line[data-kind="check"]::before, .line[data-done]::before, .line[data-done]::after, .line.just-done, .tick input, .task input[type="checkbox"], .task input[type="checkbox"]:checked::after, .task.completing button > span { animation: none; }
   .level-up > i { transform: none; }
 }
 
@@ -716,6 +716,22 @@ button.stats:hover .stat::before { border-color: var(--edge); background: var(--
 .slab::before { content: ""; position: absolute; z-index: -1; inset: 0 3px; border-radius: 4px; background: var(--press); transform: var(--lean); }
 .slab .sign { width: 14px; height: 14px; color: var(--accent); }
 .slab strong { color: var(--text); font-weight: 800; font-variant-numeric: tabular-nums; }
+/* What the AI remembered, and did not read again */
+.reused:empty { display: none; }
+.reuse { display: flex; align-items: flex-start; gap: 11px; padding: 13px 20px; }
+.reuse .icon, .reuse-mark .icon { flex: none; color: var(--accent); }
+.reuse > .icon { margin-top: 3px; }
+.reuse strong { font-size: 15px; font-weight: 750; letter-spacing: -0.01em; }
+.reuse p { margin: 2px 0 0; color: var(--dim); font-size: 13px; }
+.lane { display: block; height: 12px; margin: 11px 3px 6px; border-radius: 3px; background: repeating-linear-gradient(90deg, var(--press) 0 9px, transparent 9px 12px); overflow: hidden; transform: var(--lean); }
+.lane i { display: block; width: var(--reused, 0%); height: 100%; border-right: 3px solid var(--text); background: var(--blend); }
+.lane-ends { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.lane-ends b { color: var(--text); }
+.landing .lane i { animation: reuse 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--lit, 0ms) + 0.7s) backwards; }
+@keyframes reuse { from { width: 0; } }
+.reuse-mark { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding-right: 4px; color: var(--faint); font-size: 12px; white-space: nowrap; }
+.reuse-mark .icon { width: 13px; height: 13px; }
+.stats ~ .reuse { margin: 14px 0; padding: 0; }
 .toasts { position: fixed; right: 22px; top: calc(var(--bar) + 10px); z-index: 40; display: grid; justify-items: end; gap: 8px; pointer-events: none; }
 .reached { position: relative; isolation: isolate; display: flex; align-items: center; gap: 11px; padding: 11px 30px; animation: reached 4.5s both; }
 .reached::before { content: ""; position: absolute; z-index: -1; inset: 0 8px; border-left: 6px solid var(--success); border-radius: 5px; background: var(--pop); box-shadow: var(--shadow); transform: var(--lean); }
@@ -792,6 +808,19 @@ button.cover:hover { border-color: var(--accent); }
 .week strong { display: block; font-size: 30px; font-weight: 850; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .week span { color: var(--faint); font-size: 12.5px; }
 .week-days { flex-wrap: wrap; gap: 6px 2px; }
+.one-week { display: none; }
+@media (max-width: 480px) { /* a phone: clear of the edges, which are curved on some; one week, with room around each day */
+  .view, .at-home .view, .composer { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
+  .main > .top { padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+  .stats { padding-inline: 8px; } /* the slant leans out of the cards */
+  .stat { padding-inline: 32px 24px; }
+  .one-week { display: inline; }
+  .two-weeks, .days > :nth-last-child(n + 8) { display: none; }
+  .days { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 14px; margin: 6px 0 16px; padding: 0 52px 0 8px; }
+  .day { font-size: 12.5px; }
+  .stats.flat { row-gap: 8px; margin-bottom: 12px; }
+  .stats.flat ~ .reuse { margin: 24px 0; }
+}
 @media (max-width: 480px) { .week { grid-template-columns: repeat(2, minmax(0, 1fr)); } .home-note { flex-wrap: wrap; } }
 @media (prefers-reduced-motion: reduce) { .landing .task[data-state="done"] .icon, .landing .reveal { animation: none; } }
 .stat > small { white-space: normal; }

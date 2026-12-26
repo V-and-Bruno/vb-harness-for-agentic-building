@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { ConfigError, ParseError } from "../errors.ts";
 import { isDir, join, readJson, writeJson } from "../fsx.ts";
+import type { TokenUse } from "../model/usage.ts";
 import { isObject } from "../parse.ts";
 import { isoSeconds, localStamp } from "../text.ts";
 
@@ -43,6 +44,8 @@ export interface Message {
   retried?: boolean;
   read?: ReadStep[];
   helpers?: HelperAnswer[];
+  /** what the reply cost, only when the server counted it */
+  usage?: TokenUse;
   /** the skill the user named for this message */
   skill?: string;
   runId?: string;

@@ -226,7 +226,9 @@ function cost(data: RunFiles): string[] {
     return [who, calls.length, sum((c) => c.tokensIn), sum((c) => c.tokensOut), known ? sum((c) => c.thinking ?? 0) : "-", duration(sum((c) => c.ms))];
   });
   const models = [...new Set(data.calls.flatMap((c) => c.model ?? []))].sort();
+  const [read, reused] = [data.calls.reduce((n, c) => n + c.tokensIn, 0), data.calls.reduce((n, c) => n + c.cached, 0)];
   return [...table(["Role", "Profile", "Calls", "Tokens in", "Tokens out", "Of which thinking", "Time"], rows), "",
     `Models: ${models.length === 0 ? "unknown" : models.map((m) => code(line(m, 80))).join(", ")}`, "",
+    ...(reused === 0 ? [] : [`Of the ${read} tokens in, ${reused} (${Math.floor((100 * reused) / read)}%) were still in the model's memory and were not read again.`, ""]),
     "Counts are the server's where it sends them, otherwise estimates. A reply cut off at the length limit counts its whole output allowance. Thinking shows - when the server does not report it."];
 }

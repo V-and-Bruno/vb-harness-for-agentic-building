@@ -8,6 +8,7 @@ import * as exec from "../exec.ts";
 import { dirname, isFile, join, readJson, writeAtomic } from "../fsx.ts";
 import { gateEnv } from "../gates/env.ts";
 import { redact } from "../log.ts";
+import { type TokenUse, sumUse, tokenCount } from "../model/usage.ts";
 import * as parse from "../parse.ts";
 import { type Json, isObject } from "../parse.ts";
 
@@ -44,8 +45,10 @@ type Match = Readonly<Json>;
 interface WindowRule { minutes: number | string; used: string; resets: string | null; whole: number }
 interface EventRule {
   is: Match; each: string | null; eachIs: Match; text: string | null; thinking: string | null; read: string | null; target: readonly string[];
-  error: string | null; block: boolean; limits: readonly WindowRule[];
+  error: string | null; block: boolean; limits: readonly WindowRule[]; usage: UsageRule | null;
 }
+/** Where an event counts tokens. Each list is added up, as some tools count reused tokens apart from the others: `in` names all that was read. */
+export interface UsageRule { in: readonly string[]; out: readonly string[]; cached: readonly string[] }
 interface LimitsRule { argv: readonly string[]; send: readonly unknown[]; answer: Match; windows: readonly WindowRule[]; lines: readonly { minutes: number; match: RegExp }[] }
 
 /** Where a tool keeps its sessions on this computer, one JSON value a line, and which lines were said by someone. */
@@ -115,6 +118,8 @@ export interface AskOptions {
   signal?: AbortSignal | undefined;
   onText?: (text: string) => void;
   onThinking?: (text: string) => void;
+  /** what the answer cost, once, when the tool says so */
+  onUsage?: (use: TokenUse) => void;
   onRead?: (tool: string, target: string) => void;
 }
 
@@ -168,9 +173,12 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     events: parse.array(h["events"], `${id}.events`).map((e, i) => {
       const at = `${id}.events[${i}]`;
       const o = parse.object(e, at);
-      parse.knownKeys(o, ["is", "each", "eachIs", "text", "thinking", "read", "target", "error", "block", "limits"], at);
+      parse.knownKeys(o, ["is", "each", "eachIs", "text", "thinking", "read", "target", "error", "block", "limits", "usage"], at);
+      const usage = o["usage"] == null ? null : parse.object(o["usage"], `${at}.usage`);
+      if (usage !== null) parse.knownKeys(usage, ["in", "out", "cached"], `${at}.usage`);
       return { is: match(o["is"], at), each: text(o, "each", at), eachIs: match(o["eachIs"], at), text: text(o, "text", at), thinking: text(o, "thinking", at), read: text(o, "read", at),
-        target: list(o, "target", at), error: text(o, "error", at), block: o["block"] === true, limits: windows(o["limits"], `${at}.limits`) };
+        target: list(o, "target", at), error: text(o, "error", at), block: o["block"] === true, limits: windows(o["limits"], `${at}.limits`),
+        usage: usage === null ? null : { in: list(usage, "in", `${at}.usage`), out: list(usage, "out", `${at}.usage`), cached: list(usage, "cached", `${at}.usage`) } };
     }),
     limits: limits === null ? null : {
       argv: list(limits, "argv", `${id}.limits`), send: parse.array(limits["send"] ?? [], `${id}.limits.send`), answer: match(limits["answer"], `${id}.limits.answer`),
@@ -263,6 +271,7 @@ export class Assistants {
     await this.#checkVersion(a);
     const folder = this.#workIn(a, o.readFrom ?? null);
     let [text, failure] = ["", ""];
+    let used = null as TokenUse | null;
     const take = (event: unknown): void => {
       for (const rule of a.events) {
         if (!matches(event, rule.is)) continue;
@@ -279,6 +288,7 @@ export class Assistants {
           if (thought !== "") o.onThinking?.(thought);
           if (rule.read !== null) o.onRead?.(String(at(item, rule.read) ?? "").slice(0, 60), String(rule.target.map((p) => at(item, p)).find((v) => typeof v === "string") ?? "").slice(0, 120));
           if (rule.error !== null) failure = String(at(item, rule.error) ?? (failure || "it reported an error"));
+          if (rule.usage !== null) used = sumUse([used, useOf(item, rule.usage)]);
           if (rule.limits.length > 0) this.#keep(a.id, rule.limits.flatMap((w) => windowOf(event, w) ?? []));
         }
       }
@@ -293,6 +303,7 @@ export class Assistants {
       throw new ModelUnavailableError(`${a.label} could not answer: ${redact(why).slice(0, 300)}`);
     }
     if (text.trim() === "") throw new ModelUnavailableError(`${a.label} gave an empty answer`);
+    if (used !== null) o.onUsage?.(used);
     return text;
   }
 
@@ -475,6 +486,16 @@ const at = parse.valueAt;
 function matches(value: unknown, wanted: Match): boolean { return Object.entries(wanted).every(([path, want]) => at(value, path) === want); }
 
 function listOf(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
+
+// Null when the event does not count what was read; a tool that names no reuse has none.
+export function useOf(event: unknown, rule: UsageRule): TokenUse | null {
+  const add = (paths: readonly string[]): number | null => {
+    const found = paths.flatMap((p) => tokenCount(at(event, p)) ?? []);
+    return found.length === 0 ? null : found.reduce((a, b) => a + b, 0);
+  };
+  const read = add(rule.in);
+  return read === null ? null : { in: read, out: add(rule.out) ?? 0, cached: Math.min(add(rule.cached) ?? 0, read) };
+}
 
 function windowOf(event: unknown, rule: WindowRule): LimitWindow | null {
   const used = at(event, rule.used);
