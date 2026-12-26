@@ -317,9 +317,13 @@ export async function renderPlayground(opts = {}) {
   const sayBox = el("div", { class: "pg-say-box" }, form, chipsRow);
   sayWrap.append(targetRow, sayBox);
 
+  let targetSeq = 0;
+
   const switchTarget = async (projectName) => {
+    const seq = ++targetSeq;
     try {
       const next = await loadDesignTarget(projectName);
+      if (seq !== targetSeq) return;
       pg.state = next;
       pg.baseTokens = { ...next.tokens };
       pg.mood = moodFromState(next);
@@ -329,13 +333,14 @@ export async function renderPlayground(opts = {}) {
       pg.useLive = Boolean(next.previewUrl);
       pg.selectedPart = null;
       pg.applied = false;
+      promptInput.value = "";
       syncPartChip();
       drawTargetBar();
       drawControls();
       drawCorner();
       drawPreview();
     } catch (e) {
-      showToast(e.message);
+      if (seq === targetSeq) showToast(e.message);
     }
   };
 
@@ -448,15 +453,18 @@ export async function renderPlayground(opts = {}) {
         drawCorner();
       }, { icon: "eye", quiet: true })
       : (hasPreviewCmd && button("Live site", async () => {
+        const seq = targetSeq;
         showToast("Starting live site…");
         const view = await post("/api/previews/start", opts.runId ? { run: opts.runId } : { project: pg.state.project }).catch((e) => {
-          showToast(e.message);
+          if (seq === targetSeq) showToast(e.message);
           return null;
         });
-        if (!view) return;
+        if (!view || seq !== targetSeq) return;
         for (let i = 0; i < 15 && view.alive && !view.ready; i += 1) {
           await new Promise((r) => setTimeout(r, 500));
+          if (seq !== targetSeq) return;
           const list = await get("/api/previews").catch(() => []);
+          if (seq !== targetSeq) return;
           const cur = list.find((p) => p.key === view.key);
           if (cur?.ready) {
             pg.state.previewUrl = cur.url;
@@ -466,6 +474,7 @@ export async function renderPlayground(opts = {}) {
             return;
           }
         }
+        if (seq !== targetSeq) return;
         if (view.ready) {
           pg.state.previewUrl = view.url;
           pg.useLive = true;

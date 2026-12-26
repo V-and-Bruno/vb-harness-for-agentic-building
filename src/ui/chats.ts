@@ -16,6 +16,7 @@ const NEW_TITLE = "New chat";
 
 export const THINKING_LEVELS = ["off", "low", "medium", "high", "max"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+export const isThinkingLevel = (value: unknown): value is ThinkingLevel => typeof value === "string" && (THINKING_LEVELS as readonly string[]).includes(value);
 export interface ModelChoice { profile: string; model: string; thinking?: ThinkingLevel }
 export interface AttachedFile { kind: string; name: string; meta: string; content: string }
 /** What a reply looked up in the project. */

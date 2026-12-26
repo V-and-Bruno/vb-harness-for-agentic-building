@@ -8,7 +8,7 @@ There are two ways to use Figma with VB Harness, depending on whether you want V
 | What you want | How to connect | Can models edit Figma? |
 |---|---|---|
 | Paste any Figma link into Chat or Build and have VB Harness read colours, layout, text, and images | **Personal access token (`FIGMA_TOKEN`)** | No — strictly read-only |
-| Let models work with your open Figma Desktop file directly (and optionally make edits in Figma) | **Figma MCP server** in Settings → Skills & tools | Optional — **Read only** by default, switchable to **Everything** |
+| Let models work with your open Figma Desktop file directly (and optionally make edits in Figma) | **Figma MCP server** in Settings → Skills and tools | Optional — **Read only** by default, switchable to **Everything** |
 
 You can use either one on its own, or both together.
 
@@ -64,7 +64,7 @@ Use this when you want models in VB Harness to talk directly to **Figma Desktop*
    *(If you use Figma's hosted remote MCP instead, its address is `https://mcp.figma.com/mcp`.)*
 
 ### Step 2 — Connect it in VB Harness
-1. Open VB Harness → **Settings → Skills & tools → Tool servers**.
+1. Open VB Harness → **Settings → Skills and tools → Tool servers**.
 2. Click **Connect Figma Desktop** (this adds `figma` at `http://127.0.0.1:3845/mcp` in **Read only** mode automatically).
    - Or expand **Add a tool server**, choose **An address**, enter Name `figma` and Address `http://127.0.0.1:3845/mcp`, and click **Add**.
 3. Click **Try it**. You should see a green confirmation listing Figma's available tools.
@@ -73,7 +73,7 @@ Use this when you want models in VB Harness to talk directly to **Figma Desktop*
 By default, VB Harness connects every tool server in **Read only** mode so models cannot modify your files by accident.
 
 If you want models to create or edit frames, styles, or components in Figma:
-1. On the `figma` card in **Settings → Skills & tools → Tool servers**, change **What it may do** from **Read only** to **Everything**.
+1. On the `figma` card in **Settings → Skills and tools → Tool servers**, change **What it may do** from **Read only** to **Everything**.
 2. Confirm the prompt (**Allow**).
 
 You can switch it back to **Read only** or toggle `figma` off at any time.

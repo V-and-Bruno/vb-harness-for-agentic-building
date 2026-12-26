@@ -48,6 +48,9 @@ async function openChat(id, focusIndex = null) {
   let chat;
   try {
     chat = await get(`/api/chats/${id}`);
+  } catch (e) {
+    $("view").replaceChildren(el("div", { class: "home" }, el("h2", { text: "Could not open that chat" }), el("p", { class: "note", text: e.message }), button("Back to home", () => void openHome())));
+    throw e;
   } finally {
     $("view").removeAttribute("aria-busy");
   }
@@ -361,5 +364,9 @@ try {
   void syncLan();
   void syncUpdate();
 } catch (e) {
+  $("chat-list").removeAttribute("aria-busy");
+  $("view").removeAttribute("aria-busy");
+  $("chat-list").replaceChildren();
+  $("view").replaceChildren();
   banner(e.message, button("Reload", () => location.reload()));
 }
