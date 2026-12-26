@@ -225,6 +225,7 @@ async function join(mine) {
   const all = merge(mine, typed, both);
   if (all === null) return clash(typed, data);
   page.pad.set(all);
+  page.drawScopes();
   unsaved = all !== both;
   if (unsaved) timer = setTimeout(() => void save(), 500);
   page.state.textContent = "Saved";
@@ -236,6 +237,7 @@ function clash(mine, now) {
       unsaved = false;
       data = now;
       page.pad.set(now.text);
+      page.drawScopes();
       box.close();
     }),
     button("Mine", async () => {

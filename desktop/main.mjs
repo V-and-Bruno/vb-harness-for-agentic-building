@@ -90,7 +90,9 @@ function createWindow() {
   const { width: w, height: h } = (bounds.x === undefined ? screen.getPrimaryDisplay() : screen.getDisplayMatching(bounds)).workAreaSize;
   const width = Math.min(bounds.width ?? 1360, w); // never larger than the screen, or its lower edge is out of sight
   const height = Math.min(bounds.height ?? 860, h - 8);
-  const winIcon = path.join(HERE, process.platform === "win32" ? "icon.ico" : "icon.png");
+  const icoPath = path.join(HERE, "icon.ico");
+  const pngPath = path.join(HERE, "icon.png");
+  const winIcon = process.platform === "win32" && fs.existsSync(icoPath) ? icoPath : pngPath;
   const iconImage = nativeImage.createFromPath(winIcon);
   win = new BrowserWindow({
     ...bounds, width, height, minWidth: 420, minHeight: 480, show: false, title: "VB Harness", icon: iconImage.isEmpty() ? winIcon : iconImage,

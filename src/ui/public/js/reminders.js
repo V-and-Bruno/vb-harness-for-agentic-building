@@ -139,12 +139,14 @@ const where = (m) => m.place === "online" ? `${nameOf(m)} is an online model: it
 function timePicker(initial = "09:00") {
   const [rawH, rawM] = String(initial ?? "09:00").split(":").map((n) => Number.parseInt(n, 10));
   let h24 = Number.isFinite(rawH) && rawH >= 0 && rawH <= 23 ? rawH : 9;
-  let min = Number.isFinite(rawM) && rawM >= 0 && rawM <= 59 ? Math.floor(rawM / 5) * 5 : 0;
+  let min = Number.isFinite(rawM) && rawM >= 0 && rawM <= 59 ? rawM : 0;
   let pm = h24 >= 12;
   let h12 = h24 % 12 || 12;
   const pad2 = (n) => String(n).padStart(2, "0");
   const hours = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => [n, pad2(n)]);
-  const mins = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map((n) => [n, pad2(n)]);
+  const minSet = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55];
+  if (!minSet.includes(min)) minSet.push(min);
+  const mins = minSet.sort((a, b) => a - b).map((n) => [n, pad2(n)]);
   const wrap = el("div", { class: "time-pick", role: "group", "aria-label": "Time" });
   const drawTime = () => {
     const amBtn = el("button", { type: "button", class: "tp-mer", "aria-pressed": String(!pm), onclick: () => { pm = false; drawTime(); } }, "AM");

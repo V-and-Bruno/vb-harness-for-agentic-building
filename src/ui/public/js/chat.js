@@ -78,7 +78,7 @@ function message(m, before, isLast, index) {
       copyButton(m.content),
       button("Copy link", (btn) => {
         void copy(queryUrl(), btn);
-        history.replaceState(null, "", `#chat=${encodeURIComponent(app.chat.id)}&m=${index}`);
+        if (location.hash !== "#desktop") history.replaceState(null, "", `#chat=${encodeURIComponent(app.chat.id)}&m=${index}`);
       }, { icon: "link", quiet: true, title: "Copy a link to this message" }),
     );
     return el("div", { class: "msg-wrap user-wrap", "data-msg-index": String(index) },

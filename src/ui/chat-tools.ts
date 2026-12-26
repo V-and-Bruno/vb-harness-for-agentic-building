@@ -71,8 +71,9 @@ export class ChatTools {
       try {
         const state = inspectDesignState({ root: this.#root, project: this.#projectName, stackName: this.#stackName });
         let out = fence(JSON.stringify(state, null, 2));
-        this.steps.push({ tool: "read_design", target: this.#projectName.slice(0, 120), ok: true });
-        if (out.length > this.#room) out = fence("error: design state is too large for this reply");
+        const fits = out.length <= this.#room;
+        if (!fits) out = fence("error: design state is too large for this reply");
+        this.steps.push({ tool: "read_design", target: this.#projectName.slice(0, 120), ok: fits });
         this.#room -= out.length;
         return out;
       } catch (e) {

@@ -46,7 +46,12 @@ async function openChat(id, focusIndex = null) {
 
 function parseChatHash() {
   const m = /^#chat=([^&]+)(?:&m=(\d+))?$/.exec(location.hash);
-  return m ? { id: decodeURIComponent(m[1]), index: m[2] === undefined ? null : Number(m[2]) } : null;
+  if (!m) return null;
+  try {
+    return { id: decodeURIComponent(m[1]), index: m[2] === undefined ? null : Number(m[2]) };
+  } catch {
+    return null;
+  }
 }
 
 async function openHome() {

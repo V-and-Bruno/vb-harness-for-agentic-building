@@ -135,7 +135,7 @@ details[open] > summary > .icon:first-child { transform: rotate(90deg); }
 .bar-top button, .bar-top a, .bar-top input { -webkit-app-region: no-drag; }
 
 /* The chats on the left: dimmer than the page, so it does not compete with it */
-.side { display: flex; flex-direction: column; flex: none; width: 268px; overflow: hidden; background: var(--side); border-right: 1px solid var(--line); transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, border-color 0.18s ease; }
+.side { display: flex; flex-direction: column; flex: none; width: 268px; overflow: hidden; background: var(--side); border-right: 1px solid var(--line); transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, border-color 0.18s ease, visibility 0.22s; }
 .side > * { min-width: 268px; }
 .side > .bar-top { gap: 8px; padding: 0 8px 0 max(21px, calc(var(--win-left) + 8px)); }
 .side strong, .pair .brand { font-size: 14px; font-weight: 800; transform: var(--lean); letter-spacing: -0.02em; word-spacing: 0.09em; }
@@ -159,7 +159,7 @@ details[open] > summary > .icon:first-child { transform: rotate(90deg); }
 .chat-row .state.failed { color: var(--danger); }
 .chat-row .state.done { color: var(--success); }
 .chat-row .state .spin { width: 11px; height: 11px; }
-.no-side .side { width: 0; opacity: 0; border-right-color: transparent; pointer-events: none; }
+.no-side .side { width: 0; opacity: 0; border-right-color: transparent; pointer-events: none; visibility: hidden; }
 .main > .top .side-toggle { display: none; }
 .no-side .main > .top .side-toggle { display: inline-grid; }
 
