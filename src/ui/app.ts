@@ -194,6 +194,7 @@ export class App {
     ["POST", /^\/api\/import\/(sessions|chats)$/, async (r, [what]) => jsonReply(await (what === "sessions" ? this.#importSessions(bodyOf(r)) : this.#importChats(bodyOf(r))))],
     ["GET", /^\/api\/assistants$/, async () => jsonReply(await this.#assistantList())],
     ["POST", /^\/api\/assistants\/(connect|disconnect)$/, async (r, [action]) => jsonReply(await this.#connect(action, bodyOf(r)))],
+    ["POST", /^\/api\/assistants\/install$/, async (r) => (r.remote ? errorReply(403, "installing assistants is only available on this computer") : jsonReply(await this.#installAssistant(bodyOf(r))))],
     ["GET", /^\/api\/limits$/, async (r) => jsonReply(await this.#limits(r.query["refresh"] === "1"))],
     ["GET", /^\/api\/connections$/, () => jsonReply(this.#connections())],
     ["GET", /^\/api\/connections\/skills\/([a-zA-Z0-9_-]{1,64})$/, (_, [name = ""]) => {
@@ -962,6 +963,12 @@ export class App {
       const mine = connected.find((c) => c.profile === s.id && c.id === s.id);
       return { ...s, connected: mine !== undefined, model: mine?.model ?? "default", helper: config?.helpers.includes(s.id) ?? false, builds: config?.roles.implementer === s.id };
     });
+  }
+
+  async #installAssistant(data: Json): Promise<Json> {
+    if (data["confirm"] !== true) throw new ParseError("confirm the install before running it");
+    const { id } = this.#assistants.get(String(data["id"] ?? ""));
+    return this.#assistants.install(id);
   }
 
   async #connect(action: string | undefined, data: Json): Promise<Json[]> {

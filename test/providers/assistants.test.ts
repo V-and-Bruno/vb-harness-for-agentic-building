@@ -7,7 +7,8 @@ import { ModelUnavailableError, ParseError } from "../../src/errors.ts";
 import type { Env } from "../../src/exec.ts";
 import { join } from "../../src/fsx.ts";
 import { Gateway, promptOf } from "../../src/model/gateway.ts";
-import { Assistants, readAssistants, toolOf } from "../../src/providers/assistants.ts";
+import { Assistants, INSTALL_PKG, readAssistants, toolOf } from "../../src/providers/assistants.ts";
+import { App } from "../../src/ui/app.ts";
 import { type FakeTools, fakeTools } from "../support/fake-tools.ts";
 import { parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
 
@@ -122,3 +123,34 @@ test("a conversation becomes one text", () => {
   const text = promptOf([{ role: "system", content: "S" }, { role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: [{ type: "text", text: "c" }] }]);
   assert.match(text, /^S\n\n.*\n\n## User\na\n\n## Assistant\nb\n\n## User\nc$/s);
 });
+
+test("assistant install validates package names, requires confirmation, and refuses remote requests", () => withDir(async (dir) => {
+  for (const a of readAssistants().values()) {
+    if (a.install !== null) assert.match(a.install, INSTALL_PKG, a.id);
+  }
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8"));
+  for (const bad of ["foo bar", "--flag", "https://evil.test/pkg.tgz", "pkg;rm -rf /", "@scope/pkg@1.0.0"]) {
+    list.gone.install = bad;
+    fs.writeFileSync(tools.file, JSON.stringify(list));
+    assert.throws(() => readAssistants(tools.file), ParseError, bad);
+  }
+  delete list.gone.install;
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  const a = new Assistants({ env: { PATH: "" }, dir, file: tools.file });
+  await assert.rejects(() => a.install("gone"), ParseError);
+
+  list.gone.install = "@scope/demo-cli";
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  const app = new App({ configPath: join(dir, "config.json"), token: "tok", env: { PATH: "" }, assistantsFile: tools.file, pipelineFor: () => { throw new Error("unused"); } });
+  try {
+    const noConfirm = await app.call({ method: "POST", path: "/api/assistants/install", query: {}, headers: {}, body: JSON.stringify({ id: "gone" }), remote: false });
+    assert.equal(noConfirm.status, 400);
+    const remote = await app.call({ method: "POST", path: "/api/assistants/install", query: {}, headers: {}, body: JSON.stringify({ id: "gone", confirm: true }), remote: true });
+    assert.equal(remote.status, 403);
+    const states = JSON.parse(String((await app.call({ method: "GET", path: "/api/assistants", query: {}, headers: {}, body: "", remote: false })).body)) as { id: string; install: string | null }[];
+    assert.equal(states.find((s) => s.id === "gone")?.install, "npm install -g @scope/demo-cli");
+  } finally {
+    await app.close();
+  }
+}));

@@ -4,6 +4,7 @@
   "claude": {
     "label": "Claude",
     "command": "claude",
+    "install": "@anthropic-ai/claude-code",
     "places": [".local/bin"],
     "site": "https://code.claude.com/docs/en/setup",
     "signIn": "claude auth login",
@@ -59,6 +60,7 @@
   "codex": {
     "label": "GPT",
     "command": "codex",
+    "install": "@openai/codex",
     "places": [".local/bin", ".codex/bin"],
     "site": "https://developers.openai.com/codex/cli",
     "signIn": "codex login",
@@ -104,6 +106,7 @@
   "gemini": {
     "label": "Gemini",
     "command": "gemini",
+    "install": "@google/gemini-cli",
     "places": [".local/bin"],
     "site": "https://geminicli.com/docs/get-started/installation/",
     "signIn": "gemini",
@@ -130,6 +133,7 @@
   "opencode": {
     "label": "OpenCode",
     "command": "opencode",
+    "install": "opencode-ai",
     "places": [".opencode/bin", ".local/bin", "AppData/Local/Programs/@opencode-aidesktop/resources/opencode-cli.exe", "AppData/Local/OpenCode/opencode-cli.exe"],
     "site": "https://opencode.ai/docs/",
     "atLeast": "1.1",
