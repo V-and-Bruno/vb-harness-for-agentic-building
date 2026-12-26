@@ -183,9 +183,9 @@ Your checkout is never changed. The work stays on the `harness/<runId>` branch u
 
 ## We make unreliable AI reliable
 
-[![A drawing of the idea. Left: crooked and broken bars, the answers of a model. Middle: one bright line, the check. Right: only straight, equal bars](docs/media/reliable.svg)](https://vandbruno.net/)
+[![A drawing of the idea. Left: crooked and broken bars, the answers of a model. Middle: one bright line, the check. Right: only straight, equal bars](docs/media/reliable.svg)](https://vandbruno.net/services/ai)
 
-**[Tell us what your AI keeps getting wrong.](https://vandbruno.net/)**
+**[Tell us what your AI keeps getting wrong.](https://vandbruno.net/services/ai)**
 
 Not by making the model smarter, but by not trusting it. The model may be wrong as often as it likes; a wrong answer
 still has to get past code that can say no. Checks don't catch everything, so a person has the last word. You can read
