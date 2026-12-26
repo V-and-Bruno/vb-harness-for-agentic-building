@@ -291,8 +291,7 @@ export class App {
 
   /** Stop what the app started that outlives a request. */
   async close(): Promise<void> {
-    this.#publisher.stopAll();
-    await Promise.all([this.#previews.stopAll(), this.reminding.stop()]);
+    await Promise.all([this.#publisher.stopAll(), this.#previews.stopAll(), this.reminding.stop()]);
   }
 
   // --- the page and its state ---
@@ -561,18 +560,20 @@ export class App {
     const { projects } = this.#ready();
     const runId = query["run"] ?? "";
     let branch: string | null = null;
+    let runRepo = "";
     let projectName = query["project"] ?? "";
     if (runId !== "") {
       const run = this.#buildsOf(runId).info(runId);
-      const repo = String(run["repo"] ?? "");
+      runRepo = String(run["repo"] ?? "");
       if (typeof run["branch"] === "string" && /^[\w./-]+$/.test(run["branch"]) && !run["branch"].startsWith("-")) branch = run["branch"];
-      if (projectName === "" && isDir(repo)) {
-        const want = realpath(repo);
+      if (projectName === "" && isDir(runRepo)) {
+        const want = realpath(runRepo);
         const match = projects.list().find((p) => isDir(p.path) && realpath(p.path) === want);
         if (match !== undefined) projectName = match.name;
       }
     }
     const { name, path } = this.#scootProject(projectName);
+    if (runId !== "" && (!isDir(runRepo) || realpath(runRepo) !== realpath(path))) branch = null;
     const kept = branch === null ? true : await this.#isKept(path, branch);
     return { ...this.#publisher.view(name, path), kept, branch };
   }

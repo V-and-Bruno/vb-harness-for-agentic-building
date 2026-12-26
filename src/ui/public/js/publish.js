@@ -159,15 +159,17 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
         break;
       }
 
-      case "choose":
+      case "choose": {
+        const accounts = Array.isArray(state.accounts) ? state.accounts : [];
         content.replaceChildren(
           el("h3", { text: "Choose your Cloudflare account" }),
           el("p", { text: "You have more than one account. Pick the one for this site." }),
-          el("div", { class: "stack" }, (state.accounts ?? []).map((a) =>
+          el("div", { class: "stack" }, accounts.map((a) =>
             button(a.name, () => send({ press: "account", account: a.id })),
           )),
         );
         break;
+      }
 
       case "repair": {
         const hurdles = Array.isArray(state.hurdles) ? state.hurdles : [];
@@ -242,20 +244,23 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
       case "admin": {
         const emailEl = el("input", { class: "input", type: "email", required: true, autocomplete: "email", placeholder: "me@my-site.com" });
         const passEl = el("input", { class: "input", type: "password", required: true, minlength: "10", autocomplete: "new-password" });
+        const submitBtn = el("button", { type: "submit", class: "btn primary", text: "Make my sign-in" });
         const form = el("form", { class: "stack" },
           el("label", {}, "Email", emailEl),
           el("label", {}, "Password (at least 10 characters)", passEl),
           el("div", { class: "row" },
-            el("button", { type: "submit", class: "btn primary", text: "Make my sign-in" }),
+            submitBtn,
             button("Do this later", () => send({ press: "later" }), { quiet: true }),
           ),
         );
         form.addEventListener("submit", (ev) => {
           ev.preventDefault();
+          if (submitBtn.disabled) return;
+          submitBtn.disabled = true;
           const email = emailEl.value;
           const password = passEl.value;
           passEl.value = "";
-          void send({ press: "admin", email, password });
+          void send({ press: "admin", email, password }).finally(() => { submitBtn.disabled = false; });
         });
         content.replaceChildren(
           el("h3", { text: "Create your admin sign-in" }),

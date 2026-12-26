@@ -16,7 +16,7 @@ import { sameName } from "../text.ts";
 // first admin travel only on standard input and are never kept or logged.
 
 const VBS_DEPLOY = ["npx", "--offline", "--no", "--", "vbs", "deploy", "--json"] as const;
-const PASS_ENV = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "HOMEDRIVE", "HOMEPATH"];
+const PASS_ENV = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "HOMEDRIVE", "HOMEPATH", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"];
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const SITE_NAME = /^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$/;
 const CONFIRM_CODE = /^[0-9a-f]{16,64}$/;
@@ -42,6 +42,7 @@ interface Session {
   state: PublishEvent | null;
   kept: Kept;
   run: AbortController | null;
+  done: Promise<void> | null;
 }
 
 export type Press =
@@ -167,7 +168,7 @@ export class Publisher {
     const p = pressOf(data);
     let session = this.#sessions.get(project);
     if (session === undefined) {
-      session = { state: null, kept: {}, run: null };
+      session = { state: null, kept: {}, run: null, done: null };
       this.#sessions.set(project, session);
     }
     if (p.kind === "stop") {
@@ -199,12 +200,17 @@ export class Publisher {
 
     const active = session;
     const childEnv = publishEnv(env);
-    void this.#execute(active, projectPath, argv, childEnv, controller, input);
+    active.done = this.#execute(active, projectPath, argv, childEnv, controller, input);
     return this.view(project, projectPath);
   }
 
-  stopAll(): void {
-    for (const s of this.#sessions.values()) s.run?.abort();
+  async stopAll(): Promise<void> {
+    const waiting: Promise<void>[] = [];
+    for (const s of this.#sessions.values()) {
+      s.run?.abort();
+      if (s.done !== null) waiting.push(s.done);
+    }
+    await Promise.allSettled(waiting);
   }
 
   async #execute(session: Session, cwd: string, argv: readonly string[], env: exec.Env, controller: AbortController, input?: string): Promise<void> {
@@ -259,7 +265,10 @@ export class Publisher {
         session.state = { step: "problem", code: "unknown", says: "Something went wrong while starting the publish step.", button: { text: "Try again", do: "again" }, detail: scrubDetail(messageOf(error)) };
       }
     } finally {
-      if (session.run === controller) session.run = null;
+      if (session.run === controller) {
+        session.run = null;
+        session.done = null;
+      }
     }
   }
 }
@@ -269,8 +278,9 @@ function sanitizeEvent(raw: unknown, session: Session): PublishEvent | null {
   const copy: PublishEvent = { ...raw, step: raw["step"] };
   if (copy.step === "yes" && typeof copy["confirm"] === "string" && CONFIRM_CODE.test(copy["confirm"])) {
     session.kept = { ...session.kept, confirm: copy["confirm"] };
-    delete copy["confirm"];
   }
+  delete copy["confirm"];
+  if (typeof copy["detail"] === "string") copy["detail"] = scrubDetail(copy["detail"]);
   for (const key of ["link", "address", "panel"] as const) {
     if (copy[key] !== undefined && copy[key] !== null && (typeof copy[key] !== "string" || !isHttpUrl(copy[key]))) copy[key] = null;
   }
@@ -284,16 +294,19 @@ function sanitizeEvent(raw: unknown, session: Session): PublishEvent | null {
 function fallbackProblem(result: exec.ExecResult): PublishEvent {
   const combined = `${result.stdout}\n${result.stderr}`;
   const detail = scrubDetail(combined);
-  if (/unknown (?:option|flag)|could not determine executable|not found/i.test(combined) || result.exitCode !== 0) {
+  if (result.timedOut) {
+    return { step: "problem", code: "slow", says: "This took too long, so it was stopped. Nothing is broken.", button: { text: "Try again", do: "again" }, detail };
+  }
+  if (/unknown (?:option|flag)|could not determine executable|not found/i.test(combined)) {
     return {
       step: "problem",
       code: "old-scoot",
-      says: "This project's version of VB Scoot does not support one-click publishing yet. Update vb-scoot to 0.5.0 or newer, or publish from a terminal with `vbs deploy`.",
+      says: "This project's version of VB Scoot does not support one-click publishing yet. Update vb-scoot, or publish from a terminal with `vbs deploy`.",
       button: { text: "Try again", do: "again" },
       detail,
     };
   }
-  return { step: "problem", code: "unknown", says: "Publishing did not return a status. Try again.", button: { text: "Try again", do: "again" }, detail };
+  return { step: "problem", code: "unknown", says: "Publishing did not finish. Open Details below or try again.", button: { text: "Try again", do: "again" }, detail };
 }
 
 function isHttpUrl(value: string): boolean {

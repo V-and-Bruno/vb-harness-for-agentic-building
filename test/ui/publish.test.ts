@@ -178,13 +178,33 @@ test("Publisher drives full step flow, strips confirm code from view, validates 
     assert.equal(view.state?.step, "problem");
     assert.equal(view.state?.["code"], "stopped");
 
-    // Older vb-scoot fallback scrubs secrets from error details.
+    // Older vb-scoot fallback scrubs secrets from error details; generic exit and timeout get distinct codes.
     const oldPub = new Publisher(async (argv) => okResult(argv, "", "unknown option --json Authorization: Bearer secret-token-12345", 1));
     oldPub.press("tidewater", dir, { press: "start" }, childEnv());
     const oldView = await waitIdle(oldPub, "tidewater", dir);
     assert.equal(oldView.state?.step, "problem");
     assert.equal(oldView.state?.["code"], "old-scoot");
     assert.ok(!String(oldView.state?.["detail"]).includes("secret-token-12345"));
+
+    const failPub = new Publisher(async (argv) => okResult(argv, "", "network hiccup", 1));
+    failPub.press("tidewater", dir, { press: "start" }, childEnv());
+    const failView = await waitIdle(failPub, "tidewater", dir);
+    assert.equal(failView.state?.["code"], "unknown");
+
+    const slowPub = new Publisher(async (argv) => ({ ...okResult(argv, "", "", null), timedOut: true }));
+    slowPub.press("tidewater", dir, { press: "start" }, childEnv());
+    const slowView = await waitIdle(slowPub, "tidewater", dir);
+    assert.equal(slowView.state?.["code"], "slow");
+
+    // Malformed confirm fields and secrets inside event details are stripped/scrubbed.
+    const scrubPub = new Publisher(async (argv, opts) => {
+      opts.onOutput?.(`${JSON.stringify({ step: "yes", name: "tidewater", confirm: "bad!", detail: "Bearer secret-token-99999" })}\n`);
+      return okResult(argv);
+    });
+    scrubPub.press("tidewater", dir, { press: "start" }, childEnv());
+    const scrubView = await waitIdle(scrubPub, "tidewater", dir);
+    assert.equal("confirm" in (scrubView.state ?? {}), false);
+    assert.ok(!String(scrubView.state?.["detail"]).includes("secret-token-99999"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -249,8 +269,77 @@ test("App /api/publish routes enforce localhost-only, Scoot-only, and detect kep
       state = JSON.parse(String(pollRes.body));
     }
     assert.equal(state.state?.step, "account");
+    // Create a fake finished run on an unmerged branch vs a branch already in HEAD to verify kept detection.
+    const wtDir = path.join(home, "wt-unmerged");
+    await git.run(["worktree", "add", "-b", "run/unmerged", wtDir, "HEAD"], scootRepo);
+    fs.writeFileSync(path.join(wtDir, "page.txt"), "new build\n");
+    await git.run(["add", "-A"], wtDir);
+    await git.run(["commit", "--no-verify", "-m", "build change"], wtDir);
+
+    const idUnmerged = "r20261226-120000-0001";
+    const idMerged = "r20261226-120000-0002";
+    const runUnmerged = path.join(home, "runs", idUnmerged);
+    const runMerged = path.join(home, "runs", idMerged);
+    fs.mkdirSync(runUnmerged, { recursive: true });
+    fs.mkdirSync(runMerged, { recursive: true });
+    fs.writeFileSync(path.join(runUnmerged, "run.json"), JSON.stringify({ id: idUnmerged, repo: scootRepo, worktree: wtDir, branch: "run/unmerged", status: "done" }));
+    fs.writeFileSync(path.join(runMerged, "run.json"), JSON.stringify({ id: idMerged, repo: scootRepo, worktree: scootRepo, branch: "main", status: "done" }));
+
+    const unmergedRes = await app.call({ method: "GET", path: "/api/publish", query: { project: "site", run: idUnmerged }, headers: {}, body: "", remote: false });
+    assert.equal(unmergedRes.status, 200);
+    const unmergedState = JSON.parse(String(unmergedRes.body)) as { kept: boolean; branch: string | null };
+    assert.equal(unmergedState.kept, false);
+    assert.equal(unmergedState.branch, "run/unmerged");
+
+    const mergedRes = await app.call({ method: "GET", path: "/api/publish", query: { project: "site", run: idMerged }, headers: {}, body: "", remote: false });
+    assert.equal(mergedRes.status, 200);
+    const mergedState = JSON.parse(String(mergedRes.body)) as { kept: boolean; branch: string | null };
+    assert.equal(mergedState.kept, true);
+    assert.equal(mergedState.branch, "main");
   } finally {
     await app.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("App.close aborts and awaits an in-flight publish session", async () => {
+  const home = makeTempDir("vbh-pub-close-");
+  const scootRepo = makeScootDir(path.join(home, "projects", "site"));
+  const env = childEnv();
+  const git = new Git({ env });
+  await git.run(["init", "-q", "-b", "main"], scootRepo);
+  await git.run(["add", "-A"], scootRepo);
+  await git.run(["commit", "--no-verify", "-m", "init"], scootRepo);
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({
+    profiles: { default: { baseUrl: "http://127.0.0.1:19999/v1", model: "local-model" } },
+    roles: { planner: "default", implementer: "default", fixer: "default", reviewer: "default", verifier: "default", summarizer: "default", rescuer: "default", tester: "default" },
+  }));
+
+  let aborted = false;
+  let finished = false;
+  const app = new App({
+    configPath: path.join(home, "config.json"),
+    token: "tok",
+    env,
+    pipelineFor: () => { throw new Error("unused"); },
+    publishRunner: async (argv, opts) => {
+      await new Promise<void>((resolve) => {
+        opts.signal?.addEventListener("abort", () => {
+          aborted = true;
+          setTimeout(() => { finished = true; resolve(); }, 25);
+        }, { once: true });
+      });
+      return okResult(argv, "", "", null);
+    },
+  });
+
+  try {
+    const res = await app.call({ method: "POST", path: "/api/publish/press", query: {}, headers: {}, body: JSON.stringify({ project: "site", press: "start" }), remote: false });
+    assert.equal(res.status, 200);
+    await app.close();
+    assert.equal(aborted, true);
+    assert.equal(finished, true, "close() should wait for active publish teardown");
+  } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
