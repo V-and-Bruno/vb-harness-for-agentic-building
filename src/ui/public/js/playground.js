@@ -73,7 +73,7 @@ function inkOn(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) return "#ffffff";
   const lum = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.7220][i], 0);
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
   return lum > 0.36 ? "#14161a" : "#ffffff";
 }
 
@@ -117,6 +117,7 @@ function applyMoodAndAccent(state, baseTokens, moodId, accentHex) {
   setRole("border", mood.vars.border);
   setRole("accent", accentHex);
   setRole("radius", mood.vars.radius);
+  setRole("font", mood.vars.font);
   return next;
 }
 
@@ -260,9 +261,11 @@ export async function renderPlayground(opts = {}) {
       if (quick) {
         if (quick.mood) pg.mood = quick.mood;
         if (quick.colour) pg.accent = quick.colour.hex;
+        pg.useLive = false;
         pg.applied = false;
         promptInput.value = "";
         drawControls();
+        drawCorner();
         drawPreview();
         showToast("Updated the preview — click Apply to save it");
         return;
@@ -323,8 +326,10 @@ export async function renderPlayground(opts = {}) {
         "aria-checked": String(pg.mood === m.id),
         onclick: () => {
           pg.mood = m.id;
+          pg.useLive = false;
           pg.applied = false;
           drawControls();
+          drawCorner();
           drawPreview();
         },
       }, m.label),
@@ -340,8 +345,10 @@ export async function renderPlayground(opts = {}) {
         title: c.name,
         onclick: () => {
           pg.accent = c.hex;
+          pg.useLive = false;
           pg.applied = false;
           drawControls();
+          drawCorner();
           drawPreview();
         },
       });
@@ -398,7 +405,9 @@ export async function renderPlayground(opts = {}) {
           pg.useLive = true;
           drawPreview();
           drawCorner();
+          return;
         }
+        showToast("Live site did not answer yet — try again in a moment");
       }, { icon: "play", quiet: true }));
 
     corner.replaceChildren(...[liveBtn, devBtn].filter(Boolean));

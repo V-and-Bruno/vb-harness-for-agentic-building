@@ -935,7 +935,7 @@ button.cover:hover { border-color: var(--accent); }
 .pg-frame[data-device="phone"] { max-width: 390px; }
 .pg-iframe { display: block; width: 100%; height: 100%; min-height: 540px; border: 0; background: #ffffff; }
 .pg-corner { position: absolute; right: 16px; bottom: 16px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--edge); border-radius: 8px; background: var(--pop); box-shadow: 0 8px 24px rgb(0 0 0 / 0.24); }
-.pg-toast-host { position: absolute; left: 16px; bottom: 16px; z-index: 4; pointer-events: none; }
+.pg-toast-host { position: absolute; left: 16px; bottom: 16px; z-index: 4; max-width: calc(100% - 200px); pointer-events: none; }
 .pg-toast { padding: 8px 13px; border: 1px solid var(--edge); border-radius: 8px; background: var(--pop); color: var(--text); font-size: 12.5px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.24); animation: toast-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 
 /* Pure-DOM design specimen */
@@ -967,20 +967,6 @@ button.cover:hover { border-color: var(--accent); }
 .pg-cta-box { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
 .pg-footer-box { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; font-size: 12.5px; }
 .code.design-block { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
-.pg-mini-ghost { padding: 4px 9px; border-radius: var(--pg-btn-radius, 6px); border: 1px solid var(--pg-border); font-size: 11px; }
-.pg-mini-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.pg-mini-card { display: grid; gap: 5px; padding: 8px; border-radius: var(--pg-radius, 8px); border: 1px solid var(--pg-border); background: var(--pg-surface); font-size: 10.5px; color: var(--pg-muted); }
-.pg-mini-card i { display: block; width: 22px; height: 4px; border-radius: 2px; background: var(--pg-accent); }
-
-/* v3: Universal CSS Token Studio */
-.pg-css-chip { padding: 2px 7px 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
-.pg-css-chip input[type="color"] { width: 22px; height: 20px; }
-.pg-css-chip code { font-size: 11.5px; color: var(--text); }
-.pg-token-drawer { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; max-height: 210px; overflow-y: auto; padding-top: 8px; border-top: 1px solid var(--line); }
-.pg-token-item { display: grid; gap: 5px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
-.pg-token-head { gap: 6px; font-size: 11.5px; }
-.pg-token-edit { gap: 6px; flex-wrap: nowrap; }
-.pg-token-input { min-height: 24px; padding: 2px 7px; font: 11.5px var(--mono); flex: 1; min-width: 0; }
 
 /* VB Scoot "Put it online" dialog */
 .pub h3 { font-size: 16px; margin: 0; }
@@ -1065,7 +1051,7 @@ dialog[open] { animation: dialog-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 .toast { animation: toast-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 
 @media (prefers-reduced-motion: reduce) {
-  .side, .panel, .menu, .model-pop, dialog[open], .toast, .user-actions, .msg-flash,
+  .side, .panel, .menu, .model-pop, dialog[open], .toast, .pg-toast, .user-actions, .msg-flash,
   .weekdays button::before, .tp-mer::before, .tm-scope::before,
   .mp-cell i::after, .mp-tab::before, .mp-row::before { animation: none !important; transition: none !important; }
 }
