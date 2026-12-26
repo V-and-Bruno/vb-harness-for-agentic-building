@@ -922,6 +922,7 @@ export class App {
   }
 
   #saveConnections(data: Json): Json {
+    this.#ready();
     const part = (key: string): Json | undefined => (isObject(data[key]) ? data[key] : undefined);
     const [skill, server, createSkill] = [part("skill"), part("server"), part("createSkill")];
     const deleteSkill = typeof data["deleteSkill"] === "string" ? data["deleteSkill"] : undefined;

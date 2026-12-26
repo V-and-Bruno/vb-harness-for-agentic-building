@@ -85,6 +85,12 @@ export async function toolsTab(again) {
   ]]]);
 }
 
+function unquoteYaml(value) {
+  if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) return value.slice(1, -1).replace(/\\(["\\])/g, "$1");
+  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) return value.slice(1, -1).replace(/''/g, "'");
+  return value;
+}
+
 function parseImportedSkill(raw, filename) {
   const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
   const meta = {};
@@ -92,14 +98,14 @@ function parseImportedSkill(raw, filename) {
     let key = "";
     for (const line of head[1].split(/\r?\n/)) {
       const m = /^([\w-]+):\s*(.*)$/.exec(line);
-      if (m) meta[(key = m[1])] = /^[>|][-+]?$/.test(m[2]) ? "" : m[2].replace(/^(["'])(.*)\1$/, "$2");
+      if (m) meta[(key = m[1])] = /^[>|][-+]?$/.test(m[2]) ? "" : unquoteYaml(m[2]);
       else if (key && /^\s+\S/.test(line)) meta[key] = `${meta[key] ?? ""} ${line.trim()}`.trim();
     }
   }
   const stem = (filename || "").replace(/\.[^.]+$/, "");
   const fallbackName = /^skill$/i.test(stem) ? "" : stem;
   return {
-    name: (meta.name || fallbackName).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, ""),
+    name: (meta.name || fallbackName).trim().toLowerCase().replace(/^\/+/, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64),
     description: (meta.description || "").slice(0, 400),
     body: raw.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim(),
   };
@@ -109,13 +115,14 @@ function skillsPanel(c, save) {
   const editorSlot = el("div");
   const openEditor = (initial = null) => {
     const editing = Boolean(initial?.editing);
+    const keepOn = editing ? initial.on === true : true;
     const nameIn = el("input", { class: "input", value: initial?.name ?? "", placeholder: "Short name, such as review", spellcheck: "false", "aria-label": "Skill name", disabled: editing });
     const descIn = el("input", { class: "input", value: initial?.description ?? "", placeholder: "When to use it, e.g. Check my writing before I send it", "aria-label": "When to use this skill" });
     const bodyIn = el("textarea", { class: "input skill-body", rows: "6", placeholder: "Write what you want the model to do, in plain words.", "aria-label": "Skill instructions" });
     bodyIn.value = initial?.body ?? "";
     const preview = el("small", { class: "note" });
     const syncPreview = () => {
-      const slug = nameIn.value.trim().toLowerCase().replace(/^\/+/, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+      const slug = nameIn.value.trim().toLowerCase().replace(/^\/+/, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
       preview.textContent = slug ? `Start any message with /${slug} to use it.` : "Letters, numbers, and dashes.";
     };
     nameIn.addEventListener("input", syncPreview);
@@ -126,7 +133,7 @@ function skillsPanel(c, save) {
       el("label", { class: "stack" }, el("small", { text: "When to use it" }), descIn),
       el("label", { class: "stack" }, el("small", { text: "Instructions" }), bodyIn),
       el("div", { class: "row" },
-        button(editing ? "Save changes" : "Save skill", () => save({ createSkill: { name: nameIn.value, description: descIn.value, body: bodyIn.value, on: true } }), { primary: true }),
+        button(editing ? "Save changes" : "Save skill", () => save({ createSkill: { name: nameIn.value, description: descIn.value, body: bodyIn.value, on: keepOn } }), { primary: true }),
         button("Cancel", () => editorSlot.replaceChildren(), { quiet: true }))));
     (editing ? descIn : nameIn).focus();
   };
@@ -135,7 +142,11 @@ function skillsPanel(c, save) {
     const file = fileIn.files?.[0];
     fileIn.value = "";
     if (!file) return;
-    openEditor(parseImportedSkill(await file.text(), file.name));
+    try {
+      openEditor(parseImportedSkill(await file.text(), file.name));
+    } catch {
+      editorSlot.replaceChildren(el("p", { class: "needs", text: "Could not read that file. Try a plain .md or .txt file." }));
+    }
   });
   const sourceOf = (s) => (s.from === "skills" ? "saved in VB Harness" : s.from);
   const rowOf = (s) => {
@@ -143,7 +154,7 @@ function skillsPanel(c, save) {
     const controls = el("div", { class: "row skill-actions" },
       s.editable && button("Edit", async () => {
         const detail = await get(`/api/connections/skills/${encodeURIComponent(s.name)}`);
-        openEditor({ ...detail, editing: true });
+        openEditor({ ...detail, on: s.on, editing: true });
       }, { quiet: true }),
       s.editable && button("Remove", async () => {
         if (await confirmed(`Remove /${s.name}?`, "This deletes the skill you created in VB Harness.", "Remove", true)) await save({ deleteSkill: s.name });

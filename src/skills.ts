@@ -4,7 +4,7 @@
 import * as fs from "node:fs";
 import { ParseError } from "./errors.ts";
 import { type Env, envLookup } from "./exec.ts";
-import { isDir, join, readJson, readTextOrNull } from "./fsx.ts";
+import { isDir, join, readJson, readTextOrNull, writeAtomic } from "./fsx.ts";
 import { type Json, isObject } from "./parse.ts";
 import { ASSISTANTS_FILE } from "./providers/assistants.ts";
 
@@ -95,8 +95,7 @@ export class Skills {
     const description = rawDescription.replace(/[\r\n]+/g, " ").trim().slice(0, 400);
     const escaped = description.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const dir = join(this.#homeSkills, name);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: "${escaped}"\n---\n\n${body}\n`, "utf8");
+    writeAtomic(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: "${escaped}"\n---\n\n${body}\n`);
     return { name, description, from: "skills" };
   }
 
@@ -114,7 +113,7 @@ const HEAD = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
 
 function unquote(value: string): string {
   if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) return value.slice(1, -1).replace(/\\(["\\])/g, "$1");
-  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) return value.slice(1, -1);
+  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) return value.slice(1, -1).replace(/''/g, "'");
   return value;
 }
 
