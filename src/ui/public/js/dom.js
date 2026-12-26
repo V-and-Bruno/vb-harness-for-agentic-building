@@ -89,8 +89,9 @@ export function menu(anchor, items, { right = false } = {}) {
     open.shut();
     if (open.anchor === anchor) return; // a second click closes it
   }
-  const box = el("div", { class: "menu", role: "menu" }, items.filter(Boolean).map((i) => i.heading ? el("div", { class: "heading" }, i.heading, i.extra) : i.line ? el("hr") :
-    el("button", { type: "button", role: i.checked === undefined ? "menuitem" : "menuitemradio", "aria-checked": i.checked, class: i.danger ? "danger" : null, onclick: () => {
+  const clearFocus = (ev) => { if (ev.pointerType === "mouse" && box.contains(document.activeElement)) document.activeElement.blur(); };
+  const box = el("div", { class: "menu", role: "menu", onpointermove: clearFocus }, items.filter(Boolean).map((i) => i.heading ? el("div", { class: "heading" }, i.heading, i.extra) : i.line ? el("hr") :
+    el("button", { type: "button", role: i.checked === undefined ? "menuitem" : "menuitemradio", "aria-checked": i.checked === undefined ? null : String(i.checked), class: i.danger ? "danger" : null, onclick: () => {
       close();
       i.action();
     } }, i.icon && icon(i.icon), el("span", { class: "grow" }, el("span", { class: "path", text: i.label }), i.detail && el("small", { text: i.detail })), i.checked && icon("check"))));
@@ -108,7 +109,10 @@ export function menu(anchor, items, { right = false } = {}) {
     const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
     if (step) {
       ev.preventDefault();
-      all[(all.indexOf(document.activeElement) + step + all.length) % all.length]?.focus();
+      if (all.length === 0) return;
+      const idx = all.indexOf(document.activeElement);
+      const next = idx === -1 ? (step > 0 ? 0 : all.length - 1) : (idx + step + all.length) % all.length;
+      all[next]?.focus();
     } else if (ev.key === "Escape") {
       ev.stopPropagation();
       close();

@@ -573,7 +573,8 @@ dialog pre, .plan pre { max-height: 240px; overflow-y: auto; padding: 10px 13px;
 .menu button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 5px 8px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13px; }
 .menu button .path { display: block; }
 .menu button > .icon { color: var(--faint); }
-.menu button:hover, .menu button:focus { outline: none; background: var(--hover); }
+.menu button:focus { outline: none; }
+.menu button:hover, .menu button:focus-visible { outline: none; background: var(--hover); }
 .menu .danger, .menu .danger > .icon { color: var(--danger); }
 .menu .heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 8px 12px 4px 8px; }
 dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding: 0; overflow: hidden; }

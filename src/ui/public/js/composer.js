@@ -4,6 +4,7 @@
 import { REMOTE, app, assistantNames, get, go, loadState, post } from "./api.js";
 import { drawChat, streamOf, streamReply } from "./chat.js";
 import { $, button, el, icon, menu, remember, remembered } from "./dom.js";
+import { careIcon } from "./icons.js";
 import { limitBars } from "./limits.js";
 import { dropGuess, guess, hasGuess, takeGuess } from "./suggest.js";
 import { MAX_FILES, MAX_PICTURES, readDocument, shrink } from "./files.js";
@@ -90,7 +91,7 @@ export function sync() {
   $("project").hidden = reminding || !configured || (building && p === null) || (!building && (!can.tools || app.projects.length === 0));
   pick("project", "folder", p?.name ?? (building ? "Project" : "No project"), { bad: building && p !== null && p.error !== null, title: building ? "Where the code is written" : "What the model may look at" });
   $("care").hidden = !building || !configured || REMOTE;
-  pick("care", "care", efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
+  pick("care", careIcon(app.state.mode), efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
   $("model").hidden = models.length === 0;
   if (m) pick("model", assistantOf(m) ? "people" : "chip", nameOf(m), { bad: Boolean(m.error), title: m.error ? "This model is not running" : m.label });
   input().placeholder = reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
@@ -197,6 +198,7 @@ function pickCare() {
   menu($("care"), [{ heading: "How careful" }, ...app.state.efforts.map((m) => ({
     label: m.id === rec ? `${m.label} (Recommended)` : m.label,
     detail: `${m.text[0].toUpperCase()}${m.text.slice(1)}`,
+    icon: careIcon(m.id),
     checked: m.id === app.state.mode,
     action: async () => {
       try {
