@@ -367,7 +367,8 @@ harness, so the app loads nothing from the internet. The choice is saved in `app
 ## Assistants: Claude, GPT, Gemini and OpenCode
 
 If you already pay for an AI plan, you can use it here next to your own models. **Settings → Assistants** lists the four
-tools, says which are installed and signed in, and connects one with a click.
+tools, says which are installed and signed in, offers **Install it** (after confirming the exact `npm install -g` command)
+when a tool is missing, and connects one with a click.
 
 | Assistant | The tool it uses | Sign in with | Shows its limits |
 | --- | --- | --- | --- |
@@ -380,8 +381,10 @@ tools, says which are installed and signed in, and connects one with a click.
 
 ![Settings, Assistants: how much of the 5-hour and 7-day limits is used, the model, and who may ask it (sample data)](docs/media/app-assistants.png)
 
-- **Hand a chat over.** Click the model's name and pick another one: it takes over the whole conversation. When a model fails
-  or reaches its limit, buttons under the message hand the chat to one that can go on.
+- **Hand a chat over, and set how hard it thinks.** Click the model's name to open the tabbed model picker (`Local` and your
+  connected assistants) with the five-level **Thinking** bar (`Off`, `Low`, `Medium`, `High`, `Max`). Switching models hands
+  the whole conversation over; changing only the thinking level applies to that model and is remembered for it. When a model
+  fails or reaches its limit, buttons under the message hand the chat to one that can go on.
   ![One chat, two models: the first answered with help from two assistants, then the chat was handed to Claude, which wrote the code (sample data)](docs/media/app-hand-over.png)
 
 - **Models can ask each other.** Turn on **Other models may ask it**, and any model in a chat can send a question to that
@@ -470,9 +473,10 @@ could also edit the page's file in the harness's `taskmaster/` folder, so give s
 
 **Settings → Skills and tools** has what your chats can use:
 
-- **Skills** are instructions for one kind of work: a folder with a `SKILL.md`. The harness finds them in its own `skills/`
-  folder and in `~/.agents/skills` and `~/.claude/skills`. Turn one on and a model reads it when your request fits. To use one
-  yourself, start a message with its name, such as `/review`, or pick it from the **+** menu.
+- **Skills** are instructions for one kind of work. Use **New skill** or **Import a file** (`.md`) right in **Settings →
+  Skills and tools** to add, edit or remove skills saved in VB Harness; it also finds skills in `~/.agents/skills` and
+  `~/.claude/skills`. Turn one on and a model reads it when your request fits. To use one yourself, start a message with its
+  name, such as `/review`, or pick it from the **+** menu.
 - **Tool servers (MCP)** connect a chat to other services. Give the server's address, and the name of the environment
   variable that holds its key. **Read only** offers just the tools the server marks as safe to read with. A server that is a program
   on your computer is started by an assistant that supports it (Claude), never by the harness. GPT and Gemini use the
@@ -878,7 +882,8 @@ is not made for bookings or payments.
    project → Website**. **Website with sign-in** also keeps what people send you.)
 2. In **Build**, say what the site is for: its name, what you offer, how to reach you. A link to a Figma frame works too.
 3. The model answers VB Scoot's questions from what you wrote. If a fact is missing, the card asks you.
-4. Click **Preview** to look at the site, and keep the result when you like it.
+4. Click **Preview** to look at the site, keep the result when you like it, and click **Put it online** (or **Keep and put
+   online**) to publish it directly from the build card or project card.
 
 A project with a `vbs.json` is recognised by itself, so you can also add a folder you have. A build there needs no plan and no review,
 whatever is set in Settings: the model gets only `scoot_next`, `scoot_answer`, `scoot_say`, `scoot_move`, `scoot_docs`, `scoot_image`, `scoot_design`, `scoot_logo`
