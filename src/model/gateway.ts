@@ -30,8 +30,9 @@ export class Gateway implements HttpLike {
   async get(url: string, options?: RequestOptions): Promise<HttpResponse> {
     const [, base] = PATH.exec(url) ?? [];
     if (base === undefined) return this.#http.get(url, options);
-    const { id, label, models } = this.#assistants.get(TOOL_URL.exec(base)?.[1] ?? "");
+    const { id, label } = this.#assistants.get(TOOL_URL.exec(base)?.[1] ?? "");
     if (!this.#assistants.installed(id)) throw new ModelUnavailableError(`${label} is not installed on this computer`);
+    const models = await this.#assistants.modelsOf(id);
     return reply(200, { data: models.map((m) => ({ id: m.id })) });
   }
 

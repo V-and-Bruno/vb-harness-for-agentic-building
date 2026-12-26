@@ -288,8 +288,21 @@ async function helpTab() {
       list.replaceChildren();
       throw e;
     });
+    const fixButton = (c) => {
+      if (c.ok || REMOTE) return null;
+      if (c.area === "model" || c.area === "config") {
+        return el("span", { class: "row check-fix" },
+          button("Open Models", () => go("settings", "models"), { primary: true }),
+          button("Open Assistants", () => go("settings", "assistants")),
+        );
+      }
+      if (c.area === "repository") return el("span", { class: "row check-fix" }, button("Open Projects", () => go("settings", "projects"), { primary: true }));
+      if (c.area === "git") return el("span", { class: "row check-fix" }, link("https://git-scm.com/downloads", "Get Git"));
+      if (c.area === "node" || (c.area === "gate" && /\b(?:node|npm)\b/i.test(c.detail ?? ""))) return el("span", { class: "row check-fix" }, link("https://nodejs.org/en/download", "Get Node.js"));
+      return null;
+    };
     list.replaceChildren(el("p", { class: ready ? "good" : "problem", text: ready ? "Everything is ready." : "Something needs fixing:" }),
-      ...checks.map((c) => el("p", { class: c.ok ? "good" : "problem" }, icon(c.ok ? "check" : "x"), el("span", {}, el("strong", { text: `${c.area} ` }), c.detail, !c.ok && c.fix && el("span", { class: "note", text: ` ${c.fix}` })))));
+      ...checks.map((c) => el("p", { class: c.ok ? "good" : "problem" }, icon(c.ok ? "check" : "x"), el("span", {}, el("strong", { text: `${c.area} ` }), c.detail, !c.ok && c.fix && el("span", { class: "note", text: ` ${c.fix}` }), fixButton(c)))));
   }, { primary: true });
   const head = (title, text, ...actions) => el("div", { class: "setting" }, el("span", {}, el("strong", { text: title }), text && el("small", { text })), ...actions);
   const keys = [[`${MOD}+K`, "Search chats and actions"], [`${MOD}+B`, "Show or hide the sidebar"], [`${alt}+N`, "New chat"], [`${alt}+M`, "Chat or Build"], [`${alt}+S`, "Settings"], ["/", "Go to the text box"], ["/compact", "Shorten a long chat"], ["/clear", "Empty the chat"]];

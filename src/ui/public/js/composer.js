@@ -133,7 +133,9 @@ export function sync() {
     pick("model", assistantOf(m) ? "people" : "chip", nameOf(m), {
       bad: Boolean(m.error),
       suffix: lv ? THINKING_LABEL[lv] : null,
-      title: m.error ? "This model is not running" : lv ? `${m.label} · Thinking: ${THINKING_LABEL[lv]}` : m.label,
+      title: m.error
+        ? `${nameOf(m)} is not ${assistantOf(m) ? "installed" : "running"}`
+        : lv ? `${m.label} · Thinking: ${THINKING_LABEL[lv]}` : m.label,
     });
   }
   input().placeholder = reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
@@ -425,7 +427,7 @@ export function pickModel(anchor = $("model")) {
     }));
 
     const quota = quotaStrip(group);
-    const under = quota ? el("div", { class: "mp-under" }, quota) : null;
+    const under = el("div", { class: "mp-under" }, quota);
 
     const cueText = levels.length === 0
       ? "No thinking control for this model"
@@ -518,7 +520,7 @@ export async function send() {
       sync();
     }
   }
-  const body = mode === "build" ? { mode, text, project: project().name } : { mode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
+  const body = mode === "build" ? { mode, text, project: project().name, model: modelChoice() } : { mode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
   sending = true;
   say(null);
   try {

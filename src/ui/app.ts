@@ -19,9 +19,8 @@ import { McpClient } from "../mcp.ts";
 import { AnyStream, Gateway } from "../model/gateway.ts";
 import { Http, type HttpLike, isOk } from "../model/http.ts";
 import { placeOf } from "../model/place.ts";
-import type { Profile } from "../model/profiles.ts";
+import { ENV_NAME, type Profile, ROLES, type Role } from "../model/profiles.ts";
 import { Probe, describeCapabilities } from "../model/probe.ts";
-import { ENV_NAME } from "../model/profiles.ts";
 import { Stream } from "../model/stream.ts";
 import { MODES, SECOND_PROFILE, SECOND_ROLES, currentMode, primaryProfile, secondProfile } from "../modes.ts";
 import * as parse from "../parse.ts";
@@ -99,6 +98,35 @@ export interface AppOptions {
 /** What needs a valid config: all of it is replaced when the config changes. */
 interface Loaded { config: Config; projects: Projects; conversation: Conversation; probe: Probe; suggestions: Suggestions }
 type Handler = (request: Request, args: string[]) => Promise<Reply> | Reply;
+
+const THINKING_TO_EFFORT: Record<ThinkingLevel, Profile["thinking"]["effort"]> = {
+  off: "none", low: "low", medium: "medium", high: "high", max: "xhigh",
+};
+const THINKING_TO_BUDGET: Record<ThinkingLevel, number> = {
+  off: 0, low: 1024, medium: 4096, high: 12288, max: 24576,
+};
+
+/** Apply a composer model pick to a build's config, replacing every role that used the default implementer. */
+function configForChoice(config: Config, choice: ModelChoice | null | undefined): Config {
+  if (choice == null) return config;
+  const base = config.profiles.get(choice.profile);
+  if (base === undefined) return config;
+  const profiles = new Map(config.profiles);
+  const thinking = choice.thinking === undefined
+    ? base.thinking
+    : {
+      ...base.thinking,
+      effort: THINKING_TO_EFFORT[choice.thinking],
+      budgetTokens: base.thinking.control === "budget" || base.thinking.budgetTokens === 0 ? THINKING_TO_BUDGET[choice.thinking] : base.thinking.budgetTokens,
+    };
+  profiles.set(choice.profile, { ...base, model: choice.model, thinking });
+  const prev = config.roles.implementer;
+  const roles = { ...config.roles } as Record<Role, string>;
+  for (const role of ROLES) {
+    if (roles[role] === prev) roles[role] = choice.profile;
+  }
+  return { ...config, profiles, roles };
+}
 
 /**
  * The app's routes (DESIGN.md 11.3). The server has already checked Host, token and Origin (I15). Every action follows a
@@ -264,7 +292,7 @@ export class App {
     this.#publisher = new Publisher(options.publishRunner);
     this.#directions = new DesignDirections(this.#home);
     this.#chats = new Chats(join(this.#home, "chats"));
-    const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
+    const pipeline = (choice?: ModelChoice | null): Pipeline => options.pipelineFor(configForChoice(this.#ready().config, choice), this.#home, options.env);
     this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });
     this.#demos = new Builds({ runsDir: join(this.#demoDir, "runs"), pipeline: () => options.pipelineFor(loadConfig(join(this.#demoDir, "config.json"), options.env), this.#demoDir, demoEnv(options.env)) });
     this.reminding = new Reminding({ home: this.#home, chats: this.#chats, assistants: this.#assistants, now: options.now ?? (() => new Date()), loaded: () => (this.#loaded === null ? null : { profiles: this.#loaded.config.profiles, conversation: this.#loaded.conversation }) });
@@ -459,12 +487,13 @@ export class App {
     if (listOf(data["files"]).length > 0) throw new ParseError("files go to Chat (read-only): inspect them there, then build from a summary");
     const text = String(data["text"] ?? "");
     if (text.trim() === "") throw new ParseError("the message is empty");
-    this.#chats.get(id);
+    const chat = this.#chats.get(id);
     const { projects } = this.#ready();
     const project = projects.find(String(data["project"] ?? ""));
     const { error } = await projects.status(project.path, project.name);
     if (error !== null) throw new ParseError(`${project.name}: ${error}`);
-    const run = this.#builds.start(text, project.path);
+    const choice = this.#modelChoice(data["model"]) ?? chat.model;
+    const run = this.#builds.start(text, project.path, choice);
     this.#chats.append(id, { role: "user", content: text, mode: "build" });
     this.#chats.append(id, { role: "build", runId: run, project: project.name });
     return jsonReply({ run });

@@ -14,6 +14,7 @@ import { isAlive } from "../state/lock.ts";
 import { Notes } from "../state/notes.ts";
 import { reasonText } from "../state/reasons.ts";
 import { RunStore, newRunId } from "../state/run-store.ts";
+import type { ModelChoice } from "./chats.ts";
 import type { EventSink } from "./http.ts";
 
 const RUN_ID = /^r\d{8}-\d{6}-[0-9a-f]{4}$/;
@@ -33,7 +34,7 @@ export const LOST = "this build ended before it saved its status, so its reason 
 export interface BuildsOptions {
   runsDir: string;
   /** made when a run starts, so config changes apply */
-  pipeline: () => Pick<Pipeline, "start" | "answer" | "resume">;
+  pipeline: (choice?: ModelChoice | null) => Pick<Pipeline, "start" | "answer" | "resume">;
   /** what the build card needs beyond run.json: one-click fixes, whether there is a preview */
   extras?: (run: Json) => Promise<Json>;
   pollMs?: number;
@@ -49,6 +50,7 @@ type Work = (stop: () => boolean) => Promise<unknown>;
 export class Builds {
   readonly #o: BuildsOptions;
   readonly #jobs = new Map<string, Job>();
+  readonly #choices = new Map<string, ModelChoice>();
 
   constructor(options: BuildsOptions) {
     this.#o = options;
@@ -58,10 +60,13 @@ export class Builds {
   has(id: string): boolean { return this.#jobs.has(id) || (RUN_ID.test(id) && isDir(this.#open(id).dir)); }
 
   /** @returns the run id. @throws ParseError when the request is empty or the repository is not a folder */
-  start(request: string, repo: string): string {
+  start(request: string, repo: string, choice?: ModelChoice | null): string {
     if (request.trim() === "") throw new ParseError("write what to build");
     if (!isDir(repo)) throw new ParseError(`the repository ${repo.slice(0, 200)} is not a folder`);
-    return this.begin((runId, stop) => this.#o.pipeline().start({ repo, request, runId, stop }));
+    return this.begin((runId, stop) => {
+      if (choice != null) this.#choices.set(runId, choice);
+      return this.#o.pipeline(choice).start({ repo, request, runId, stop });
+    });
   }
 
   /** Run something that makes a run with the given id, such as the demo. */
@@ -77,7 +82,7 @@ export class Builds {
     if (!Array.isArray(answers) || !answers.every((a) => typeof a === "string")) throw new ParseError("answers must be a list of strings");
     if (questions.length === 0) throw new ConfigError(`run ${id} is not waiting for answers`);
     if (answers.length !== questions.length) throw new ConfigError(`${questions.length} questions need ${questions.length} answers`);
-    this.#background(id, (stop) => this.#o.pipeline().answer(id, answers, { stop }));
+    this.#background(id, (stop) => this.#o.pipeline(this.#choices.get(id)).answer(id, answers, { stop }));
   }
 
   /** Go on with a stopped or failed run where it left off; finished tasks are kept. @throws ConfigError */
@@ -85,7 +90,7 @@ export class Builds {
     const { status, error } = this.info(id);
     if (error === LOST) throw new ConfigError(LOST);
     if (status !== "stopped" && status !== "failed") throw new ConfigError(`run ${id} cannot be resumed (status: ${String(status)}); only a stopped or failed run can`);
-    this.#background(id, (stop) => this.#o.pipeline().resume(id, { stop }));
+    this.#background(id, (stop) => this.#o.pipeline(this.#choices.get(id)).resume(id, { stop }));
     return id;
   }
 

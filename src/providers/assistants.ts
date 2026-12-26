@@ -87,6 +87,7 @@ export interface Assistant {
   /** model ids (or "*") auto-trusted for Taskmaster by owner decision; user may still untick */
   autoTrust: readonly string[];
   models: readonly { id: string; label: string }[];
+  listModels: { argv: readonly string[] } | null;
   status: { argv: readonly string[]; is: Match } | null;
   ask: Readonly<Record<"argv" | "model" | "read" | "noRead" | "mcp" | "end", readonly string[]>>;
   thinking: { levels: readonly string[]; default: string; argv: readonly string[] } | null;
@@ -139,7 +140,7 @@ export function readAssistants(file: string = ASSISTANTS_FILE): Map<string, Assi
 function parseAssistant(id: string, raw: unknown): Assistant {
   if (!TOOL_URL.test(`tool:${id}`)) parse.fail(`assistants.${id}`, "a name of lower-case letters, digits and -", id);
   const h = parse.object(raw, id);
-  parse.knownKeys(h, ["label", "command", "install", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "autoTrust", "models", "status", "ask", "thinking", "events", "limits", "noLimits", "sessions", "export"], id);
+  parse.knownKeys(h, ["label", "command", "install", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "autoTrust", "models", "listModels", "status", "ask", "thinking", "events", "limits", "noLimits", "sessions", "export"], id);
   const list = (from: Json, key: string, at: string): readonly string[] => parse.strings(from[key] ?? [], `${at}.${key}`);
   const text = (from: Json, key: string, at: string): string | null => (from[key] == null ? null : parse.str(from[key], `${at}.${key}`));
   const match = (value: unknown, at: string): Match => parse.object(value ?? {}, at);
@@ -158,6 +159,8 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     return { is: match(o["is"], `${id}.sessions.${key}[${i}].is`), at: parse.str(o["at"], `${id}.sessions.${key}[${i}].at`) };
   });
   const status = h["status"] == null ? null : parse.object(h["status"], `${id}.status`);
+  const listModelsRaw = h["listModels"] == null ? null : parse.object(h["listModels"], `${id}.listModels`);
+  if (listModelsRaw !== null) parse.knownKeys(listModelsRaw, ["argv"], `${id}.listModels`);
   const limits = h["limits"] == null ? null : parse.object(h["limits"], `${id}.limits`);
   const thinkingRaw = h["thinking"] == null ? null : parse.object(h["thinking"], `${id}.thinking`);
   let thinking: Assistant["thinking"] = null;
@@ -181,6 +184,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
       const o = parse.object(m, at);
       return { id: parse.str(o["id"], `${at}.id`), label: parse.str(o["label"], `${at}.label`) };
     }),
+    listModels: listModelsRaw === null ? null : { argv: list(listModelsRaw, "argv", `${id}.listModels`) },
     status: status === null ? null : { argv: list(status, "argv", `${id}.status`), is: match(status["is"], `${id}.status.is`) },
     ask: { argv: list(ask, "argv", id), model: list(ask, "model", id), read: list(ask, "read", id), noRead: list(ask, "noRead", id), mcp: list(ask, "mcp", id), end: list(ask, "end", id) },
     thinking,
@@ -222,6 +226,8 @@ export class Assistants {
   readonly #dir: string;
   readonly #limits = new Map<string, Limits>();
   readonly #asking = new Map<string, Promise<Limits | null>>();
+  readonly #modelsCache = new Map<string, { at: number; ttl: number; list: readonly { id: string; label: string }[] }>();
+  readonly #listing = new Map<string, Promise<readonly { id: string; label: string }[]>>();
 
   /** @param o.dir where its empty working folder goes, under .cache */
   /** programs whose version was checked */
@@ -246,8 +252,43 @@ export class Assistants {
   states(): Promise<AssistantState[]> {
     return Promise.all([...this.all.values()].map(async (a) => {
       const installed = this.#find(a) !== null;
-      return { id: a.id, label: a.label, site: a.site, signIn: a.signIn, install: a.install === null ? null : `npm install -g ${a.install}`, installed, signedIn: installed ? await this.#signedIn(a) : null, models: a.models, takesMcp: a.ask.mcp.length > 0, noLimits: a.noLimits };
+      return { id: a.id, label: a.label, site: a.site, signIn: a.signIn, install: a.install === null ? null : `npm install -g ${a.install}`, installed, signedIn: installed ? await this.#signedIn(a) : null, models: installed ? await this.modelsOf(a.id) : a.models, takesMcp: a.ask.mcp.length > 0, noLimits: a.noLimits };
     }));
+  }
+
+  /** @returns static models plus any models reported by the tool's read-only listModels command (cached 5 min; failures 30 s) */
+  modelsOf(id: string): Promise<readonly { id: string; label: string }[]> {
+    const a = this.get(id);
+    if (a.listModels === null || this.#find(a) === null) return Promise.resolve(a.models);
+    const cached = this.#modelsCache.get(id);
+    if (cached && Date.now() - cached.at < cached.ttl) return Promise.resolve(cached.list);
+    let listing = this.#listing.get(id);
+    if (listing === undefined) {
+      const argv = a.listModels.argv;
+      listing = (async () => {
+        try {
+          const res = await this.#run(a, argv, { cwd: this.#empty(), timeoutSec: SHORT_SEC });
+          if (!res.success) {
+            this.#modelsCache.set(id, { at: Date.now(), ttl: 30_000, list: a.models });
+            return a.models;
+          }
+          const seen = new Set(a.models.map((m) => m.id));
+          const dynamic = res.stdout.split(/\r?\n/)
+            .map((line) => line.trim().split(/\s+/)[0] ?? "")
+            .filter((m) => /^[a-z0-9_.-]+\/[a-z0-9_.:/-]+$/i.test(m) && ASSISTANT_MODEL.test(m) && !seen.has(m) && (seen.add(m), true))
+            .slice(0, 40)
+            .map((m) => ({ id: m, label: m }));
+          const list = [...a.models, ...dynamic];
+          this.#modelsCache.set(id, { at: Date.now(), ttl: LIMITS_TTL_MS, list });
+          return list;
+        } catch {
+          this.#modelsCache.set(id, { at: Date.now(), ttl: 30_000, list: a.models });
+          return a.models;
+        }
+      })().finally(() => this.#listing.delete(id));
+      this.#listing.set(id, listing);
+    }
+    return listing;
   }
 
   /** @returns the last limits a tool reported in this session */
