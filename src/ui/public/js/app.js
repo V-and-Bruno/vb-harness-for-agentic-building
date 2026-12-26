@@ -32,9 +32,25 @@ async function leave({ settings = false, notepad = false } = {}) {
   return true;
 }
 
+function chatSkeleton() {
+  return el("div", { class: "skel-chat", "aria-hidden": "true" },
+    el("span", { class: "skel skel-bubble" }),
+    el("span", { class: "skel skel-line w80" }),
+    el("span", { class: "skel skel-line w64" }),
+    el("span", { class: "skel skel-line w72" }),
+  );
+}
+
 async function openChat(id, focusIndex = null) {
-  const chat = await get(`/api/chats/${id}`);
   if (!await leave()) return;
+  $("view").setAttribute("aria-busy", "true");
+  $("view").replaceChildren(chatSkeleton());
+  let chat;
+  try {
+    chat = await get(`/api/chats/${id}`);
+  } finally {
+    $("view").removeAttribute("aria-busy");
+  }
   app.chat = chat;
   loadDraft();
   setMode(chat.messages.at(-1)?.role === "build" ? "build" : "chat");
@@ -334,6 +350,8 @@ window.addEventListener("hashchange", () => {
 try {
   await loadState();
   await loadProgress();
+  $("chat-list").removeAttribute("aria-busy");
+  $("view").removeAttribute("aria-busy");
   const linked = parseChatHash();
   if (linked) await openChat(linked.id, linked.index).catch(() => openHome());
   else await openHome();
