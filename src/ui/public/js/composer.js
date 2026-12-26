@@ -425,7 +425,7 @@ export function pickModel(anchor = $("model")) {
     }));
 
     const quota = quotaStrip(group);
-    const under = quota ? el("div", { class: "mp-under" }, quota) : null;
+    const under = el("div", { class: "mp-under" }, quota);
 
     const cueText = levels.length === 0
       ? "No thinking control for this model"

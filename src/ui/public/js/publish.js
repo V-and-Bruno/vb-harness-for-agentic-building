@@ -110,7 +110,7 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
 
   const drawKeepFirst = (branchName, noteText = null) => {
     const command = `git merge ${branchName}`;
-    const manual = el("details", { class: "note" },
+    const manual = el("details", { class: "note", open: Boolean(noteText) },
       el("summary", { text: "Or run it in a terminal" }),
       el("div", { class: "row command" }, el("code", { class: "grow", text: command }), copyButton(command)),
     );
@@ -118,15 +118,15 @@ export function publishSite({ project, runId = "", branch = null, kept = true, o
       el("p", { text: `This build's changes are still on their own branch, so ${project} does not have them yet. Keep them in your project first, then put the site online.` }),
       noteText && problem(noteText),
       el("div", { class: "row" },
-        runId && button("Keep changes and continue", async () => {
+        runId ? button("Keep changes and continue", async () => {
           try {
             await post(`/api/runs/${runId}/keep`, { confirm: true });
+            if (!open) return;
             await startFlow();
           } catch (e) {
-            drawKeepFirst(branchName, e.message);
+            if (open) drawKeepFirst(branchName, e.message);
           }
-        }, { primary: true }),
-        !runId && button("I kept them — continue", async () => {
+        }, { primary: true }) : button("I kept them — continue", async () => {
           const data = await get(query());
           if (!open) return;
           if (data.kept) await startFlow();
