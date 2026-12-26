@@ -37,10 +37,15 @@ export async function openPanel(card, tab, file = null, designOpts = null) {
   const visibleTabs = card === null
     ? [["design", "Design"]]
     : (REMOTE ? [["summary", "Summary"]] : TABS);
-  const tabs = el("div", { class: "tabs", role: "tablist" }, visibleTabs.map(([id, name]) =>
-    el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id, null, id === "design" ? designOpts : null) }, name, id === "changes" && count)));
+  const titleText = tab === "design" ? "Design" : (card?.project || "Code");
+  const hideBtn = el("button", { type: "button", class: "icon-btn", title: "Hide panel", "aria-label": "Hide panel", onclick: closePanel }, icon("panelHide"));
+  const topBar = el("div", { class: "bar-top" }, hideBtn, el("span", { class: "panel-title path", text: titleText }));
+  const tabsRow = visibleTabs.length > 1
+    ? el("div", { class: "panel-tabs" }, el("div", { class: "tabs", role: "tablist" }, visibleTabs.map(([id, name]) =>
+      el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id, null, id === "design" ? designOpts : null) }, name, id === "changes" && count))))
+    : null;
   $("panel").classList.toggle("is-design", tab === "design");
-  $("panel").replaceChildren(grip(), el("div", { class: "bar-top" }, tabs, el("span", { class: "grow" }), el("button", { type: "button", class: "icon-btn", title: "Close", "aria-label": "Close", onclick: closePanel }, icon("x"))), verdict, body);
+  $("panel").replaceChildren(...[grip(), topBar, tabsRow, verdict, body].filter(Boolean));
   $("panel").hidden = false;
   document.body.classList.add("with-panel");
   go("title");

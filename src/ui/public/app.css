@@ -352,9 +352,11 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 .grip { position: absolute; inset: 0 auto 0 -4px; z-index: 3; width: 8px; cursor: col-resize; touch-action: none; }
 .grip::after { content: ""; position: absolute; inset: 0 3px; background: transparent; transition: background 0.12s; }
 .grip:hover::after, .grip:focus-visible::after, .grip.on::after { background: var(--at-work); }
-.panel > .bar-top { gap: 4px; padding: 0 max(8px, calc(var(--win-right) + 6px)) 0 10px; overflow: hidden; }
+.panel > .bar-top { gap: 6px; padding: 0 max(8px, calc(var(--win-right) + 6px)) 0 10px; overflow: hidden; }
 .panel > .bar-top > .icon-btn { flex: none; }
-.tabs { display: flex; flex: 0 1 auto; gap: 6px; min-width: 0; padding: 0 6px; overflow-x: auto; scrollbar-width: none; }
+.panel-title { font-size: 13px; font-weight: 600; color: var(--faint); }
+.panel-tabs { display: flex; align-items: center; flex: none; height: 38px; padding: 0 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg); }
+.tabs { display: flex; flex: 1 1 auto; gap: 6px; min-width: 0; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 26px; padding: 0 12px; color: var(--faint); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .tabs button:hover { color: var(--text); }
@@ -907,7 +909,9 @@ button.cover:hover { border-color: var(--accent); }
 .panel.is-design { width: clamp(420px, var(--panel, 52vw), calc(100vw - var(--room))); }
 @media (max-width: 1080px) { .panel.is-design { width: min(760px, 100vw); } }
 .pg-root, .pg-shell { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; }
-.pg-say { flex: none; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.pg-say { display: grid; gap: 8px; flex: none; padding: 10px 14px 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.pg-target-row { display: flex; align-items: center; gap: 8px; }
+.pg-target-row .btn[aria-haspopup] { min-height: 26px; padding: 0 12px; font-size: 12.5px; }
 .pg-say-box { border: 1.5px solid var(--edge); border-radius: 10px; background: var(--raised); box-shadow: 0 2px 10px rgb(0 0 0 / 0.08); }
 .pg-say-box:focus-within { border-color: transparent; background: linear-gradient(var(--raised), var(--raised)) padding-box, var(--blend) border-box; }
 .pg-form { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px; }
