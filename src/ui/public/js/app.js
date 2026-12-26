@@ -97,9 +97,13 @@ function drawPanelButton(chat) {
     $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
   }
   const activeProj = selectedProject() ?? app.projects.find((p) => p.name === chat?.messages.findLast((m) => m.role === "build")?.project) ?? app.projects[0] ?? null;
-  const canDesign = !REMOTE && app.state.configured && !settingsOpen && !padOpen && activeProj !== null && !isDesignOpen();
+  const canDesign = !REMOTE && app.state.configured && !settingsOpen && !padOpen && activeProj !== null;
   $("open-design").hidden = !canDesign;
-  if (canDesign) $("open-design").replaceChildren(icon("palette"), "Design");
+  if (canDesign) {
+    const active = isDesignOpen();
+    $("open-design").setAttribute("aria-pressed", String(active));
+    $("open-design").replaceChildren(icon("palette"), active ? "Close Design" : "Design");
+  }
 }
 
 // Shown only once it matters: the chat is filling the model's memory.
@@ -294,7 +298,7 @@ $("open-settings").addEventListener("click", () => openSettings());
 $("level").addEventListener("click", () => openSettings("progress"));
 for (const b of document.querySelectorAll(".side-toggle")) b.addEventListener("click", toggleSide);
 $("context").addEventListener("click", shorten);
-$("open-design").addEventListener("click", () => go("design"));
+$("open-design").addEventListener("click", () => (isDesignOpen() ? closePanel() : go("design")));
 $("open-panel").addEventListener("click", () => openPanel(latest(), REMOTE ? "summary" : "changes"));
 $("view").addEventListener("scroll", () => document.querySelector(".main").classList.toggle("scrolled", $("view").scrollTop > 4), { passive: true });
 $("chat-menu").addEventListener("click", () => menu($("chat-menu"), [{ label: "Rename", icon: "edit", action: rename }, { label: "Hand over to another model", icon: "people", action: () => pickModel($("chat-menu")) }, { label: "Shorten older messages", icon: "shrink", action: shorten }, { line: true }, { label: "Empty", icon: "x", action: empty }, { label: "Delete", icon: "trash", danger: true, action: remove }]));
