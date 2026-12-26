@@ -261,10 +261,13 @@ export class Conversation {
       text += words;
       events.event("text", { text: words });
     };
+    const chosenThinking = chat.model?.thinking ?? null;
     const ask = async (off: ThinkingControl | null): Promise<StreamResult> => {
       filter = inText ? new RequestFilter({ page: reminder ? "only" : trusted ? "too" : null }) : null;
       const answer = await this.#o.stream.call({
-        profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off, tools: tools?.definitions ?? null, toolChoice: tools !== null && !tools.more ? "none" : null,
+        profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off,
+        ...(chosenThinking !== null && off === null ? { thinking: { level: chosenThinking, control: caps.thinkingControl } } : {}),
+        tools: tools?.definitions ?? null, toolChoice: tools !== null && !tools.more ? "none" : null,
         countTokens: caps.streamUsage === "native", ...(assistant === null ? {} : { assistant }),
         onPiece: (piece) => {
           thinkingTime.piece(piece.kind);
@@ -277,7 +280,7 @@ export class Conversation {
       if (filter !== null) show((filter as RequestFilter).flush(answer.finish === "length"));
       return answer;
     };
-    const startOff = profile.thinking.effort === "none" || profile.thinking.budgetTokens === 0;
+    const startOff = chosenThinking === "off" || (chosenThinking === null && (profile.thinking.effort === "none" || profile.thinking.budgetTokens === 0));
     let off: ThinkingControl | null = startOff && caps.thinkingControl !== "none" ? caps.thinkingControl : null;
     let finish: string;
     let kept = "";

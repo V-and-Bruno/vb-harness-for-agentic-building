@@ -89,13 +89,13 @@ test("I4: publish only runs vbs deploy --json locally, never from LAN or a model
 });
 
 test("I4: assistants are started with fixed arguments that only let them read", () => {
-  const raw = JSON.parse(read("assistants.json")) as Record<string, { install?: string; ask?: Record<string, string[]>; limits?: { argv: string[] }; status?: { argv: string[] } }>;
+  const raw = JSON.parse(read("assistants.json")) as Record<string, { install?: string; ask?: Record<string, string[]>; thinking?: { argv?: string[] }; limits?: { argv: string[] }; status?: { argv: string[] } }>;
   const tools = Object.entries(raw).filter(([id]) => !id.startsWith("_"));
   assert.notEqual(tools.length, 0);
   const pkg = /^(?:@[a-z0-9][\w.-]{0,100}\/)?[a-z0-9][\w.-]{0,100}$/;
   for (const [id, tool] of tools) {
     if (tool.install !== undefined) assert.match(tool.install, pkg, `${id}.install`);
-    const all = [...Object.values(tool.ask ?? {}), tool.limits?.argv ?? [], tool.status?.argv ?? []].flat().map((arg: unknown) => (typeof arg === "string" ? arg : JSON.stringify(arg)));
+    const all = [...Object.values(tool.ask ?? {}), tool.thinking?.argv ?? [], tool.limits?.argv ?? [], tool.status?.argv ?? []].flat().map((arg: unknown) => (typeof arg === "string" ? arg : JSON.stringify(arg)));
     for (const arg of all) assert.doesNotMatch(arg, /yolo|bypass|danger|full-auto|auto_edit|acceptEdits|workspace-write|\b(?:Bash|Edit|Write)\b/i, `${id}: ${arg}`);
   }
   assert.doesNotMatch(read("src/providers/assistants.ts"), /exec\.start\(/, "none is left running");

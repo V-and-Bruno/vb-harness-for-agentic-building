@@ -176,3 +176,43 @@ test("assistant install validates package names, requires confirmation, and refu
     await app.close();
   }
 }));
+
+test("assistants: thinking levels are parsed, validated, and passed into argv when supported", () => withDir(async (dir) => {
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8")) as Record<string, Record<string, unknown>>;
+  list["one"]!["thinking"] = { levels: ["low", "medium", "high"], default: "medium", argv: ["--effort", "{thinking}"] };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+
+  const a = new Assistants({ env: { ...process.env } as Env, dir, file: tools.file });
+  assert.deepEqual(a.get("one").thinking, { levels: ["low", "medium", "high"], default: "medium", argv: ["--effort", "{thinking}"] });
+  await a.ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30, thinking: "high" });
+  assert.ok(tools.asked()[0]!.args.includes("--effort") && tools.asked()[0]!.args.includes("high"), JSON.stringify(tools.asked()[0]!.args));
+  // Unsupported level is ignored rather than passed through.
+  await a.ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30, thinking: "max" });
+  assert.equal(tools.asked()[1]!.args.includes("--effort"), false);
+  // Invalid level in assistants.json is rejected on load.
+  list["one"]!["thinking"] = { levels: ["extreme"], default: "extreme", argv: ["--effort", "{thinking}"] };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  assert.throws(() => new Assistants({ env: { ...process.env } as Env, dir, file: tools.file }), ParseError);
+}));
+
+test("ui: changing thinking level persists on the chat without adding a handover note", () => withDir(async (dir) => {
+  const cfg = join(dir, "config.json");
+  fs.writeFileSync(cfg, JSON.stringify({
+    profiles: { local: { baseUrl: "http://127.0.0.1:19999/v1", model: "demo" } },
+    roles: { planner: "local", implementer: "local", fixer: "local", reviewer: "local", verifier: "local", summarizer: "local", rescuer: "local", tester: "local" },
+  }));
+  const app = new App({ configPath: cfg, token: "tok", env: { PATH: "" }, pipelineFor: () => { throw new Error("unused"); } });
+  try {
+    const made = JSON.parse(String((await app.call({ method: "POST", path: "/api/chats", query: {}, headers: {}, body: JSON.stringify({ model: { profile: "local", model: "demo", thinking: "low" } }), remote: false })).body)) as { id: string; model: { thinking?: string }; messages: unknown[] };
+    assert.equal(made.model.thinking, "low");
+    const updated = JSON.parse(String((await app.call({ method: "POST", path: `/api/chats/${made.id}/model`, query: {}, headers: {}, body: JSON.stringify({ profile: "local", model: "demo", thinking: "high" }), remote: false })).body)) as { model: { thinking?: string }; messages: unknown[] };
+    assert.equal(updated.model.thinking, "high");
+    assert.equal(updated.messages.length, 0);
+    // Invalid thinking value is stripped rather than stored.
+    const stripped = JSON.parse(String((await app.call({ method: "POST", path: `/api/chats/${made.id}/model`, query: {}, headers: {}, body: JSON.stringify({ profile: "local", model: "demo", thinking: "turbo" }), remote: false })).body)) as { model: { thinking?: string } };
+    assert.equal(stripped.model.thinking, undefined);
+  } finally {
+    await app.close();
+  }
+}));

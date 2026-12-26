@@ -14,7 +14,9 @@ const TITLE_MAX = 60;
 const MAX_TEXT = 200_000;
 const NEW_TITLE = "New chat";
 
-export interface ModelChoice { profile: string; model: string }
+export const THINKING_LEVELS = ["off", "low", "medium", "high", "max"] as const;
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+export interface ModelChoice { profile: string; model: string; thinking?: ThinkingLevel }
 export interface AttachedFile { kind: string; name: string; meta: string; content: string }
 /** What a reply looked up in the project. */
 export interface ReadStep { tool: string; target: string; ok: boolean }

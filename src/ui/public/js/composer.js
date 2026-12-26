@@ -5,7 +5,7 @@ import { REMOTE, app, assistantNames, get, go, loadState, post } from "./api.js"
 import { drawChat, streamOf, streamReply } from "./chat.js";
 import { $, button, el, icon, menu, remember, remembered } from "./dom.js";
 import { careIcon } from "./icons.js";
-import { limitBars } from "./limits.js";
+import { limitsOf } from "./limits.js";
 import { dropGuess, guess, hasGuess, takeGuess } from "./suggest.js";
 import { MAX_FILES, MAX_PICTURES, readDocument, shrink } from "./files.js";
 import { addProject, applyFix, makeWebsite, preview } from "./projects.js";
@@ -38,6 +38,34 @@ export const setMode = (now) => {
 };
 export const toggleMode = () => setMode(mode === "chat" ? "build" : "chat");
 
+const THINKING_ORDER = ["off", "low", "medium", "high", "max"];
+const THINKING_LABEL = { off: "Off", low: "Low", medium: "Medium", high: "High", max: "Max" };
+const THINKING_SAY = {
+  off: "Answers straight away",
+  low: "A short think first",
+  medium: "Weighs the options first",
+  high: "Works it out step by step",
+  max: "Thinks as long as it needs",
+};
+
+const thinkingKey = (m) => `thinking.${m.profile}:${m.model}`;
+
+/** Active thinking level for a model, or null when the model has no thinking control. */
+export function thinkingOf(m = model()) {
+  const levels = m?.thinkingLevels;
+  if (!Array.isArray(levels) || levels.length === 0) return null;
+  const chatModel = app.chat?.model;
+  if (chatModel && chatModel.profile === m.profile && chatModel.model === m.model) {
+    if (chatModel.thinking && levels.includes(chatModel.thinking)) return chatModel.thinking;
+    return m.defaultThinking && levels.includes(m.defaultThinking) ? m.defaultThinking : levels[0];
+  }
+  const fromPick = picked?.profile === m.profile && picked.model === m.model ? picked.thinking : null;
+  if (fromPick && levels.includes(fromPick)) return fromPick;
+  const saved = remembered(thinkingKey(m));
+  if (saved && levels.includes(saved)) return saved;
+  return m.defaultThinking && levels.includes(m.defaultThinking) ? m.defaultThinking : levels[0];
+}
+
 /** The model this chat uses, or the one a new chat will use. */
 const model = () => {
   const { models } = app.state;
@@ -46,12 +74,14 @@ const model = () => {
 };
 export function modelChoice() {
   const m = model();
-  return m === null ? null : { profile: m.profile, model: m.model };
+  if (m === null) return null;
+  const thinking = thinkingOf(m);
+  return thinking ? { profile: m.profile, model: m.model, thinking } : { profile: m.profile, model: m.model };
 }
 
 export async function loadAbilities() {
   const choice = modelChoice();
-  can = choice === null ? { images: false, tools: false } : await get(`/api/abilities?${new URLSearchParams(choice)}`).catch(() => can);
+  can = choice === null ? { images: false, tools: false } : await get(`/api/abilities?${new URLSearchParams({ profile: choice.profile, model: choice.model })}`).catch(() => can);
   sync();
 }
 
@@ -61,9 +91,14 @@ export function say(text, bad = false) {
   sync();
 }
 
-/** What a picker shows: an icon, the choice, and that there are more. */
-function pick(id, sign, text, { bad = false, title = null } = {}) {
-  $(id).replaceChildren(icon(sign), el("span", { class: "path", text }), icon("down"));
+/** What a picker shows: an icon, the choice, an optional quiet suffix, and that there are more. */
+function pick(id, sign, text, { bad = false, title = null, suffix = null } = {}) {
+  $(id).replaceChildren(
+    icon(sign),
+    el("span", { class: "path", text }),
+    ...(suffix ? [el("span", { class: "lv-sep", text: "·", "aria-hidden": "true" }), el("span", { class: "lv", text: suffix })] : []),
+    icon("down"),
+  );
   $(id).classList.toggle("bad", bad);
   $(id).title = title ?? "";
 }
@@ -93,7 +128,14 @@ export function sync() {
   $("care").hidden = !building || !configured || REMOTE;
   pick("care", careIcon(app.state.mode), efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
   $("model").hidden = models.length === 0;
-  if (m) pick("model", assistantOf(m) ? "people" : "chip", nameOf(m), { bad: Boolean(m.error), title: m.error ? "This model is not running" : m.label });
+  if (m) {
+    const lv = thinkingOf(m);
+    pick("model", assistantOf(m) ? "people" : "chip", nameOf(m), {
+      bad: Boolean(m.error),
+      suffix: lv ? THINKING_LABEL[lv] : null,
+      title: m.error ? "This model is not running" : lv ? `${m.label} · Thinking: ${THINKING_LABEL[lv]}` : m.label,
+    });
+  }
   input().placeholder = reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
   input().style.height = "auto";
   input().style.height = `${Math.min(input().scrollHeight, 260)}px`;
@@ -212,9 +254,12 @@ function pickCare() {
   }))]);
 }
 
-/** Go on with another model. In a chat it takes over the whole conversation. */
-export async function handOver(m) {
-  const choice = { profile: m.profile, model: m.model };
+/** Go on with another model (or a new thinking level). In a chat it takes over the whole conversation. */
+export async function handOver(m, level = undefined) {
+  const levels = m.thinkingLevels ?? [];
+  const chosenLevel = level !== undefined && levels.includes(level) ? level : thinkingOf(m);
+  if (chosenLevel) remember(thinkingKey(m), chosenLevel);
+  const choice = chosenLevel ? { profile: m.profile, model: m.model, thinking: chosenLevel } : { profile: m.profile, model: m.model };
   if (app.chat?.reminder) {
     // From now on the reminder writes with it too.
     if (!m.reminds) return say(`${nameOf(m)} cannot be used for a reminder.`, true);
@@ -239,21 +284,214 @@ export function others() {
   return app.state.models.filter((m, i, all) => !m.error && m.profile !== now?.profile && all.findIndex((o) => o.profile === m.profile) === i);
 }
 
-export function pickModel(anchor = $("model")) {
-  const now = model();
-  const detailOf = (m) => {
-    const a = assistantOf(m);
-    if (m.error) return a ? "not installed" : "not running";
-    if (!a) return m.profile;
-    if (m.model === "default") return "plan default";
-    return a.models.some((x) => x.id === m.model) ? `alias: ${m.model}` : m.model;
+/** Quiet plan-limit strip for an assistant tab, or local-computer note. */
+function quotaStrip(group) {
+  if (group.assistant === null) {
+    return el("div", { class: "mp-quota" }, group.models.every((m) => m.error) ? "Not running on this computer" : "Runs on this computer");
+  }
+  const entry = limitsOf(group.assistant.id);
+  const win = (minutes) => entry?.windows?.find((w) => w.minutes === minutes && typeof w.used === "number") ?? null;
+  const five = win(300);
+  const seven = win(10_080);
+  if (!five && !seven) return null;
+  const bar = (label, w) => {
+    const near = w.used >= 70;
+    const fill = el("span", { class: `mp-qbar${near ? " near" : ""}` });
+    const inner = el("i");
+    inner.style.width = `${Math.max(w.used > 0 ? 4 : 0, Math.min(100, w.used))}%`;
+    fill.append(inner);
+    return [el("span", { text: label }), fill, el("span", { class: near ? "near" : null, text: `${w.used}%` })];
   };
-  const row = (m) => ({ label: nameOf(m), detail: detailOf(m), icon: assistantOf(m) ? "people" : "chip", checked: m === now, action: () => handOver(m) });
-  const [mine, theirs] = [app.state.models.filter((m) => assistantOf(m) === null), app.state.assistants ?? []];
-  const talking = app.chat?.messages.some((m) => m.role === "assistant");
-  menu(anchor, [mine.length > 0 && { heading: talking ? "Hand this chat over to" : "Your models" }, ...mine.map(row),
-    ...theirs.flatMap((a) => [{ heading: a.label, extra: limitBars(a.id) }, ...app.state.models.filter((m) => m.profile === a.profile).map(row)]),
-    ...(REMOTE ? [] : [{ line: true }, { label: theirs.length > 0 ? "Assistants…" : `Connect ${assistantNames()}…`, icon: "people", action: () => go("settings", "assistants") }, { label: "More models…", icon: "sliders", action: () => go("settings", "models") }])], { right: true });
+  return el("div", { class: "mp-quota", title: `Used of your ${group.assistant.label} plan` }, [
+    ...(five ? bar("5 hours", five) : []),
+    ...(five && seven ? [el("span", { class: "mp-qgap" })] : []),
+    ...(seven ? bar("7 days", seven) : []),
+  ]);
+}
+
+/** Compact label for a model row inside its provider tab. */
+function rowLabel(m, group) {
+  if (group.assistant === null) return shortName(m.model);
+  if (m.model === "default") return "Plan default";
+  return group.assistant.models.find((x) => x.id === m.model)?.label ?? m.model;
+}
+
+/** Quiet right-hand hint for a model row (no raw alias clutter). */
+function rowNote(m, group, localProfiles) {
+  if (m.error) return group.assistant ? "not installed" : "not running";
+  if (group.assistant && m.model === "default") return "Your plan decides";
+  if (!group.assistant && localProfiles > 1) return m.profile;
+  return null;
+}
+
+export function pickModel(anchor = $("model")) {
+  const existing = document.querySelector(".model-pop");
+  if (existing) {
+    existing.shut?.();
+    if (existing.anchor === anchor) return;
+  }
+  document.querySelector(".menu")?.shut?.();
+
+  const mine = app.state.models.filter((m) => assistantOf(m) === null);
+  const theirs = app.state.assistants ?? [];
+  const localProfiles = new Set(mine.map((m) => m.profile)).size;
+  const groups = [
+    ...(mine.length > 0 ? [{ id: "local", name: "Local", assistant: null, models: mine }] : []),
+    ...theirs.map((a) => ({ id: a.profile, name: a.label, assistant: a, models: app.state.models.filter((m) => m.profile === a.profile) })).filter((g) => g.models.length > 0),
+  ];
+  if (groups.length === 0) return;
+
+  const groupOf = (m) => groups.find((g) => (g.assistant === null ? assistantOf(m) === null : g.id === m?.profile)) ?? groups[0];
+  let activeModel = model() ?? groups[0].models[0];
+  let tabId = groupOf(activeModel).id;
+  let hoverLevel = null;
+
+  const box = el("div", { class: "model-pop", role: "dialog", "aria-label": "Model and thinking" });
+  box.addEventListener("pointermove", (ev) => {
+    if (ev.pointerType === "mouse" && box.contains(document.activeElement)) document.activeElement.blur();
+  });
+
+  const place = () => {
+    const at = anchor.getBoundingClientRect();
+    box.style.left = `${Math.max(8, Math.min(at.right - box.offsetWidth, innerWidth - box.offsetWidth - 8))}px`;
+    box.style.top = `${at.bottom + box.offsetHeight + 8 > innerHeight ? Math.max(8, at.top - box.offsetHeight - 6) : at.bottom + 6}px`;
+  };
+
+  const close = () => {
+    box.remove();
+    anchor.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", onKey, true);
+  };
+  Object.assign(box, { anchor, shut: close });
+  anchor.setAttribute("aria-expanded", "true");
+
+  const outside = (ev) => { if (!box.contains(ev.target) && !anchor.contains(ev.target)) close(); };
+  const onKey = (ev) => {
+    if (ev.key === "Escape") {
+      ev.stopPropagation();
+      close();
+      anchor.focus();
+    }
+  };
+
+  const render = () => {
+    const group = groups.find((g) => g.id === tabId) ?? groups[0];
+    const activeGroup = groupOf(activeModel);
+    const levels = activeModel?.thinkingLevels ?? [];
+    const curLevel = thinkingOf(activeModel);
+    const curIdx = curLevel ? THINKING_ORDER.indexOf(curLevel) : -1;
+    const hovIdx = hoverLevel ? THINKING_ORDER.indexOf(hoverLevel) : -1;
+
+    const head = groups.length > 1
+      ? el("div", { class: "mp-tabs", role: "radiogroup", "aria-label": "Provider" }, groups.map((g) => {
+          const five = g.assistant ? limitsOf(g.assistant.id)?.windows?.find((w) => w.minutes === 300)?.used : null;
+          const near = typeof five === "number" && five >= 70;
+          return el("button", {
+            type: "button",
+            role: "radio",
+            class: "mp-tab",
+            "aria-checked": String(g.id === group.id),
+            title: near ? `${five}% of the 5-hour limit is used` : "",
+            onclick: () => { tabId = g.id; render(); place(); },
+          },
+            g.name,
+            near && el("i", { class: "mp-low", "aria-hidden": "true" }),
+            activeGroup.id === g.id && group.id !== g.id && el("i", { class: "mp-mark", "aria-hidden": "true" }),
+          );
+        }))
+      : el("div", { class: "mp-head", text: group.name });
+
+    const rows = el("div", { class: "mp-rows", role: "radiogroup", "aria-label": "Model" }, group.models.map((m) => {
+      const selected = m.profile === activeModel?.profile && m.model === activeModel?.model;
+      const note = rowNote(m, group, localProfiles);
+      return el("button", {
+        type: "button",
+        role: "radio",
+        class: `mp-row${m.error ? " off" : ""}`,
+        "aria-checked": String(selected),
+        onclick: async () => {
+          activeModel = m;
+          hoverLevel = null;
+          render();
+          await handOver(m);
+          activeModel = model() ?? m;
+          render();
+        },
+      },
+        el("span", { class: "path mp-nm", text: rowLabel(m, group) }),
+        note && el("small", { text: note }),
+      );
+    }));
+
+    const quota = quotaStrip(group);
+    const under = quota ? el("div", { class: "mp-under" }, quota) : null;
+
+    const cueText = levels.length === 0
+      ? "No thinking control for this model"
+      : THINKING_SAY[hoverLevel ?? curLevel] ?? "";
+    const cueEl = el("span", { class: "path mp-cue", text: cueText });
+    const cellsWrap = el("div", { class: "mp-cells", role: "radiogroup", "aria-label": "Thinking" });
+
+    const paintCells = () => {
+      const hIdx = hoverLevel ? THINKING_ORDER.indexOf(hoverLevel) : -1;
+      cueEl.textContent = levels.length === 0
+        ? "No thinking control for this model"
+        : THINKING_SAY[hoverLevel ?? curLevel] ?? "";
+      for (const btn of cellsWrap.children) {
+        const idx = Number(btn.dataset.idx);
+        const ok = !btn.disabled;
+        btn.classList.toggle("lit", ok && curIdx >= 0 && idx <= curIdx);
+        btn.classList.toggle("maybe", ok && hIdx >= 0 && idx > curIdx && idx <= hIdx);
+      }
+    };
+
+    for (let i = 0; i < THINKING_ORDER.length; i += 1) {
+      const lv = THINKING_ORDER[i];
+      const allowed = levels.includes(lv);
+      const cell = el("button", {
+        type: "button",
+        role: "radio",
+        class: `mp-cell${allowed && curIdx >= 0 && i <= curIdx ? " lit" : ""}${allowed && hovIdx >= 0 && i > curIdx && i <= hovIdx ? " maybe" : ""}`,
+        "aria-checked": String(curLevel === lv),
+        "aria-label": THINKING_LABEL[lv],
+        "data-lv": lv,
+        "data-idx": String(i),
+        disabled: !allowed,
+        title: allowed ? THINKING_SAY[lv] : `${nameOf(activeModel)} has no ${THINKING_LABEL[lv]}`,
+        onpointerenter: () => { if (allowed) { hoverLevel = lv; paintCells(); } },
+        onpointerleave: () => { if (hoverLevel !== null) { hoverLevel = null; paintCells(); } },
+        onclick: async () => {
+          if (!allowed) return;
+          hoverLevel = null;
+          await handOver(activeModel, lv);
+          activeModel = model() ?? activeModel;
+          render();
+        },
+      }, el("i", { "aria-hidden": "true" }), el("span", { text: THINKING_LABEL[lv] }));
+      cellsWrap.append(cell);
+    }
+
+    const thinkTitle = activeGroup.id === group.id ? "Thinking" : `Thinking · ${nameOf(activeModel)}`;
+    const foot = el("div", { class: "mp-foot" },
+      el("div", { class: "mp-say" }, el("b", { text: thinkTitle }), cueEl),
+      cellsWrap,
+    );
+
+    const links = REMOTE ? null : el("div", { class: "mp-links" },
+      el("button", { type: "button", class: "mp-link", onclick: () => { close(); go("settings", "assistants"); } }, icon("people"), theirs.length > 0 ? "Assistants…" : `Connect ${assistantNames()}…`),
+      el("button", { type: "button", class: "mp-link", onclick: () => { close(); go("settings", "models"); } }, icon("sliders"), "More models…"),
+    );
+
+    box.replaceChildren(head, el("div", { class: "mp-body" }, rows, under), foot, ...(links ? [links] : []));
+  };
+
+  render();
+  document.body.append(box);
+  place();
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("keydown", onKey, true);
+  (box.querySelector('.mp-row[aria-checked="true"]') ?? box.querySelector(".mp-row"))?.focus({ focusVisible: false });
 }
 
 export async function send() {

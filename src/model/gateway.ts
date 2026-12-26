@@ -79,7 +79,7 @@ export class AnyStream {
     const id = TOOL_URL.exec(request.profile.baseUrl)?.[1];
     if (id === undefined) return this.#stream.call(request);
     let usage = null as TokenUse | null;
-    await this.#assistants.ask({ id, model: request.model === "auto" ? "default" : request.model, prompt: promptOf(request.messages), timeoutSec: request.profile.timeoutSec, signal: request.signal, ...request.assistant,
+    await this.#assistants.ask({ id, model: request.model === "auto" ? "default" : request.model, thinking: request.thinking?.level ?? null, prompt: promptOf(request.messages), timeoutSec: request.profile.timeoutSec, signal: request.signal, ...request.assistant,
       onText: (text) => request.onPiece({ kind: "text", text }), onThinking: (text) => request.onPiece({ kind: "thinking", text }), onUsage: (u) => { usage = u; } });
     return { finish: request.signal?.aborted ? "stopped" : "stop", calls: [], ...(usage === null ? {} : { usage }) };
   }
