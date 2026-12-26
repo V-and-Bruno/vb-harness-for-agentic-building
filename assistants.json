@@ -154,6 +154,7 @@
     "env": ["OPENCODE_CONFIG_DIR"],
     "contextTokens": 128000,
     "models": [{ "id": "default", "label": "The tool's own choice" }],
+    "listModels": { "argv": ["models"] },
     "ask": {
       "argv": ["run", "--format", "json", "--agent", "vb-reader"],
       "model": ["--model", "{model}"],
