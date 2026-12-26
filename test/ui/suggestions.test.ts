@@ -6,12 +6,12 @@ import { parseConfig } from "../../src/config.ts";
 import { placeOf } from "../../src/model/place.ts";
 import type { Json } from "../../src/parse.ts";
 import { Suggestions, continuation } from "../../src/ui/suggestions.ts";
-import { type ChatBody, type FakeLlm, ok, withLlm } from "../support/fake-llm.ts";
+import { isChatStream, type ChatBody, type FakeLlm, ok, withLlm } from "../support/fake-llm.ts";
 import { parallelTest as test, withDir } from "../support/helpers.ts";
 import { type Ui, rawConfig, streamed, withUi } from "../support/ui.ts";
 
 const withRoom = (reply: (b: ChatBody) => string, top: Json, body: (ui: Ui & { llm: FakeLlm; guesses: () => ChatBody[] }) => Promise<void>) => () => withDir((tmp) =>
-  withLlm({ models: [{ id: "test-model" }], chat: (b) => (b["stream"] ? streamed([{ content: reply(b) }]) : ok("OK")) }, (llm) =>
+  withLlm({ models: [{ id: "test-model" }], chat: (b) => (isChatStream(b) ? streamed([{ content: reply(b) }]) : ok("OK")) }, (llm) =>
     withUi(tmp, { config: rawConfig(llm.baseUrl, {}, top) }, (ui) => body({ ...ui, llm, guesses: () => llm.chats.filter((b) => /predict the message/.test(JSON.stringify(b.messages[0]))) }))));
 
 test("suggestions are off until the user turns them on", withRoom(() => "Build a website for my bakery", {}, async ({ get, post, guesses }) => {

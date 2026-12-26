@@ -118,7 +118,7 @@ export class Sink {
 /** Capabilities a test client starts with. */
 export const CAPS: Capabilities = {
   modelId: "test-model", contextTokens: 16_384, contextSource: "models", structuredOutput: "json_schema", toolCalls: "native",
-  thinkingControl: "chat_template_kwargs", reasoning: "separate", promptTps: null, genTps: null, continuation: "none", images: "none",
+  thinkingControl: "chat_template_kwargs", reasoning: "separate", promptTps: null, genTps: null, continuation: "none", images: "none", streamUsage: "none",
 };
 
 /** A config with one "default" profile behind every role. */

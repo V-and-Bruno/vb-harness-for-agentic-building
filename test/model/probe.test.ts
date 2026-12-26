@@ -174,3 +174,11 @@ test("describe in plain words", () => {
   assert.equal(describeCapabilities({ ...CAPS, continuation: "prefill", images: "native" }),
     "16K context, JSON mode: yes, tools: yes, thinking can be turned off, long replies can be continued, can see images");
 });
+
+test("token counts of a stream: only where the server sends them and does not refuse the question", async () => {
+  const counted = 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":1}}\n\ndata: [DONE]\n\n';
+  const says = (reply: Reply): Promise<Capabilities> => withDir((dir) => withLlm({ chat: (b) => (b["stream_options"] ? reply : ok("OK")) }, (llm) => probe(dir, llm.baseUrl)));
+  assert.equal((await says([200, counted])).streamUsage, "native");
+  assert.equal((await says([200, 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n'])).streamUsage, "none");
+  assert.equal((await says(error(400, "unknown field stream_options"))).streamUsage, "none");
+});

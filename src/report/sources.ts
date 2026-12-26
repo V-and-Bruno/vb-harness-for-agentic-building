@@ -12,7 +12,7 @@ import type { RunStore } from "../state/run-store.ts";
 
 export interface PlannedTask { id: string; title: string; dependsOn: string[] }
 export interface TaskStatus { state: string; reason: string | null; commit: string | null; fixRounds: number }
-export interface ModelCall { role: string; profile: string; model: string | null; tokensIn: number; tokensOut: number; thinking: number | null; ms: number }
+export interface ModelCall { role: string; profile: string; model: string | null; tokensIn: number; tokensOut: number; cached: number; thinking: number | null; ms: number }
 export interface IntegrationResult { gate: string; verdict: string; status: string; reason: string | null }
 export interface BlockedTask { reason: string | null; gates: Partial<GateResult>[]; patch: boolean }
 
@@ -90,7 +90,7 @@ export function allReviews(data: RunFiles): [string, ReviewRecord][] {
 function toCall(r: Json | null): ModelCall[] {
   if (r === null) return [];
   const usage = isObject(r["usage"]) ? r["usage"] : {};
-  return [{ role: text(r["role"]), profile: text(r["profile"]), model: text(r["model"]) || null, tokensIn: number(usage["in"]), tokensOut: number(usage["out"]),
+  return [{ role: text(r["role"]), profile: text(r["profile"]), model: text(r["model"]) || null, tokensIn: number(usage["in"]), tokensOut: number(usage["out"]), cached: number(usage["cached"]),
     thinking: typeof usage["thinking"] === "number" ? usage["thinking"] : null, ms: number(r["ms"]) }];
 }
 

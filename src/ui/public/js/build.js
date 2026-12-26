@@ -9,6 +9,7 @@ import { lookAtProject, loadDraft } from "./composer.js";
 import { earned, isOn, loadProgress, nextKey, nextStep, POINTS, recordNow, sentence } from "./progress.js";
 import { applyFix, preview } from "./projects.js";
 import { publishSite } from "./publish.js";
+import { reuseLane, reuseNote } from "./reuse.js";
 import { share, stamp } from "./stamp.js";
 
 // A build in the chat: what is happening in plain words, the parts, what the user can do next. How it works inside stays
@@ -39,7 +40,7 @@ export function buildCard(runId, project, request) {
   if (card === undefined) {
     const part = (cls) => el("div", { class: cls });
     card = { runId, project, request, run: {}, events: [], seq: 0, source: null, lost: false, demo: project === DEMO, rows: {},
-      parts: { head: part("head row"), progress: el("div", { class: "progress" }, el("i")), tasks: part("tasks"), page: part("page"), ask: part("ask"), results: part("results"), next: part("next"), earned: part("earned"), then: part("then"), stamp: part("stamped"), more: el("details", { class: "more" }, el("summary", {}, icon("right"), "Details"), part("inside")) } };
+      parts: { head: part("head row"), progress: el("div", { class: "progress" }, el("i")), tasks: part("tasks"), page: part("page"), ask: part("ask"), results: part("results"), next: part("next"), reuse: part("reused"), earned: part("earned"), then: part("then"), stamp: part("stamped"), more: el("details", { class: "more" }, el("summary", {}, icon("right"), "Details"), part("inside")) } };
     card.node = el("section", { class: "build", "aria-label": "Build" }, Object.values(card.parts));
     card.node.addEventListener("pointerdown", () => land(card)); // a click ends the show
     cards.set(runId, card);
@@ -150,10 +151,13 @@ function suggestNext() {
 // What the events say about each part, and about what the model wrote.
 function read(card) {
   const tasks = new Map();
-  const out = { tasks, stage: null, kept: 0, caught: [], tokens: 0, steps: [] };
+  const out = { tasks, stage: null, kept: 0, caught: [], tokens: 0, use: { in: 0, cached: 0, savedMs: 0 }, steps: [] };
   for (const e of card.events) {
     out.stage = e.stage;
     out.tokens += (e.tokens?.in ?? 0) + (e.tokens?.out ?? 0);
+    out.use.in += e.tokens?.in ?? 0;
+    out.use.cached += e.tokens?.cached ?? 0;
+    out.use.savedMs += e.tokens?.savedMs ?? 0;
     if (e.stage !== "intake" && e.kind === "accepted") out.kept += 1;
     if (e.stage !== "intake" && e.kind === "rejected") out.caught.push(e);
     if (TOOL.test(e.subject ?? "")) out.steps.push(e);
@@ -218,6 +222,7 @@ function draw(card) {
   card.node.classList.toggle("landing", passed && card.fresh === true);
   redraw(parts.page, [passed && run.page === true && !REMOTE], () => passed && run.page && !REMOTE && el("button", { type: "button", class: "reveal", title: "Preview the page", onclick: () => preview({ run: card.runId }) }, still(card.runId)));
   const clean = [...facts.tasks.values()].filter((t) => t.state === "done" && !t.fixed).length;
+  redraw(parts.reuse, [over, facts.use], () => over && reuseLane(facts.use));
   redraw(parts.earned, [over, card.demo, isOn(), done, clean, passed, card.counted], () => over && !card.demo ? earned({ done, first: clean, complete: passed }) : null);
   redraw(parts.then, [passed && card.counted, card === latest() && nextKey(), card.record], () => passed && card.counted && !card.demo && [sentence({ done, clean, record: card.record }) && el("p", { text: sentence({ done, clean, record: card.record }) }), card === latest() && nextStep(suggestNext)]);
   if (passed && card.fresh && !card.seen) bringUp(card);
@@ -332,7 +337,7 @@ function details(card, facts) {
   const reasons = Map.groupBy(facts.caught, (e) => e.reasonText ?? e.reason ?? "refused");
   return [
     card.run.error && el("p", { text: card.run.error }),
-    el("p", { class: "faint", text: [`${facts.kept} answers of the model were used, ${facts.caught.length} were caught by the checks`, facts.tokens > 0 ? `${facts.tokens.toLocaleString()} tokens` : "", card.run.branch].filter(Boolean).join(" · ") }),
+    el("p", { class: "faint", text: [`${facts.kept} answers of the model were used, ${facts.caught.length} were caught by the checks`, facts.tokens > 0 ? `${facts.tokens.toLocaleString()} tokens` : "", reuseNote(facts.use), card.run.branch].filter(Boolean).join(" · ") }),
     ...[...reasons].sort((a, b) => b[1].length - a[1].length).map(([text, items]) => el("details", {}, el("summary", {}, icon("right"), `${text} (${items.length})`),
       items.slice(-20).map((e) => el("pre", { text: [e.task, e.subject, e.detail].filter(Boolean).join(" · ") })))),
     facts.steps.length > 0 && el("details", {}, el("summary", {}, icon("right"), `What the agent did (${facts.steps.length})`),

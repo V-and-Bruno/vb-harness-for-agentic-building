@@ -27,6 +27,8 @@ export interface Capabilities {
   genTps: number | null;
   continuation: Continuation;
   images: "native" | "none";
+  /** whether the server counts the tokens of a streamed reply when asked to */
+  streamUsage: "native" | "none";
 }
 type Field = "contextTokens" | "structuredOutput" | "toolCalls" | "thinkingControl" | "continuation";
 
@@ -174,6 +176,7 @@ export class Probe {
       toolCalls: await wanted("toolCalls", "none" as const, () => toolsOf(chat)),
       continuation: await wanted("continuation", "none" as const, () => continuationOf(chat)),
       images: await imagesOf(chat),
+      streamUsage: await streamUsageOf(chat),
     };
     if (!chat.answered) throw new ModelUnavailableError(`all chat probes to ${profile.baseUrl} failed (server unreachable)`);
     return { result, skipped };
@@ -326,6 +329,13 @@ async function imagesOf(chat: ProbeChat): Promise<Capabilities["images"]> {
   return "native";
 }
 
+// Whether a streamed reply ends with the server's token counts when they are asked for. A strict server refuses the field.
+async function streamUsageOf(chat: ProbeChat): Promise<Capabilities["streamUsage"]> {
+  const res = await chat.send("Say OK", { stream: true, stream_options: { include_usage: true } }, 16);
+  const events = res !== null && isOk(res) ? res.body.split("\n").flatMap((line) => (line.startsWith("data:") ? [tryJson(line.slice(5).trim())] : [])) : [];
+  return events.some((e) => isObject(e) && isObject(e["usage"]) && isCount(e["usage"]["prompt_tokens"])) ? "native" : "none";
+}
+
 function messageOf(res: HttpResponse | null): Json | null {
   return res !== null && isOk(res) ? firstMessage(res.json) : null;
 }
@@ -370,6 +380,7 @@ function readCache(file: string): { result: Capabilities; skipped: Field[] } | n
         // A cache written before one of these fields existed fails here and is probed again.
         continuation: one("continuation", ["prefill", "continue_final_message", "none"]),
         images: one("images", ["native", "none"]),
+        streamUsage: one("streamUsage", ["native", "none"]),
       },
     };
   } catch (error) {

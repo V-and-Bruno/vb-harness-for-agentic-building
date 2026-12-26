@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { profileFor } from "../../src/config.ts";
 import { ModelUnavailableError } from "../../src/errors.ts";
 import { Http } from "../../src/model/http.ts";
+import { withLlm } from "../support/fake-llm.ts";
 import { InlineThinking, type Piece, Stream, type StreamResult } from "../../src/model/stream.ts";
 import * as wire from "../../src/model/wire.ts";
 import { testConfig } from "../support/helpers.ts";
@@ -173,3 +174,20 @@ test("wire: tool history as text keeps ids, names and parts", () => {
     { role: "user", content: "go on" },
   ]);
 });
+
+test("stream: token counts are read from an event without a choice, or from timings, and never made up", async () => {
+  const counts = { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 80 } };
+  const { result, pieces } = await stream([HEAD, delta({ content: "hi" }, "stop"), sse({ choices: [], usage: counts }), sse("[DONE]")]);
+  assert.deepEqual([result.finish, result.usage, pieces.length], ["stop", { in: 100, out: 7, cached: 80 }, 1]);
+  const timed = await stream([HEAD, delta({ content: "hi" }), sse({ choices: [{ delta: {}, finish_reason: "stop" }], timings: { cache_n: 90, prompt_n: 10, predicted_n: 3 } })]);
+  assert.deepEqual(timed.result.usage, { in: 100, out: 3, cached: 90 });
+  assert.equal("usage" in (await stream([HEAD, delta({ content: "hi" }, "stop"), sse({ choices: [], usage: null })])).result, false);
+});
+
+test("stream: a server is asked to count only when it is known to do that", () => withLlm({ chat: () => [200, sse("[DONE]")] }, async (llm) => {
+  const call = (countTokens?: boolean): Promise<StreamResult> => new Stream({}).call({ profile: profile(llm.baseUrl), model: "m", messages: [], maxTokens: 5, onPiece: () => {}, ...(countTokens === undefined ? {} : { countTokens }) });
+  await call();
+  await call(false);
+  await call(true);
+  assert.deepEqual(llm.chats.map((b) => b["stream_options"]), [undefined, undefined, { include_usage: true }]);
+}));

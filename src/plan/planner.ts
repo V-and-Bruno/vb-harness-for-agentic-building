@@ -7,6 +7,7 @@ import { ModelOutputError } from "../errors.ts";
 import type { Stack } from "../gates/gate.ts";
 import type { Client } from "../model/client.ts";
 import { BYTES_PER_TOKEN, estimate } from "../model/tokens.ts";
+import { tokensOf } from "../model/usage.ts";
 import type { Json } from "../parse.ts";
 import { renderPrompt } from "../prompts.ts";
 import { RepoMap } from "../repo/map.ts";
@@ -113,7 +114,7 @@ export class Planner {
     try {
       const c = await this.#client.complete("planner", { system, user }, { label: `plan${rounds}`, parser: (raw) => parsePlan(raw), schema: PLAN_SCHEMA });
       this.#events.emit("plan", "accepted", { subject: `${c.value.tasks.length} tasks`, attempt: rounds + 1, model: c.model, profile: c.profile,
-        tokens: { in: c.usage.in, out: c.usage.out }, ms: c.ms });
+        tokens: tokensOf(c.usage), ms: c.ms });
       return c.value;
     } catch (error) {
       if (error instanceof ModelOutputError) this.#events.emit("plan", "rejected", { reason: error.reason, detail: clip(error.message, 300), attempt: rounds + 1 });

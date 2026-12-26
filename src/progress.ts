@@ -38,6 +38,10 @@ export interface RunFacts {
   /** what was asked for, and the project's name; older entries have neither */
   title?: string;
   project?: string;
+  /** tokens the model had in memory and did not read again; absent when none, or not reported */
+  reused?: number;
+  /** about how long reading those would have taken */
+  savedMs?: number;
 }
 /** A finished build, for the user's collection. */
 export interface Keepsake { id: string; title: string; project: string; at: string; /** each piece: passed at the first try */ pieces: boolean[]; caught: number }
@@ -46,7 +50,7 @@ export interface Rule { from: string; goal: number; rest: number[] }
 /** What was done from a Monday to its Sunday. */
 export interface Week { from: string; pieces: number; first: number; builds: number; days: number; best: { day: string; pieces: number } | null }
 
-export interface Activity { chats?: number; helpers?: number; tasks?: number; models?: number; projects?: number; messages?: number; longestChat?: number }
+export interface Activity { chats?: number; helpers?: number; tasks?: number; models?: number; projects?: number; messages?: number; longestChat?: number; /** tokens reused in chats, and the time that saved */ reused?: number; savedMs?: number }
 export interface Progress {
   points: number;
   level: number;
@@ -72,6 +76,10 @@ export interface Progress {
   restToday: boolean;
   /** today has more pieces than any other day, of all time or of this month */
   record: "ever" | "month" | null;
+  /** tokens reused from memory in builds and chats, as the servers counted them */
+  reused: number;
+  /** about how long reading those would have taken, where the speed is known */
+  savedMs: number;
   thisWeek: Week;
   lastWeek: Week;
 }
@@ -85,9 +93,11 @@ const dayNumber = (day: string): number => Math.round(Date.parse(`${day}T00:00:0
 /** @returns what a build's log says it achieved */
 export function factsOf(store: RunStore): RunFacts {
   const [parts, fixed, done]: [RunFacts["parts"], Set<string>, Set<string>] = [[], new Set(), new Set()];
-  let caught = 0;
+  let [caught, reused, savedMs] = [0, 0, 0];
   for (const e of readEvents(store.eventsPath)) {
     if (e.kind === "rejected" && e.stage !== "intake") caught += 1;
+    reused += e.tokens?.cached ?? 0;
+    savedMs += e.tokens?.savedMs ?? 0;
     if (!e.task) continue;
     if (e.stage === "task.fix") fixed.add(e.task);
     if (e.subject === "task" && e.kind === "done" && !done.has(e.task)) {
@@ -95,7 +105,7 @@ export function factsOf(store: RunStore): RunFacts {
       parts.push({ at: e.at, first: !fixed.has(e.task) });
     }
   }
-  return { parts, complete: parts.length > 0 && store.readRun()["status"] === "done" && done.size === plannedParts(store), caught, ...aboutRun(store) };
+  return { parts, complete: parts.length > 0 && store.readRun()["status"] === "done" && done.size === plannedParts(store), caught, ...aboutRun(store), ...(reused > 0 ? { reused } : {}), ...(savedMs > 0 ? { savedMs } : {}) };
 }
 
 function aboutRun(store: RunStore): { title?: string; project?: string } {
@@ -159,6 +169,7 @@ export function count(runs: readonly RunFacts[], goal: number, now: Date = new D
   const beats = (days: typeof before): boolean => doneToday > 0 && days.length >= DAYS_TO_COMPARE && days.every(([, n]) => n < doneToday);
   return { mend: streaks.mend === 0 || doneToday >= goal ? null : { days: streaks.mend, need: goal - doneToday }, restToday: rest.includes(weekdayOf(day0)),
     record: beats(before) ? "ever" : beats(before.filter(([d]) => d.slice(0, 7) === today.slice(0, 7))) ? "month" : null,
+    reused: runs.reduce((n, r) => n + (r.reused ?? 0), activity.reused ?? 0), savedMs: runs.reduce((n, r) => n + (r.savedMs ?? 0), activity.savedMs ?? 0),
     thisWeek: weekFrom(weekOf(day0), runs, parts, perDay), lastWeek: weekFrom(weekOf(day0) - 1, runs, parts, perDay), points, level, into, need: level * LEVEL_STEP, today: perDay.get(today) ?? 0, goal, streak: streaks.now, streakToday: perDay.has(today), row, bestRow, parts: parts.length, builds, caught, days,
     milestones: milestones({
       chats, messages: activity.messages ?? 0, longestChat: activity.longestChat ?? 0, projects, parts: parts.length, firstTries: parts.filter((p) => p.first).length, bestRow, builds,
@@ -274,7 +285,7 @@ export class ProgressBook {
   }
 }
 
-const ACTIVITY_KEYS = ["chats", "helpers", "tasks", "models", "projects", "messages", "longestChat"] as const;
+const ACTIVITY_KEYS = ["chats", "helpers", "tasks", "models", "projects", "messages", "longestChat", "reused", "savedMs"] as const;
 
 function readBook(file: string): { runs: Record<string, RunFacts>; rules: Rule[]; best: Activity } {
   try {
@@ -298,6 +309,6 @@ function isRule(value: unknown): value is Rule {
 }
 
 function isFacts(value: unknown): value is RunFacts {
-  return isObject(value) && [value["title"], value["project"]].every((t) => t === undefined || typeof t === "string") && typeof value["complete"] === "boolean" && Number.isInteger(value["caught"]) && Array.isArray(value["parts"]) &&
+  return isObject(value) && [value["title"], value["project"]].every((t) => t === undefined || typeof t === "string") && [value["reused"], value["savedMs"]].every((n) => n === undefined || Number.isInteger(n)) && typeof value["complete"] === "boolean" && Number.isInteger(value["caught"]) && Array.isArray(value["parts"]) &&
     value["parts"].every((p: unknown) => isObject(p) && typeof (p as Json)["at"] === "string" && !Number.isNaN(Date.parse(String((p as Json)["at"]))) && typeof (p as Json)["first"] === "boolean");
 }

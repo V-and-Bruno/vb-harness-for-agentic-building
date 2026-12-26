@@ -8,6 +8,7 @@ import type { HttpLike, HttpResponse, RequestOptions } from "./http.ts";
 import type { Capabilities } from "./probe.ts";
 import type { Profile } from "./profiles.ts";
 import type { Stream, StreamRequest, StreamResult } from "./stream.ts";
+import type { TokenUse } from "./usage.ts";
 import type { ChatMessage } from "./wire.ts";
 
 const PATH = /^(tool:[a-z][a-z0-9-]*)\/(models|chat\/completions)$/;
@@ -39,9 +40,10 @@ export class Gateway implements HttpLike {
     if (base === undefined) return this.#http.post(url, payload, options);
     const body = isObject(payload) ? payload : {};
     try {
-      const text = await this.#assistants.ask({ id: TOOL_URL.exec(base)?.[1] ?? "", model: String(body["model"] ?? "default"), prompt: promptOf(messagesOf(body)), timeoutSec: options.timeoutSec ?? 900, signal: options.signal });
+      let usage = null as TokenUse | null;
+      const text = await this.#assistants.ask({ onUsage: (u) => { usage = u; }, id: TOOL_URL.exec(base)?.[1] ?? "", model: String(body["model"] ?? "default"), prompt: promptOf(messagesOf(body)), timeoutSec: options.timeoutSec ?? 900, signal: options.signal });
       options.signal?.throwIfAborted();
-      return reply(200, { choices: [{ message: { role: "assistant", content: text }, finish_reason: "stop" }] });
+      return reply(200, { choices: [{ message: { role: "assistant", content: text }, finish_reason: "stop" }], ...usageJson(usage) });
     } catch (error) {
       // Not a 429 or 503: those are asked again at once, and a tool at its limit would only say no again.
       if (error instanceof ModelUnavailableError) return reply(502, { error: { message: messageOf(error) } });
@@ -55,7 +57,7 @@ export class Gateway implements HttpLike {
     if (id === undefined) return null;
     const { contextTokens } = this.#assistants.get(id);
     return { modelId: profile.model === "auto" ? "default" : profile.model, contextTokens: profile.contextTokens === "probe" ? contextTokens : profile.contextTokens, contextSource: "profile", structuredOutput: "prompt",
-      toolCalls: "none", thinkingControl: "none", reasoning: "none", promptTps: null, genTps: null, continuation: "none", images: "none" };
+      toolCalls: "none", thinkingControl: "none", reasoning: "none", promptTps: null, genTps: null, continuation: "none", images: "none", streamUsage: "none" };
   }
 }
 
@@ -76,9 +78,10 @@ export class AnyStream {
   async call(request: StreamRequest & { assistant?: AssistantExtras }): Promise<StreamResult> {
     const id = TOOL_URL.exec(request.profile.baseUrl)?.[1];
     if (id === undefined) return this.#stream.call(request);
+    let usage = null as TokenUse | null;
     await this.#assistants.ask({ id, model: request.model === "auto" ? "default" : request.model, prompt: promptOf(request.messages), timeoutSec: request.profile.timeoutSec, signal: request.signal, ...request.assistant,
-      onText: (text) => request.onPiece({ kind: "text", text }), onThinking: (text) => request.onPiece({ kind: "thinking", text }) });
-    return { finish: request.signal?.aborted ? "stopped" : "stop", calls: [] };
+      onText: (text) => request.onPiece({ kind: "text", text }), onThinking: (text) => request.onPiece({ kind: "thinking", text }), onUsage: (u) => { usage = u; } });
+    return { finish: request.signal?.aborted ? "stopped" : "stop", calls: [], ...(usage === null ? {} : { usage }) };
   }
 }
 
@@ -96,6 +99,9 @@ function textOf(m: ChatMessage): string {
   if (typeof m.content === "string") return m.content;
   return Array.isArray(m.content) ? m.content.filter(isObject).map((p) => (typeof p["text"] === "string" ? p["text"] : "")).filter((t) => t !== "").join("\n\n") : "";
 }
+
+// In the words a server uses; nothing when the tool did not count.
+const usageJson = (u: TokenUse | null): Json => (u === null ? {} : { usage: { prompt_tokens: u.in, completion_tokens: u.out, prompt_tokens_details: { cached_tokens: u.cached } } });
 
 const messagesOf = (body: Json): ChatMessage[] => (Array.isArray(body["messages"]) ? (body["messages"] as ChatMessage[]) : []);
 

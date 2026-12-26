@@ -37,13 +37,14 @@ else if (mode === "serve") {
   if (last.includes("ASK") && !prompt.includes("Answer of")) for (const t of ["Let me check. <as", 'k model="other">What is 2+2?</a', "sk>"]) say({ type: "text", t });
   else for (const t of ["You said: ", last, " ünï"]) say({ type: "text", t });
   say({ type: "limits", five: 0.42, at: 1900000000 });
+  if (last.includes("COUNT")) for (const reused of [30, 50]) say({ type: "count", fresh: 10, reused, wrote: 2 });
   say({ type: "end", bad: false });
 }
 `;
 
 const EVENTS = [
   { is: { type: "text" }, text: "t" }, { is: { type: "think" }, thinking: "t" }, { is: { type: "used" }, each: "list", eachIs: { kind: "tool" }, read: "name", target: ["path"] },
-  { is: { type: "limits" }, limits: [{ minutes: 300, used: "five", resets: "at", whole: 1 }] }, { is: { type: "end", bad: true }, error: "why" },
+  { is: { type: "limits" }, limits: [{ minutes: 300, used: "five", resets: "at", whole: 1 }] }, { is: { type: "end", bad: true }, error: "why" }, { is: { type: "count" }, usage: { in: ["fresh", "reused"], out: ["wrote"], cached: ["reused"] } },
 ];
 
 export interface FakeTools { file: string; asked(): { args: string[]; prompt: string; cwd: string; files: string[]; secret: string | null; key: string | null }[] }

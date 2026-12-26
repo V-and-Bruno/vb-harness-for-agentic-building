@@ -4,6 +4,7 @@
 import { ParseError } from "../errors.ts";
 import { formatLookup } from "../evidence/retrieve.ts";
 import { frameworkLine } from "../evidence/version.ts";
+import { tokensOf } from "../model/usage.ts";
 import { type Json, isObject } from "../parse.ts";
 import { renderPrompt } from "../prompts.ts";
 import type { DiffFile } from "../repo/diff.ts";
@@ -110,7 +111,7 @@ export class Verifier {
     emit(this.#ctx, "review.verify", "stage_started", { subject: batch.map((c) => c.id).join(",") });
     try {
       const { reply, tools } = await this.#investigate("verify", system, user, "verify_final", VERDICT_SCHEMA, (raw) => parseVerdicts(raw, batch.length));
-      emit(this.#ctx, "review.verify", "stage_finished", { detail: `${tools.calls} lookups`, tokens: { in: reply.usage.in, out: reply.usage.out }, ms: reply.ms });
+      emit(this.#ctx, "review.verify", "stage_finished", { detail: `${tools.calls} lookups`, tokens: tokensOf(reply.usage), ms: reply.ms });
       return { verdicts: reply.value, tools };
     } catch (error) {
       return { failed: `verification failed: ${replyFailure(error).message}`, retry: true };

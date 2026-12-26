@@ -7,7 +7,7 @@ import { ModelUnavailableError, ParseError } from "../../src/errors.ts";
 import type { Env } from "../../src/exec.ts";
 import { join } from "../../src/fsx.ts";
 import { Gateway, promptOf } from "../../src/model/gateway.ts";
-import { Assistants, INSTALL_PKG, readAssistants, toolOf } from "../../src/providers/assistants.ts";
+import { Assistants, INSTALL_PKG, readAssistants, toolOf, useOf } from "../../src/providers/assistants.ts";
 import { App } from "../../src/ui/app.ts";
 import { type FakeTools, fakeTools } from "../support/fake-tools.ts";
 import { parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
@@ -25,6 +25,28 @@ test("the real assistants.json is read, and says how to sign in to each tool", (
   }
   assert.deepEqual([toolOf("tool:one"), toolOf("http://127.0.0.1/v1"), toolOf("tool:../x")], ["one", null, null]);
 });
+
+test("each tool's own token counts are read, with what it reused as part of what it read", () => {
+  // What each tool prints at the end of an answer. Two count reused tokens inside the input, two apart from it.
+  const ends: Record<string, unknown> = {
+    claude: { type: "result", usage: { input_tokens: 5, cache_creation_input_tokens: 15, cache_read_input_tokens: 80, output_tokens: 7 } },
+    codex: { type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 80, output_tokens: 7 } },
+    gemini: { type: "result", status: "success", stats: { total_tokens: 107, input_tokens: 100, output_tokens: 7, cached: 80, input: 20 } },
+    opencode: { type: "step_finish", part: { tokens: { input: 5, output: 7, reasoning: 0, cache: { read: 80, write: 15 } } } },
+  };
+  for (const a of readAssistants().values()) {
+    const rule = a.events.find((e) => e.usage !== null)?.usage;
+    assert.ok(rule, a.id);
+    assert.deepEqual(useOf(ends[a.id], rule), { in: 100, out: 7, cached: 80 }, a.id);
+    assert.equal(useOf({ type: "result" }, rule), null, `${a.id}: no counts, no numbers`);
+  }
+});
+
+test("a tool's counts reach the model client in a server's words, added up over its steps", withTools(async (a) => {
+  const ask = async (content: string): Promise<unknown> => ((await new Gateway({} as never, a).post("tool:one/chat/completions", { model: "default", messages: [{ role: "user", content }] })).json as { usage?: unknown }).usage;
+  assert.deepEqual(await ask("COUNT"), { prompt_tokens: 100, completion_tokens: 4, prompt_tokens_details: { cached_tokens: 80 } });
+  assert.equal(await ask("hi"), undefined, "nothing is made up");
+}));
 
 test("what is installed and signed in, without the account's name", withTools(async (a) => {
   const states = await a.states();

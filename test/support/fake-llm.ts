@@ -88,6 +88,11 @@ export async function withLlm<T>(options: FakeOptions, body: (llm: FakeLlm) => P
   }
 }
 
+/** @returns whether it asks for a chat reply: the probe tries a stream once too */
+export function isChatStream(b: ChatBody): boolean {
+  return b["stream"] === true && textOf(b.messages[0]) !== "Say OK";
+}
+
 /** @returns the text of a message, for assertions */
 export function textOf(message: ChatMessage | undefined): string {
   return typeof message?.content === "string" ? message.content : JSON.stringify(message?.content);

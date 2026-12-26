@@ -71,7 +71,7 @@ test("when it is due, the model reads the page and writes in one chat, day after
   assert.deepEqual([r.unread, r.last, r.next, r.place], [true, { slot: "2026-12-07T09:00", missed: false }, "2026-12-08T09:00", "here"]);
   const first = await chat(r.chat);
   assert.deepEqual([first.title, first.reminder, roles(first), first.messages[0].content, first.messages[1].content], ["Daily goal", id, ["user", "assistant"], DAILY.text, "Goal: 7 orders."]);
-  assert.match(textOf(asked()[0]!.messages[0]), /Goal: 7 orders/);
+  assert.match(textOf(asked()[0]!.messages.at(-1)), /\n\nIt is \w+, \d+ .*Goal: 7 orders/s, "the time and the page come after the instructions");
   at(monday("09:01", 8));
   app.reminding.tick();
   [r] = await settled();
@@ -160,7 +160,10 @@ test("the user can answer in the chat; it stays with the page and the same model
   const sent = await post(`/api/chats/${r.chat}/send`, { text: "And now?", mode: "chat" });
   assert.equal(sent.status, 200, sent.body);
   await events(`/api/streams/${sent.json.stream}`);
-  assert.match(textOf(asked()[1]!.messages[0]), /9 orders/, "the page as it is now");
+  const [before, after] = asked();
+  assert.match(textOf(after!.messages.at(-1)), /9 orders/, "the page as it is now");
+  assert.deepEqual(after!.messages[0], before!.messages[0], "another time and another page leave the start of the prompt as it was");
+  assert.equal(JSON.stringify(after).split("The user's page as it is now").length, 2, "the page is there once");
   assert.equal((await chat(r.chat)).messages.length, 4);
   assert.equal((await post(`/api/chats/${r.chat}/send`, { text: "Build it", mode: "build" })).status, 400);
   assert.equal((await post(`/api/chats/${r.chat}/send`, { text: "Read", mode: "chat", reads: "shop" })).status, 400);

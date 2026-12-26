@@ -11,7 +11,7 @@ export interface RecordFields {
   profile?: string | null;
   model?: string | null;
   prompt_hash?: string | null;
-  usage?: { in: number; out: number; thinking: number } | null;
+  usage?: { in: number; out: number; thinking: number; cached?: number } | null;
   ms?: number | null;
   finish_reason?: string | null;
   outcome: string;

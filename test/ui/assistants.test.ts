@@ -120,7 +120,9 @@ test("skills and tool servers are turned on and used", withRoom({ profile: { too
   const { chat } = await say("/review this", LOCAL);
   assert.equal(chat.messages[0].skill, "review");
   assert.deepEqual(chat.messages.at(-1).read, [{ tool: "skill", target: "review", ok: true }]);
-  assert.match(systemOf(llm.chats.at(-1)!), /follow the skill review for the last message:\n\nLook twice\./);
+  const users = llm.chats.at(-1)!.messages.filter((m) => m.role === "user");
+  assert.match(String(users.at(-1)!.content), /review this\n\nThe user asked you to follow the skill review for this message:\n\nLook twice\./);
+  assert.doesNotMatch(systemOf(llm.chats.at(-1)!), /follow the skill review/, "the start of the prompt stays as it was");
   assert.match(lastOf(llm.chats.at(-1)!), /Look twice/);
   const saved = await post("/api/connections", { server: { name: "tickets", value: { url: `${llm.baseUrl}/mcp`, tools: "read", keyEnv: "NOT_SET_HERE" } }, chat: { compactAt: 60 }, rewards: { goal: 5 } });
   assert.equal(saved.json.servers[0].keySet, false);

@@ -15,7 +15,7 @@ import { Notes } from "../../src/state/notes.ts";
 import { RunStore } from "../../src/state/run-store.ts";
 import { Chats } from "../../src/ui/chats.ts";
 import { Conversation, ThinkingTimer, UNSEEN } from "../../src/ui/conversation.ts";
-import { type ChatBody, type FakeOptions, error, ok, withLlm } from "../support/fake-llm.ts";
+import { type ChatBody, type FakeOptions, type Reply, isChatStream, error, ok, withLlm } from "../support/fake-llm.ts";
 import type { FakeLlm } from "../support/fake-llm.ts";
 import { CAPS, NODE, git, parallelTest as test, withDir } from "../support/helpers.ts";
 import { PRICE, TAX, type Fixture, lastOf, planReply, replace, scripted, systemOf, task, withFixture } from "../support/run-fixture.ts";
@@ -30,10 +30,30 @@ type Chatting = Ui & { llm: FakeLlm; chat: string; say(text: string, more?: obje
 const withChat = (o: { llm?: FakeOptions; profile?: object; config?: (baseUrl: string) => object }, body: (c: Chatting) => Promise<void>) => () =>
   withDir((tmp) => withLlm(o.llm ?? {}, (llm) => withUi(tmp, { config: o.config?.(llm.baseUrl) ?? rawConfig(llm.baseUrl, { ...o.profile }) }, async (ui) => {
     const chat = (await ui.post("/api/chats")).json.id;
-    await body({ ...ui, llm, chat, saved: async () => (await ui.get(`/api/chats/${chat}`)).json, streams: () => llm.chats.filter((b) => b["stream"]),
+    await body({ ...ui, llm, chat, saved: async () => (await ui.get(`/api/chats/${chat}`)).json, streams: () => llm.chats.filter(isChatStream),
       say: async (text, more = {}) => ui.events(`/api/streams/${(await ui.post(`/api/chats/${chat}/send`, { text, mode: "chat", ...more })).json.stream}`) });
   })));
 const joined = (events: [string, any][], name: string): string => events.filter(([n]) => n === name).map(([, d]) => d.text).join("");
+
+const COUNTS = { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 80 } };
+const counted = (): Reply => [200, `${String(streamed([{ content: "Sure." }])[1])}data: ${JSON.stringify({ choices: [], usage: COUNTS })}\n\n`];
+
+test("each message only adds to the end of the prompt, and what was reused is kept with the reply", withChat({ llm: { chat: (b) => (b["stream_options"] ? counted() : b["stream"] ? streamed([{ content: "Sure." }]) : ok("OK")) } }, async ({ say, saved, streams, get }) => {
+  const first = await say("One");
+  await say("Two");
+  await say("Three");
+  const sent = streams().map((b) => b.messages);
+  assert.equal(sent.length, 3);
+  for (const [i, now] of sent.slice(1).entries()) assert.deepEqual(now.slice(0, sent[i]!.length), sent[i], "the prompt before is the start of this one, unchanged");
+  const use = { in: 100, out: 7, cached: 80 };
+  assert.deepEqual([first.at(-1)![1].usage, (await saved()).messages.at(-1).usage], [use, use]);
+  assert.equal((await get("/api/progress")).json.reused, 240);
+}));
+
+test("a server that does not count is not asked to, and no number is made up", withChat({ llm: { chat: (b) => (b["stream_options"] ? error(400, "unknown field") : b["stream"] ? streamed([{ content: "Sure." }]) : ok("OK")) } }, async ({ say, saved, streams }) => {
+  const events = await say("One");
+  assert.deepEqual(["usage" in events.at(-1)![1], "usage" in (await saved()).messages.at(-1), "stream_options" in streams()[0]!], [false, false, false]);
+}));
 
 test("chats: rename, switch the model, clear, delete", withChat({ llm: { models: [{ id: "model-a" }, { id: "model-b" }] } }, async ({ get, post }) => {
   const state = (await get("/api/state")).json;

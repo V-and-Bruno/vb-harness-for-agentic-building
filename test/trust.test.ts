@@ -145,7 +145,7 @@ test("without the user's tick, an ordinary chat has nothing of the page and cann
 test("a trusted model reads the page when it needs it, changes it, and the user undoes that", withRoom({ chat: readThenTick }, async ({ say, chats, home, get, post, trust }) => {
   assert.equal(await trust(), 200);
   const chat = await say("TASK: I called the bakery");
-  assert.doesNotMatch(textOf(chats()[0]!.messages[0]), /Private goal/, "not sent before it asks");
+  assert.doesNotMatch(JSON.stringify(chats()[0]), /Private goal/, "not sent before it asks");
   assert.match(JSON.stringify(chats()[1]), /Private goal/);
   assert.match(pageOf(home), /- \[x\] Call the bakery/);
   assert.deepEqual(chat.messages.at(-1).read.map((s: any) => s.tool), ["page-read", "page-changed"]);

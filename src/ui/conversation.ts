@@ -13,6 +13,7 @@ import { type Capabilities, authHeaders } from "../model/probe.ts";
 import type { Profile } from "../model/profiles.ts";
 import type { AssistantExtras } from "../model/gateway.ts";
 import type { StreamRequest, StreamResult, StreamedCall } from "../model/stream.ts";
+import { type TokenUse, sumUse, withTime } from "../model/usage.ts";
 import { MESSAGE_OVERHEAD, estimate } from "../model/tokens.ts";
 import type { ChatMessage, ThinkingControl } from "../model/wire.ts";
 import { isObject } from "../parse.ts";
@@ -249,8 +250,9 @@ export class Conversation {
     if (signal.aborted) return events.event("done", { finish: "stopped" });
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
-    const messages = await this.#fit(chat, profile, caps, reminder ? { system: this.#reminderSystem(chat, profile, caps, tools !== null, trusted, events) } :
-      { reads: reading === null ? null : (last?.reads ?? null), tools: tools !== null && bench.definitions.some((d) => d.function.name === "figma_read"), more: [...(trusted ? [renderPrompt("chat_taskmaster", { tools: tools !== null })] : []), ...this.#instructions(profile, last, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null)] }, events);
+    const messages = await this.#fit(chat, profile, caps, reminder ? this.#reminderPrompt(chat, profile, caps, tools !== null, trusted, events) :
+      { reads: reading === null ? null : (last?.reads ?? null), tools: tools !== null && bench.definitions.some((d) => d.function.name === "figma_read"), more: [...(trusted ? [renderPrompt("chat_taskmaster", { tools: tools !== null })] : []), ...this.#instructions(profile, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null)], tail: this.#namedSkill(last) }, events);
+    const uses: TokenUse[] = [];
     const thinkingTime = new ThinkingTimer(this.#clock);
     let [text, thinking] = ["", ""];
     let filter: RequestFilter | null = null;
@@ -263,7 +265,7 @@ export class Conversation {
       filter = inText ? new RequestFilter({ page: reminder ? "only" : trusted ? "too" : null }) : null;
       const answer = await this.#o.stream.call({
         profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off, tools: tools?.definitions ?? null, toolChoice: tools !== null && !tools.more ? "none" : null,
-        ...(assistant === null ? {} : { assistant }),
+        countTokens: caps.streamUsage === "native", ...(assistant === null ? {} : { assistant }),
         onPiece: (piece) => {
           thinkingTime.piece(piece.kind);
           if (piece.kind === "text") return show(filter === null ? piece.text : filter.feed(piece.text));
@@ -271,6 +273,7 @@ export class Conversation {
           events.event("thinking", { text: piece.text });
         },
       });
+      if (answer.usage) uses.push(withTime(answer.usage, caps.promptTps));
       if (filter !== null) show((filter as RequestFilter).flush(answer.finish === "length"));
       return answer;
     };
@@ -321,13 +324,14 @@ export class Conversation {
         `${off === null ? "" : ", even with thinking off"}. Raise maxOutputTokens for this profile, or ask a narrower question.` });
     }
     const { ms } = thinkingTime;
+    const usage = sumUse(uses);
     const read = [...bench.steps, ...(assistant?.steps ?? [])];
     if (finish !== "stopped" || text.trim() !== "" || thinking !== "") {
       this.#o.chats.append(chat.id, { role: "assistant", content: text, model: `${profile.name} · ${model}`, finish, ...(thinking === "" ? {} : { thinking }),
         ...(ms === null ? {} : { thinkingMs: ms }), ...(off === null || startOff ? {} : { retried: true }), ...(reading === null && read.length === 0 ? {} : { read }),
-        ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }) });
+        ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }), ...(usage === null ? {} : { usage }) });
     }
-    events.event("done", { finish, ...(ms === null ? {} : { thinkingMs: ms }) });
+    events.event("done", { finish, ...(ms === null ? {} : { thinkingMs: ms }), ...(usage === null ? {} : { usage }) });
   }
 
   // A reminder's chat has one tool: asking the user for a change to the page. No projects, tool servers, skills or other
@@ -355,8 +359,9 @@ export class Conversation {
     } };
   }
 
-  // The page as it is now. Of a page that is too long, the model gets the first part, and the user is told.
-  #reminderSystem(chat: Chat, profile: Profile, caps: Capabilities, tools: boolean, trusted: boolean, events: EventSink): string {
+  // The rules never change, so a model can keep them and the conversation in memory; the time and the page as it is now
+  // go last. Of a page that is too long, the model gets the first part, and the user is told.
+  #reminderPrompt(chat: Chat, profile: Profile, caps: Capabilities, tools: boolean, trusted: boolean, events: EventSink): { system: string; tail: string } {
     const room = Math.max(0, Math.floor(Math.min(caps.contextTokens * PAGE_SHARE, caps.contextTokens - profile.maxOutputTokens - 2 * SUMMARY_TOKENS - 800) * CHARS_PER_TOKEN));
     const page = this.#o.desk?.text() ?? "";
     const cut = page.length > room;
@@ -366,7 +371,7 @@ export class Conversation {
       if (!chat.messages.slice(chat.messages.findLastIndex((m) => m.reminder !== undefined)).some((m) => m.content === text)) this.#o.chats.append(chat.id, { role: "note", content: text });
     }
     const now = new Date().toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
-    return renderPrompt("chat_reminder", { title: chat.title, now, tools, trusted, cut, page: fence(page.trim() === "" ? "(the page is empty)" : page.slice(0, room)) });
+    return { system: renderPrompt("chat_reminder", { title: chat.title, tools, trusted }), tail: renderPrompt("chat_reminder_page", { now, cut, page: fence(page.trim() === "" ? "(the page is empty)" : page.slice(0, room)) }) };
   }
 
   // What the user turned on for every reply: tool servers, skills, other models to ask, and the page for a trusted model.
@@ -433,17 +438,21 @@ export class Conversation {
       } };
   }
 
-  #instructions(profile: Profile, last: Message | undefined, tools: boolean, folder: string | null): string[] {
+  #instructions(profile: Profile, tools: boolean, folder: string | null): string[] {
     const { config, skills } = this.#o;
     const helpers = config.helpers.filter((name) => name !== profile.name);
     const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
-    const named = last?.skill === undefined ? null : skills?.read(last.skill) ?? null;
     return [
-      ...(folder === null ? [] : [renderPrompt("chat_folder", { project: folder })]),
       ...(helpers.length === 0 ? [] : [renderPrompt("chat_helpers", { helpers, tools, calls: MAX_ASKS })]),
       ...(on.length === 0 ? [] : [renderPrompt("chat_skills", { skills: skillLines(on), tools })]),
-      ...(named === null ? [] : [`The user asked you to follow the skill ${last?.skill} for the last message:\n\n${named}`]),
+      ...(folder === null ? [] : [renderPrompt("chat_folder", { project: folder })]),
     ];
+  }
+
+  // A skill named for one message goes with that message: in the system prompt it would make a model read the whole chat again.
+  #namedSkill(last: Message | undefined): string {
+    const named = last?.skill === undefined ? null : this.#o.skills?.read(last.skill) ?? null;
+    return named === null ? "" : `The user asked you to follow the skill ${last?.skill} for this message:\n\n${named}`;
   }
 
   // The project's reading tools, when the user picked one for this message and the model can call tools.
@@ -459,11 +468,13 @@ export class Conversation {
 
   // The newest messages that fit, after a summary of the older ones. Settings say how full the model's memory may get
   // first; when it is, half of that is freed, so the next message does not do it again.
-  async #fit(chat: Chat, profile: Profile, caps: Capabilities, about: { reads: string | null; tools: boolean; more: readonly string[] } | { system: string }, events: EventSink): Promise<ChatMessage[]> {
+  // What stays the same comes first (rules, then what the user turned on, then the project), then the conversation, and
+  // what is only for this reply (tail) last: a server reuses its memory of a prompt up to the first difference.
+  async #fit(chat: Chat, profile: Profile, caps: Capabilities, about: { reads: string | null; tools: boolean; more: readonly string[]; tail: string } | { system: string; tail: string }, events: EventSink): Promise<ChatMessage[]> {
     const { reads, tools, more } = "system" in about ? { reads: null, tools: false, more: [] } : about;
-    const system = "system" in about ? about.system : [renderPrompt("chat_system"), ...(reads === null ? [] : [renderPrompt("chat_tools", { project: reads, calls: MAX_LOOKUPS })]), ...more].join("\n\n");
+    const system = "system" in about ? about.system : [renderPrompt("chat_system"), ...more, ...(reads === null ? [] : [renderPrompt("chat_tools", { project: reads, calls: MAX_LOOKUPS })])].join("\n\n");
     const { autoCompact, compactAt } = this.#o.config.chat;
-    const free = caps.contextTokens - profile.maxOutputTokens - estimate(system) - SUMMARY_TOKENS - (reads === null && !tools ? 0 : Math.floor(caps.contextTokens * TOOL_SHARE));
+    const free = caps.contextTokens - profile.maxOutputTokens - estimate(system) - estimate(about.tail) - SUMMARY_TOKENS - (reads === null && !tools ? 0 : Math.floor(caps.contextTokens * TOOL_SHARE));
     const turns = turnsOf(chat);
     const total = turns.reduce((n, [m]) => n + costOf(m), 0);
     const limit = autoCompact ? Math.min(free, Math.floor((caps.contextTokens * compactAt) / 100)) : free;
@@ -486,8 +497,8 @@ export class Conversation {
         this.#o.chats.update(chat.id, (now) => void saveSummary(now, chat, older, text));
       }
     }
-    return [{ role: "system", content: system }, ...(summary === "" ? [] : [{ role: "system", content: `Summary of the earlier conversation:\n${summary}` }]),
-      ...kept.map(([m]) => ({ role: m.role, content: contentOf(m, caps.images === "native") }))];
+    return withTail([{ role: "system", content: system }, ...(summary === "" ? [] : [{ role: "system", content: `Summary of the earlier conversation:\n${summary}` }]),
+      ...kept.map(([m]) => ({ role: m.role, content: contentOf(m, caps.images === "native") }))], about.tail);
   }
 
   async #summarize(chat: Chat, turns: readonly Turn[]): Promise<string> {
@@ -537,6 +548,16 @@ export class Conversation {
     const fallback = profileFor(this.#o.config, "implementer");
     return { profile: fallback, model: want?.model || fallback.model };
   }
+}
+
+/** Put text after the user's last message, in the same message: many models take no instructions of the system there. */
+export function withTail(messages: ChatMessage[], tail: string): ChatMessage[] {
+  if (tail === "") return messages;
+  const i = messages.findLastIndex((m) => m.role === "user");
+  const last = messages[i];
+  if (last === undefined) return [...messages, { role: "user", content: tail }];
+  const content = Array.isArray(last.content) ? [...last.content, { type: "text", text: tail }] : [last.content, tail].filter(Boolean).join("\n\n");
+  return messages.with(i, { ...last, content });
 }
 
 const lookedOnly = (steps: readonly ReadStep[]): boolean => steps.length > 0 && steps.every((s) => s.tool === "page-read" || (s.tool === "page" && !s.ok));

@@ -27,7 +27,7 @@ export interface EventFields {
   attempt?: number | null;
   model?: string | null;
   profile?: string | null;
-  tokens?: { in: number; out: number; thinking?: number } | null;
+  tokens?: { in: number; out: number; thinking?: number; cached?: number; savedMs?: number } | null;
   ms?: number | null;
 }
 

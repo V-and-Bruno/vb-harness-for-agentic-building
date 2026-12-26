@@ -9,6 +9,7 @@ import { CHECK_TOOLS, Toolbox, type ToolboxOptions, isWriteTool } from "../agent
 import { ContextOverflowError, ModelOutputError } from "../errors.ts";
 import { isFile, join, writeAtomic } from "../fsx.ts";
 import type { Role } from "../model/profiles.ts";
+import { tokensOf } from "../model/usage.ts";
 import { acceptanceTests, deletable, readonlyTests, writable, writtenTests } from "../plan/plan.ts";
 import { isScoot } from "../scoot/stack.ts";
 import { ScootTools } from "../scoot/tools.ts";
@@ -282,7 +283,7 @@ export class AgentWork {
     const a = this.#a;
     if (step.kind === "turn") {
       const { model, profile, usage, ms } = step.reply;
-      a.emit("task.implement", "accepted", { subject: "agent turn", model, profile, tokens: { in: usage.in, out: usage.out }, ms });
+      a.emit("task.implement", "accepted", { subject: "agent turn", model, profile, tokens: tokensOf(usage), ms });
       return;
     }
     const stage: Stage = isWriteTool(step.tool) ? "task.apply" : CHECK_TOOLS.includes(step.tool) ? "task.gates" : "task.gather";

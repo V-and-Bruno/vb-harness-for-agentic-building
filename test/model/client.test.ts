@@ -65,7 +65,7 @@ test("the retry uses the probed control and happens at most once", () =>
 
 test("a good answer is never retried", () => run([ok('{"a":1}')], {}, async ({ llm, client }) => {
   const out = await ask(client);
-  assert.deepEqual([out.retriedWithoutThinking, out.usage, out.model, out.profile, llm.chats.length], [false, { in: 10, out: 5, thinking: 0 }, "test-model", "default", 1]);
+  assert.deepEqual([out.retriedWithoutThinking, out.usage, out.model, out.profile, llm.chats.length], [false, { in: 10, out: 5, thinking: 0, cached: 0 }, "test-model", "default", 1]);
 }));
 
 test("tool calls are an answer when tools were offered, unusable output when JSON was asked", async () => {
@@ -112,6 +112,15 @@ test("a cut-off reply counts its whole output allowance, and thinking is counted
   });
   await run([ok('{"a": 1}', { usage: {}, reasoning_content: "x".repeat(300) })], {}, async ({ client }) => {
     assert.equal((await ask(client)).usage.thinking, 100, "reasoning text is estimated when not counted");
+  });
+});
+
+test("reused prompt tokens are counted over all requests, and recorded", async () => {
+  const first = ok("not json", { usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 60 } } });
+  const second = ok('{"a": 1}', { usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 90 } } });
+  await run([first, second], {}, async ({ client, dir }) => {
+    assert.deepEqual((await ask(client)).usage, { in: 200, out: 10, thinking: 0, cached: 150 });
+    assert.deepEqual(records(dir).map((r) => (r["usage"] as Json)["cached"]), [60, 90]);
   });
 });
 
