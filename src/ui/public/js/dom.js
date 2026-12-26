@@ -191,12 +191,13 @@ export function tabbed(label, parts) {
         if (focus) tab.focus();
       }
     }
-    body.setAttribute("aria-label", name);
     body.replaceChildren(...parts.find(([n]) => n === name)[1]().filter(Boolean));
   };
   const onKey = (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     const list = [...tabs.children];
-    const i = list.indexOf(e.target);
+    const target = e.target instanceof Element ? e.target.closest('[role="tab"]') : e.target;
+    const i = list.indexOf(target);
     if (i < 0) return;
     let next = -1;
     if (e.key === "ArrowRight") next = (i + 1) % list.length;

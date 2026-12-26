@@ -189,6 +189,10 @@ export class App {
     ["POST", /^\/api\/assistants\/(connect|disconnect)$/, async (r, [action]) => jsonReply(await this.#connect(action, bodyOf(r)))],
     ["GET", /^\/api\/limits$/, async (r) => jsonReply(await this.#limits(r.query["refresh"] === "1"))],
     ["GET", /^\/api\/connections$/, () => jsonReply(this.#connections())],
+    ["GET", /^\/api\/connections\/skills\/([a-zA-Z0-9_-]{1,64})$/, (_, [name = ""]) => {
+      const detail = this.#skills.detail(name);
+      return detail === null ? errorReply(404, "skill not found") : jsonReply({ ...detail });
+    }],
     ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
     ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
     ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), changes: this.#notepad.changes(), trusted: this.#trust.list(this.#loaded?.config.profiles ?? new Map(), this.#defaultTrusted()), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
@@ -919,9 +923,19 @@ export class App {
 
   #saveConnections(data: Json): Json {
     const part = (key: string): Json | undefined => (isObject(data[key]) ? data[key] : undefined);
-    const [skill, server] = [part("skill"), part("server")];
+    const [skill, server, createSkill] = [part("skill"), part("server"), part("createSkill")];
+    const deleteSkill = typeof data["deleteSkill"] === "string" ? data["deleteSkill"] : undefined;
+    let skillToggle = skill === undefined ? undefined : { name: String(skill["name"]), on: skill["on"] === true };
+    if (createSkill !== undefined) {
+      const saved = this.#skills.save(String(createSkill["name"] ?? ""), String(createSkill["description"] ?? ""), String(createSkill["body"] ?? ""));
+      if (createSkill["on"] !== false) skillToggle = { name: saved.name, on: true };
+    }
+    if (deleteSkill !== undefined) {
+      this.#skills.remove(deleteSkill);
+      skillToggle = { name: deleteSkill, on: false };
+    }
     updateExtras(this.#file, { chat: part("chat"), rewards: part("rewards"), helpers: Array.isArray(data["helpers"]) ? data["helpers"].map(String) : undefined,
-      skill: skill === undefined ? undefined : { name: String(skill["name"]), on: skill["on"] === true },
+      skill: skillToggle,
       server: server === undefined ? undefined : { name: String(server["name"]), value: isObject(server["value"]) ? server["value"] : null } });
     this.#load();
     return this.#connections();

@@ -9,7 +9,7 @@ import { join } from "../src/fsx.ts";
 import { McpClient, mcpDefinition, mcpForAssistant } from "../src/mcp.ts";
 import type { Json } from "../src/parse.ts";
 import { type HttpLike, type HttpResponse } from "../src/model/http.ts";
-import { Skills, skillStates } from "../src/skills.ts";
+import { Skills, parseSkillMarkdown, skillStates, slugOf } from "../src/skills.ts";
 import { RequestFilter } from "../src/ui/requests.ts";
 import { rawConfig } from "./support/ui.ts";
 import { parallelTest as test, withDir, writeFiles } from "./support/helpers.ts";
@@ -66,9 +66,22 @@ test("skills are found in the harness's folder and the user's, and never outside
   const skills = new Skills(join(dir, "home"), { HOME: join(dir, "user"), USERPROFILE: join(dir, "user") } as Env);
   assert.deepEqual(skills.list().map((s) => [s.name, s.description, s.from]), [["review", "How we review", "skills"], ["ship", "", "~/.agents/skills"]]);
   assert.deepEqual([skills.read("review"), skills.read("ship"), skills.read("../../secret"), skills.read("none")], ["Look twice.", "Ship it.", null, null]);
-  assert.deepEqual(skillStates(skills, ["ship"]).map((s) => [s.name, s.on]), [["review", false], ["ship", true]]);
+  assert.deepEqual(skillStates(skills, ["ship"]).map((s) => [s.name, s.on, s.editable]), [["review", false, true], ["ship", true, false]]);
   fs.rmSync(join(dir, "home/skills"), { recursive: true });
   assert.equal(skills.list().length, 2);
+
+  // Saving, reading detail, and removing skills stays strictly inside home/skills
+  assert.equal(slugOf(" /Friendly Email! "), "friendly-email");
+  assert.deepEqual(parseSkillMarkdown("---\nname: polish\ndescription: \"Tighten copy\"\n---\nKeep sentences short."), { name: "polish", description: "Tighten copy", body: "Keep sentences short." });
+  const saved = skills.save("Friendly Email!", "Check tone & \"clarity\"", "Keep sentences short.");
+  assert.equal(saved.name, "friendly-email");
+  assert.deepEqual(skills.detail("friendly-email"), { name: "friendly-email", description: 'Check tone & "clarity"', body: "Keep sentences short.", from: "skills", editable: true });
+  assert.throws(() => skills.save("   ", "desc", "body"), /short name/i);
+  assert.throws(() => skills.save("ok", "desc", "   "), /what you want/i);
+  assert.throws(() => skills.remove("../secret"), /Invalid skill name/);
+  assert.equal(skills.remove("ship"), false, "external skills in ~/.agents/skills are never removed");
+  assert.equal(skills.remove("friendly-email"), true);
+  assert.equal(skills.detail("friendly-email"), null);
 }));
 
 test("requests are taken out of streamed text, however it is cut", () => {
