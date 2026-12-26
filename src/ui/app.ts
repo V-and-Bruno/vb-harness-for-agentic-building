@@ -50,7 +50,7 @@ import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { parseAttachments } from "./attachments.ts";
 import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
-import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
+import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice, THINKING_LEVELS, type ThinkingLevel } from "./chats.ts";
 import { Conversation, checkImages } from "./conversation.ts";
 import { DesignDirections, directionKey, inspectDesignState, patchCssRootTokens, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
 import { Reminding } from "./reminding.ts";
@@ -357,12 +357,18 @@ export class App {
     return counts;
   }
 
-  // Each model, with where it runs and whether a reminder may use it.
+  // Each model, with where it runs, whether a reminder may use it, and what thinking levels it accepts.
   async #modelList(): Promise<Json[]> {
     const { config, conversation } = this.#loaded ?? {};
     return (await conversation?.models() ?? []).map((m) => {
       const profile = config!.profiles.get(m.profile)!;
-      return { ...m, place: placeOf(profile, m.model), reminds: m.model !== "auto" && this.#onlyAnswers(profile) };
+      const tool = toolOf(profile.baseUrl);
+      const a = tool === null ? null : this.#assistants.get(tool);
+      const thinkingLevels = a !== null ? [...(a.thinking?.levels ?? [])] : ["off", "low", "medium", "high"];
+      const defaultThinking = a !== null ? (a.thinking?.default ?? null)
+        : profile.thinking.effort === "none" || profile.thinking.budgetTokens === 0 ? "off"
+          : profile.thinking.effort === "low" || profile.thinking.effort === "high" ? profile.thinking.effort : "medium";
+      return { ...m, place: placeOf(profile, m.model), reminds: m.model !== "auto" && this.#onlyAnswers(profile), thinkingLevels, defaultThinking };
     });
   }
 
@@ -499,9 +505,10 @@ export class App {
   // A choice from the page, when its profile is configured.
   #modelChoice(data: unknown): ModelChoice | null {
     if (!isObject(data)) return null;
-    const { profile, model } = data;
+    const { profile, model, thinking } = data;
     if (typeof profile !== "string" || typeof model !== "string" || !MODEL_ID.test(model) || this.#loaded?.config.profiles.has(profile) !== true) return null;
-    return { profile, model };
+    const level = typeof thinking === "string" && (THINKING_LEVELS as readonly string[]).includes(thinking) ? (thinking as ThinkingLevel) : undefined;
+    return level === undefined ? { profile, model } : { profile, model, thinking: level };
   }
 
   // --- builds ---

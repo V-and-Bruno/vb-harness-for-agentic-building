@@ -176,3 +176,22 @@ test("assistant install validates package names, requires confirmation, and refu
     await app.close();
   }
 }));
+
+test("assistants: thinking levels are parsed, validated, and passed into argv when supported", () => withDir(async (dir) => {
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8")) as Record<string, Record<string, unknown>>;
+  list["one"]!["thinking"] = { levels: ["low", "medium", "high"], default: "medium", argv: ["--effort", "{thinking}"] };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+
+  const a = new Assistants({ env: { ...process.env } as Env, dir, file: tools.file });
+  assert.deepEqual(a.get("one").thinking, { levels: ["low", "medium", "high"], default: "medium", argv: ["--effort", "{thinking}"] });
+  await a.ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30, thinking: "high" });
+  assert.ok(tools.asked()[0]!.args.includes("--effort") && tools.asked()[0]!.args.includes("high"), JSON.stringify(tools.asked()[0]!.args));
+  // Unsupported level is ignored rather than passed through.
+  await a.ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30, thinking: "max" });
+  assert.equal(tools.asked()[1]!.args.includes("--effort"), false);
+  // Invalid level in assistants.json is rejected on load.
+  list["one"]!["thinking"] = { levels: ["extreme"], default: "extreme", argv: ["--effort", "{thinking}"] };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  assert.throws(() => new Assistants({ env: { ...process.env } as Env, dir, file: tools.file }), ParseError);
+}));

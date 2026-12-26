@@ -191,3 +191,14 @@ test("stream: a server is asked to count only when it is known to do that", () =
   await call(true);
   assert.deepEqual(llm.chats.map((b) => b["stream_options"]), [undefined, undefined, { include_usage: true }]);
 }));
+
+test("stream: per-chat thinking level maps to reasoning_effort, budget, or off", () => withLlm({ chat: () => [200, sse("[DONE]")] }, async (llm) => {
+  const call = (thinking: { level: string; control: "reasoning_effort" | "budget" | "chat_template_kwargs" | "none" }): Promise<StreamResult> =>
+    new Stream({}).call({ profile: profile(llm.baseUrl), model: "m", messages: [], maxTokens: 5, thinking, onPiece: () => {} });
+  await call({ level: "high", control: "reasoning_effort" });
+  await call({ level: "low", control: "budget" });
+  await call({ level: "off", control: "chat_template_kwargs" });
+  assert.equal(llm.chats[0]?.["reasoning_effort"], "high");
+  assert.equal(llm.chats[1]?.["thinking_budget_tokens"], 2048);
+  assert.deepEqual(llm.chats[2]?.["chat_template_kwargs"], { enable_thinking: false });
+}));

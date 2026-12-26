@@ -31,6 +31,11 @@
       "onlyAnswers": true,
       "clear": [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".mcp.json"]
     },
+    "thinking": {
+      "levels": ["low", "medium", "high", "max"],
+      "default": "medium",
+      "argv": ["--effort", "{thinking}"]
+    },
     "events": [
       { "is": { "type": "stream_event", "event.delta.type": "text_delta" }, "text": "event.delta.text" },
       { "is": { "type": "stream_event", "event.delta.type": "thinking_delta" }, "thinking": "event.delta.thinking" },
@@ -76,6 +81,11 @@
       "model": ["--model", "{model}"],
       "end": ["-"],
       "clear": [".codex"]
+    },
+    "thinking": {
+      "levels": ["low", "medium", "high"],
+      "default": "medium",
+      "argv": ["-c", "model_reasoning_effort={thinking}"]
     },
     "events": [
       { "is": { "type": "item.completed", "item.type": "agent_message" }, "text": "item.text", "block": true },
@@ -150,6 +160,11 @@
       "onlyAnswers": true,
       "clear": [".opencode", "opencode.json", "opencode.jsonc"],
       "settings": { ".opencode/opencode.json": { "permission": { "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "external_directory": "deny" }, "agent": { "vb-reader": { "mode": "primary", "description": "Reads this folder and answers", "permission": { "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "external_directory": "deny" } } } } }
+    },
+    "thinking": {
+      "levels": ["low", "medium", "high", "max"],
+      "default": "medium",
+      "argv": ["--variant", "{thinking}"]
     },
     "events": [
       { "is": { "type": "text" }, "text": "part.text", "block": true },

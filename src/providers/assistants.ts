@@ -22,6 +22,7 @@ export const TOOL_URL = /^tool:([a-z][a-z0-9-]{0,30})$/;
 export const ASSISTANT_MODEL = /^\w[\w.:/@-]{0,199}$/;
 /** Fixed npm package name for user-confirmed global install (I4, I10). */
 export const INSTALL_PKG = /^(?:@[a-z0-9][\w.-]{0,100}\/)?[a-z0-9][\w.-]{0,100}$/;
+const THINKING_LEVEL_SET = new Set(["off", "low", "medium", "high", "max"]);
 const PROXY_ENV = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USER", "LOGNAME"];
 const MAX_OUTPUT = 32 * 1024 * 1024;
 const MAX_LINE = 4 * 1024 * 1024;
@@ -88,6 +89,7 @@ export interface Assistant {
   models: readonly { id: string; label: string }[];
   status: { argv: readonly string[]; is: Match } | null;
   ask: Readonly<Record<"argv" | "model" | "read" | "noRead" | "mcp" | "end", readonly string[]>>;
+  thinking: { levels: readonly string[]; default: string; argv: readonly string[] } | null;
   /** settings of this tool in the folder it works in: a project's own are taken away, as they could start programs */
   clear: readonly string[];
   /** settings the harness puts there instead, by path */
@@ -109,6 +111,8 @@ export interface AskOptions {
   id: string;
   /** "default" leaves the choice to the tool */
   model: string;
+  /** thinking/reasoning effort level, when the tool supports one */
+  thinking?: string | null;
   prompt: string;
   /** a folder it may read; without one it works in an empty folder */
   readFrom?: string | null;
@@ -135,7 +139,7 @@ export function readAssistants(file: string = ASSISTANTS_FILE): Map<string, Assi
 function parseAssistant(id: string, raw: unknown): Assistant {
   if (!TOOL_URL.test(`tool:${id}`)) parse.fail(`assistants.${id}`, "a name of lower-case letters, digits and -", id);
   const h = parse.object(raw, id);
-  parse.knownKeys(h, ["label", "command", "install", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "autoTrust", "models", "status", "ask", "events", "limits", "noLimits", "sessions", "export"], id);
+  parse.knownKeys(h, ["label", "command", "install", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "autoTrust", "models", "status", "ask", "thinking", "events", "limits", "noLimits", "sessions", "export"], id);
   const list = (from: Json, key: string, at: string): readonly string[] => parse.strings(from[key] ?? [], `${at}.${key}`);
   const text = (from: Json, key: string, at: string): string | null => (from[key] == null ? null : parse.str(from[key], `${at}.${key}`));
   const match = (value: unknown, at: string): Match => parse.object(value ?? {}, at);
@@ -155,6 +159,16 @@ function parseAssistant(id: string, raw: unknown): Assistant {
   });
   const status = h["status"] == null ? null : parse.object(h["status"], `${id}.status`);
   const limits = h["limits"] == null ? null : parse.object(h["limits"], `${id}.limits`);
+  const thinkingRaw = h["thinking"] == null ? null : parse.object(h["thinking"], `${id}.thinking`);
+  let thinking: Assistant["thinking"] = null;
+  if (thinkingRaw !== null) {
+    parse.knownKeys(thinkingRaw, ["levels", "default", "argv"], `${id}.thinking`);
+    const levels = list(thinkingRaw, "levels", `${id}.thinking`);
+    for (const lv of levels) if (!THINKING_LEVEL_SET.has(lv)) parse.fail(`${id}.thinking.levels`, "one of off, low, medium, high, max", lv);
+    const def = parse.str(thinkingRaw["default"], `${id}.thinking.default`);
+    if (!levels.includes(def)) parse.fail(`${id}.thinking.default`, "one of the listed thinking levels", def);
+    thinking = { levels, default: def, argv: list(thinkingRaw, "argv", `${id}.thinking`) };
+  }
   const pkg = text(h, "install", id);
   if (pkg !== null && !INSTALL_PKG.test(pkg)) parse.fail(`${id}.install`, "a valid npm package name", pkg);
   return {
@@ -169,6 +183,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     }),
     status: status === null ? null : { argv: list(status, "argv", `${id}.status`), is: match(status["is"], `${id}.status.is`) },
     ask: { argv: list(ask, "argv", id), model: list(ask, "model", id), read: list(ask, "read", id), noRead: list(ask, "noRead", id), mcp: list(ask, "mcp", id), end: list(ask, "end", id) },
+    thinking,
     onlyAnswers: ask["onlyAnswers"] === true, clear: list(ask, "clear", id).map(inFolder), settings: Object.fromEntries(Object.entries(settings).map(([path, value]) => [inFolder(path), parse.object(value, `${id}.ask.settings.${path}`)])),
     events: parse.array(h["events"], `${id}.events`).map((e, i) => {
       const at = `${id}.events[${i}]`;
@@ -263,10 +278,11 @@ export class Assistants {
     const a = this.get(o.id);
     if (!ASSISTANT_MODEL.test(o.model)) throw new ParseError(`model name ${JSON.stringify(o.model.slice(0, 60))} is not allowed`);
     const mcp = o.mcp && o.mcp.tools.length > 0 && a.ask.mcp.length > 0 ? o.mcp : null;
-    const fill = (args: readonly string[], values: Record<string, string>): string[] => args.map((arg) => arg.replace(/\{(model|file|tools)\}/g, (all, key: string) => values[key] ?? all));
+    const fill = (args: readonly string[], values: Record<string, string>): string[] => args.map((arg) => arg.replace(/\{(model|file|tools|thinking)\}/g, (all, key: string) => values[key] ?? all));
     const file = join(this.#dir, "mcp.json");
     if (mcp !== null) writeAtomic(file, JSON.stringify({ mcpServers: mcp.servers }));
-    const args = [...a.ask.argv, ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...(o.readFrom ? a.ask.read : a.ask.noRead),
+    const thinkingArgs = a.thinking !== null && o.thinking != null && a.thinking.levels.includes(o.thinking) ? fill(a.thinking.argv, { thinking: o.thinking }) : [];
+    const args = [...a.ask.argv, ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...thinkingArgs, ...(o.readFrom ? a.ask.read : a.ask.noRead),
       ...(mcp === null ? [] : fill(a.ask.mcp, { file, tools: mcp.tools.join(",") })), ...a.ask.end];
     await this.#checkVersion(a);
     const folder = this.#workIn(a, o.readFrom ?? null);

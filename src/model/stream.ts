@@ -9,7 +9,7 @@ import type { Env } from "../exec.ts";
 import { authHeaders } from "./probe.ts";
 import type { Profile } from "./profiles.ts";
 import { type TokenUse, reportedUse } from "./usage.ts";
-import { type ChatMessage, type ThinkingControl, firstChoice, reasoningField, thinkingOff, tryJson } from "./wire.ts";
+import { type ChatMessage, type ThinkingControl, firstChoice, reasoningField, thinkingOff, thinkingOn, tryJson } from "./wire.ts";
 
 /** One piece of a streamed reply. */
 export interface Piece { kind: "text" | "thinking"; text: string }
@@ -28,6 +28,8 @@ export interface StreamRequest {
   signal?: AbortSignal | undefined;
   /** a probed thinking control to turn thinking off with, or null to leave it */
   thinkingOff?: ThinkingControl | null;
+  /** user-chosen thinking level for this chat turn, when supported */
+  thinking?: { level: string; control: ThinkingControl } | null;
   /** tool definitions the model may call */
   tools?: readonly unknown[] | null;
   /** "none" when tools are listed only because earlier messages used them */
@@ -67,7 +69,17 @@ export class Stream {
     const { profile, signal } = request;
     let body: Json = { model: request.model, messages: request.messages, stream: true, max_tokens: request.maxTokens };
     if (profile.temperature !== null) body["temperature"] = profile.temperature;
-    if (request.thinkingOff) body = thinkingOff(body, request.thinkingOff);
+    if (request.thinkingOff) {
+      body = thinkingOff(body, request.thinkingOff);
+    } else if (request.thinking && request.thinking.control !== "none") {
+      const { level, control } = request.thinking;
+      if (level === "off") body = thinkingOff(body, control);
+      else {
+        const effort = level === "low" || level === "medium" || level === "high" ? level : "high";
+        const budgets: Record<string, number> = { low: 2048, medium: 8192, high: 16384, max: 32768 };
+        body = { ...body, ...thinkingOn({ ...profile.thinking, effort, budgetTokens: budgets[level] ?? profile.thinking.budgetTokens }, control) };
+      }
+    }
     if (request.tools) body["tools"] = request.tools;
     if (request.tools && request.toolChoice) body["tool_choice"] = request.toolChoice;
     if (request.countTokens) body["stream_options"] = { include_usage: true };
