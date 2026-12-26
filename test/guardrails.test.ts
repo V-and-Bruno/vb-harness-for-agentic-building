@@ -58,21 +58,34 @@ test("I3: the scanner detects ways around exec.ts", () => {
 
 // --- I4: no push, remote write, merge or gh call in any code path ---
 
-// Processes start in eight places only (docs/decisions.md, M8, the project picker, and "Getting a first build through",
-// approved by the owner on 2026-11-18, and "Assistants", approved on 2026-12-24): the git wrapper, the gate runner, the fixed provider subcommands (DESIGN.md
-// 11.2), the first-start browser opener (11.1), the confirmed "new project" command (11.3), the confirmed one-click
-// setup fixes, Preview (the stack's "preview" dev server on 127.0.0.1), and the assistants the user connected
-// (assistants.json), which only read.
+// Processes start in nine places only (docs/decisions.md, M8, the project picker, and "Getting a first build through",
+// approved by the owner on 2026-11-18, "Assistants", approved on 2026-12-24, and "Publish button for VB Scoot", approved
+// on 2026-12-26): the git wrapper, the gate runner, the fixed provider subcommands (DESIGN.md 11.2), the first-start
+// browser opener (11.1), the confirmed "new project" command (11.3), the confirmed one-click setup fixes, Preview (the
+// stack's "preview" dev server on 127.0.0.1), the assistants the user connected (assistants.json), which only read, and
+// VB Scoot one-click publish (`vbs deploy --json`, localhost-only, human-triggered, never reachable by a model).
 test("I4: only known places start processes", () => {
   const sites = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts")).flatMap((f) =>
     read(f).split("\n").flatMap((l, i) => (/\bexec\.(?:run|start)\(/.test(l) ? [`${f}:${i + 1}`] : [])));
   const allowed = ["src/cli/ui-command.ts", "src/gates/runner.ts", "src/project-setup.ts", "src/projects.ts",
-    "src/providers/actions.ts", "src/providers/assistants.ts", "src/repo/git.ts", "src/ui/previews.ts"];
+    "src/providers/actions.ts", "src/providers/assistants.ts", "src/repo/git.ts", "src/ui/previews.ts", "src/ui/publish.ts"];
   assert.deepEqual([...new Set(sites.map((s) => s.split(":")[0]))].sort(), allowed, sites.join("\n"));
   for (const f of allowed) assert.equal(sites.filter((s) => s.startsWith(`${f}:`)).length, 1, f);
   const importers = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts") && /import (?!type)[^;]*exec\.ts"/.test(read(f)));
   for (const f of importers) assert.doesNotMatch(read(f), /import \{[^}]*\b(?:run|start)\b[^}]*\} from "[^"]*exec\.ts"/, `${f}: call it as exec.run`);
   assert.doesNotMatch(read("src/gates/runner.ts"), /exec\.start\(/, "gates never leave a process running");
+});
+
+test("I4: publish only runs vbs deploy --json locally, never from LAN or a model", () => {
+  const pub = read("src/ui/publish.ts");
+  assert.match(pub, /const VBS_DEPLOY = \["npx", "--offline", "--no", "--", "vbs", "deploy", "--json"\] as const;/);
+  assert.doesNotMatch(pub, /exec\.start\(/);
+  const srv = read("src/ui/server.ts");
+  assert.match(srv, /LAN_GET_DENIED = [^\n]*publish/);
+  assert.doesNotMatch(srv, /LAN_POST = \[[^\]]*publish/);
+  for (const file of ["src/ui/workbench.ts", "src/ui/chat-tools.ts", "src/ui/conversation.ts", "src/scoot/tools.ts"]) {
+    assert.doesNotMatch(read(file), /publish\.ts|\/api\/publish|Publisher/, file);
+  }
 });
 
 test("I4: assistants are started with fixed arguments that only let them read", () => {

@@ -59,6 +59,7 @@ import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, t
 import { RELEASE_API, updateView } from "./update.ts";
 import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
 import { Previews } from "./previews.ts";
+import { Publisher, type PublishRunner, onlineOf } from "./publish.ts";
 import { PUBLIC_DIR, page } from "./server.ts";
 import { pageFolder, stillReply } from "./still.ts";
 
@@ -88,6 +89,8 @@ export interface AppOptions {
   detect?: Pick<DetectOptions, "clis" | "urls">;
   /** describes the assistants, instead of assistants.json */
   assistantsFile?: string;
+  /** test hook for running `vbs deploy --json` */
+  publishRunner?: PublishRunner;
   /** the time, for reminders */
   now?: () => Date;
 }
@@ -118,6 +121,7 @@ export class App {
   /** the demo has its own folder and config, so the user's config and runs are never touched */
   readonly #demos: Builds;
   readonly #previews = new Previews();
+  readonly #publisher: Publisher;
   readonly #directions: DesignDirections;
   readonly #static = new Map<string, { at: number; body: Buffer; etag: string }>();
   #loaded: Loaded | null = null;
@@ -173,6 +177,9 @@ export class App {
     ["GET", /^\/api\/previews$/, async () => jsonReply(await this.#previews.list())],
     ["POST", /^\/api\/previews\/start$/, (r) => this.#preview(bodyOf(r))],
     ["POST", /^\/api\/previews\/stop$/, async (r) => jsonReply({ stopped: await this.#previews.stop(String(bodyOf(r)["key"])) })],
+
+    ["GET", /^\/api\/publish$/, async (r) => (r.remote ? errorReply(403, "publishing is only available on this computer") : jsonReply(await this.#publishState(r.query)))],
+    ["POST", /^\/api\/publish\/press$/, (r) => (r.remote ? errorReply(403, "publishing is only available on this computer") : jsonReply(this.#publishPress(bodyOf(r))))],
 
     ["GET", /^\/api\/design\/state$/, async (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(await this.#designState(r.query)))],
     ["POST", /^\/api\/design\/tokens$/, async (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : this.#designTokens(bodyOf(r)))],
@@ -230,7 +237,12 @@ export class App {
 
     ["GET", /^\/api\/projects$/, async () => {
       const { projects } = this.#ready();
-      return jsonReply(await Promise.all(projects.list().map(async (p) => ({ ...(await projects.status(p.path, p.name)), linked: p.linked }))));
+      return jsonReply(await Promise.all(projects.list().map(async (p) => {
+        const status = await projects.status(p.path, p.name);
+        const stack = projects.stackFor(p.path);
+        const scoot = stack !== null && isScoot(stack);
+        return { ...status, linked: p.linked, publish: scoot, online: scoot ? onlineOf(p.path) : null };
+      })));
     }],
     ["POST", /^\/api\/projects\/(validate|link|unlink|clone|create|fix|pick|init-git)$/, (r, [action]) => this.#projectAction(action, bodyOf(r))],
   ];
@@ -246,6 +258,7 @@ export class App {
     this.#progress = new ProgressBook(this.#home);
     this.#notepad = new Notepad(this.#home);
     this.#trust = new TrustList(this.#home);
+    this.#publisher = new Publisher(options.publishRunner);
     this.#directions = new DesignDirections(this.#home);
     this.#chats = new Chats(join(this.#home, "chats"));
     const pipeline = (): Pipeline => options.pipelineFor(this.#ready().config, this.#home, options.env);
@@ -277,7 +290,10 @@ export class App {
   }
 
   /** Stop what the app started that outlives a request. */
-  async close(): Promise<void> { await Promise.all([this.#previews.stopAll(), this.reminding.stop()]); }
+  async close(): Promise<void> {
+    this.#publisher.stopAll();
+    await Promise.all([this.#previews.stopAll(), this.reminding.stop()]);
+  }
 
   // --- the page and its state ---
 
@@ -503,12 +519,67 @@ export class App {
     return jsonReply({ run });
   }
 
-  // The one-click fixes for a failed run's project, and whether what was built can be previewed.
+  // The one-click fixes for a failed run's project, and whether what was built can be previewed or published.
   async #runExtras(run: Json): Promise<Json> {
     if (this.#loaded === null) return {};
     const [repo, tree] = [String(run["repo"] ?? ""), String(run["worktree"] ?? "")];
     const setup = run["status"] === "failed" && isDir(repo) ? { setupFixes: (await this.#runFixes(repo, run)).map(fixView) } : {};
-    return { ...setup, page: pageFolder(tree) !== null, canPreview: tree !== "" && isDir(tree) && (isPlainSite(tree) || (this.#loaded.projects.stackFor(repo)?.preview ?? null) !== null) };
+    const stack = isDir(repo) ? this.#loaded.projects.stackFor(repo) : null;
+    const scoot = stack !== null && isScoot(stack);
+    const branch = typeof run["branch"] === "string" && /^[\w./-]+$/.test(run["branch"]) && !run["branch"].startsWith("-") ? run["branch"] : null;
+    const kept = scoot && branch !== null && run["status"] === "done" && isDir(repo) ? await this.#isKept(repo, branch) : false;
+    return {
+      ...setup,
+      page: pageFolder(tree) !== null,
+      canPreview: tree !== "" && isDir(tree) && (isPlainSite(tree) || (stack?.preview ?? null) !== null),
+      isScoot: scoot,
+      kept,
+      online: scoot && isDir(repo) ? onlineOf(repo) : null,
+    };
+  }
+
+  async #isKept(repo: string, branch: string): Promise<boolean> {
+    if (this.#loaded === null) return false;
+    try {
+      const git = new Git({ env: gateEnv(this.#o.env, this.#loaded.config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
+      const unmerged = await git.run(["log", "-n", "1", "--format=%H", `HEAD..${branch}`], repo);
+      return unmerged.trim() === "";
+    } catch {
+      return false;
+    }
+  }
+
+  #scootProject(name: string): { name: string; path: string } {
+    const { projects } = this.#ready();
+    const project = projects.find(name);
+    const stack = projects.stackFor(project.path);
+    if (stack === null || !isScoot(stack)) throw new ConfigError(`${project.name} is not a VB Scoot project`);
+    return { name: project.name, path: project.path };
+  }
+
+  async #publishState(query: Record<string, string>): Promise<Json> {
+    const { projects } = this.#ready();
+    const runId = query["run"] ?? "";
+    let branch: string | null = null;
+    let projectName = query["project"] ?? "";
+    if (runId !== "") {
+      const run = this.#buildsOf(runId).info(runId);
+      const repo = String(run["repo"] ?? "");
+      if (typeof run["branch"] === "string" && /^[\w./-]+$/.test(run["branch"]) && !run["branch"].startsWith("-")) branch = run["branch"];
+      if (projectName === "" && isDir(repo)) {
+        const want = realpath(repo);
+        const match = projects.list().find((p) => isDir(p.path) && realpath(p.path) === want);
+        if (match !== undefined) projectName = match.name;
+      }
+    }
+    const { name, path } = this.#scootProject(projectName);
+    const kept = branch === null ? true : await this.#isKept(path, branch);
+    return { ...this.#publisher.view(name, path), kept, branch };
+  }
+
+  #publishPress(data: Json): Json {
+    const { name, path } = this.#scootProject(String(data["project"] ?? ""));
+    return { ...this.#publisher.press(name, path, data, this.#o.env) };
   }
 
   // When the project's only uncommitted changes are dependency files, committing them is the fix: a build cannot start

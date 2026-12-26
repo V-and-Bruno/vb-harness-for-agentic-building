@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
-import { app, ask, get, go, loadState, post } from "./api.js";
+import { REMOTE, app, ask, get, go, loadState, post } from "./api.js";
 import { button, choices, dialog, el, icon, problem, remember, working } from "./dom.js";
+import { publishSite } from "./publish.js";
 
 // Projects: link, clone or create one; the one-click fixes; and previews. Anything that downloads or runs a command first
 // shows exactly what, and runs after the user's click.
@@ -220,11 +221,14 @@ export async function projectsTab(redrawTab) {
     el("div", { class: "row" }, button("Add a project", () => addProject(), { icon: "plus", primary: true })),
     app.projects.length === 0 && el("p", { text: "No projects yet." }),
     ...app.projects.map((p) => el("section", { class: "item" }, el("div", { class: "row" }, icon("folder"), el("strong", { text: p.name }), el("span", { class: "faint path", text: p.display, title: p.display }), el("span", { class: "grow" }),
-      p.preview && button("Preview", () => preview({ project: p.name }), { quiet: true }), p.linked && button("Remove", async () => {
+      p.preview && button("Preview", () => preview({ project: p.name }), { quiet: true }),
+      p.publish && !REMOTE && button(p.online ? "Update the live site" : "Put it online", () => publishSite({ project: p.name, online: p.online, onDone: refresh }), { icon: "globe", quiet: true }),
+      p.linked && button("Remove", async () => {
         await post("/api/projects/unlink", { name: p.name });
         await refresh();
       }, { quiet: true, title: "Takes it off this list. The folder stays." })),
-    p.error ? problem(p.error) : el("p", { class: "note", text: [p.stack, p.branch && `branch ${p.branch}`, "ready to build"].filter(Boolean).join(" · ") }),
+    p.error ? problem(p.error) : el("p", { class: "note" }, [p.stack, p.branch && `branch ${p.branch}`, "ready to build"].filter(Boolean).join(" · "),
+      p.online && [" · live at ", el("a", { href: p.online.address, target: "_blank", rel: "noopener noreferrer", text: p.online.address.replace(/^https?:\/\//, "") })]),
     p.fixes.length > 0 && el("div", { class: "row" }, p.fixes.map((f) => button(f.label, () => applyFix("/api/projects/fix", { name: p.name, fix: f.id }, refresh), { title: f.command }))))),
     running.length > 0 && el("h3", { text: "Running previews" }),
     ...running.map((v) => el("div", { class: "row" }, el("a", { href: v.url, target: "_blank", rel: "noopener noreferrer", text: v.label }), el("span", { class: "grow" }), button("Stop", async () => {

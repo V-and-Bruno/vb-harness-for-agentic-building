@@ -8,6 +8,7 @@ import { still } from "./collection.js";
 import { lookAtProject, loadDraft } from "./composer.js";
 import { earned, isOn, loadProgress, nextKey, nextStep, POINTS, recordNow, sentence } from "./progress.js";
 import { applyFix, preview } from "./projects.js";
+import { publishSite } from "./publish.js";
 import { share, stamp } from "./stamp.js";
 
 // A build in the chat: what is happening in plain words, the parts, what the user can do next. How it works inside stays
@@ -210,7 +211,7 @@ function draw(card) {
   if (over) void loadResult(card);
   const changed = over ? card.result?.files ?? [] : [];
   redraw(parts.results, changed.map((f) => [f.path, f.added, f.removed]), () => results(card, changed));
-  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.stopping, card.lost, running, all.length], () => next(card, { running, done, all, facts }));
+  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.online?.address, run.stopping, card.lost, running, all.length], () => next(card, { running, done, all, facts }));
   redraw(parts.more.lastChild, [card.seq, over, run.error], () => details(card, facts));
   const passed = status === "done" && all.length > 0 && done === all.length;
   card.whole = passed;
@@ -295,8 +296,13 @@ function next(card, { running, done, all }) {
   }, { icon: "play", primary: run.status === "stopped" });
   const see = done > 0 && button(REMOTE ? "Read the summary" : "Review changes", () => go("panel", card, REMOTE ? "summary" : "changes"), { primary: run.status === "done" });
   const show = run.canPreview && !REMOTE && done > 0 && button("Preview", () => preview({ run: card.runId }), { icon: "play" });
+  const putOnline = run.isScoot && !REMOTE && !card.demo && done > 0 && run.status === "done" && button(
+    run.kept ? (run.online ? "Update the live site" : "Put it online") : "Keep and put online",
+    () => publishSite({ project: card.project, runId: card.runId, branch: run.branch, kept: run.kept === true, online: run.online ?? null }),
+    { icon: "globe" },
+  );
   const report = !see && card.events.length > 0 && button("What happened", () => go("panel", card, "summary"));
-  if (run.status === "done") return [el("p", { text: "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(see, show, report)];
+  if (run.status === "done") return [el("p", { text: "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(see, show, putOnline, report)];
   if (run.status === "stopped") return [el("p", { text: "What was finished is saved. You can continue any time." }), row(resume(), see, show)];
   if (run.status === "plan_rejected") return [el("p", { text: "The model's plan did not pass the checks. A smaller or clearer request often helps." }), row(button("Try again", () => again(card), { primary: true }), report)];
 
