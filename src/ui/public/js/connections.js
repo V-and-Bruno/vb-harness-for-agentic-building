@@ -131,10 +131,7 @@ export async function toolsTab(again) {
   ]], ["Helpers", () => [
     el("p", { text: "In a chat, and in Build with Agent on, a model can ask these for help. Questions in one reply run at the same time." }),
     el("section", { class: "item" }, c.profiles.map((p) => setting(p.model, p.assistant ? "Counts toward your plan" : p.name, toggle(`Others may ask ${p.name}`, c.helpers.includes(p.name), (on) => save({ helpers: on ? [...c.helpers, p.name] : c.helpers.filter((n) => n !== p.name) }))))),
-  ]], ["Skills", () => skillsPanel(c, save)], ["Tool servers", () => [
-    el("p", { text: "Connect chats to other programs and services, such as a design tool or an issue tracker." }),
-    ...c.servers.map((s) => server(s, save)), addServer(save),
-  ]]]);
+  ]], ["Skills", () => skillsPanel(c, save)], ["Tool servers", () => serversPanel(c, save)]]);
 }
 
 function unquoteYaml(value) {
@@ -224,6 +221,24 @@ function skillsPanel(c, save) {
     c.skills.length > 0 ? el("section", { class: "item" }, c.skills.map(rowOf)) :
       el("p", { class: "note", text: "No skills yet. Click New skill to write one in plain words, or import a .md file." }),
   ];
+}
+
+const FIGMA_GUIDE = "https://github.com/V-and-Bruno/vb-harness-for-agentic-building/blob/main/docs/connect-figma.md";
+
+function serversPanel(c, save) {
+  const hasFigma = c.servers.some((s) => s.name.toLowerCase() === "figma" || String(s.url ?? "").includes("3845/mcp") || String(s.url ?? "").includes("mcp.figma.com"));
+  const quickFigma = !hasFigma && el("section", { class: "item" },
+    setting("Figma Desktop", "Connect Figma's local MCP server (Read only by default; switch to Everything to let models edit Figma).",
+      el("div", { class: "row" },
+        button("Connect Figma Desktop", () => save({ server: { name: "figma", value: { url: "http://127.0.0.1:3845/mcp", tools: "read", on: true } } }), { primary: true }),
+        el("a", { class: "btn quiet", href: FIGMA_GUIDE, target: "_blank", rel: "noopener noreferrer", text: "Figma guide" }),
+      )));
+  return [
+    el("p", { text: "Give models extra tools, such as Figma or your ticket tracker. Start in Read only mode; switch to Everything only when you want models to make changes." }),
+    quickFigma,
+    ...c.servers.map((s) => server(s, save)),
+    addServer(save),
+  ].filter(Boolean);
 }
 
 function server(s, save) {

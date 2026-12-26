@@ -894,6 +894,8 @@ and `scoot_check`, next to the two Figma tools and a way to ask you. It has no t
 
 ## Building from a Figma design
 
+See the full step-by-step **[Connect Figma guide](docs/connect-figma.md)** for both read-only Figma links (`FIGMA_TOKEN`) and **Figma MCP** (one-click **Connect Figma Desktop** in **Settings → Skills & tools → Tool servers**, with optional permission for models to make changes in Figma).
+
 Paste a link to a Figma frame into your request, and the run builds from that design:
 
 ```text
