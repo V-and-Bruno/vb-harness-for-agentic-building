@@ -79,15 +79,99 @@ export async function toolsTab(again) {
   ]], ["Helpers", () => [
     el("p", { text: "In a chat, and in Build with Agent on, a model can ask these for help. Questions in one reply run at the same time." }),
     el("section", { class: "item" }, c.profiles.map((p) => setting(p.model, p.assistant ? "Counts toward your plan" : p.name, toggle(`Others may ask ${p.name}`, c.helpers.includes(p.name), (on) => save({ helpers: on ? [...c.helpers, p.name] : c.helpers.filter((n) => n !== p.name) }))))),
-  ]], ["Skills", () => [
-    el("p", { text: "Instructions for one kind of work. A model reads one when your request fits it, or when you start a message with its name, such as /review." }),
-    c.skills.length > 0 ? el("section", { class: "item" }, c.skills.map((s) => setting(`/${s.name}`, `${s.description.length > 130 ? `${s.description.slice(0, 128).trim()}…` : s.description || "No description"} (${s.from})`, toggle(`Skill ${s.name}`, s.on, (on) => save({ skill: { name: s.name, on } }))))) :
-      el("p", { class: "note", text: "None found yet." }),
-    el("p", { class: "note" }, "To add one, make a folder with a SKILL.md in ", el("code", { text: c.skillsFolder }), "."),
-  ]], ["Tool servers", () => [
+  ]], ["Skills", () => skillsPanel(c, save)], ["Tool servers", () => [
     el("p", { text: "Connect chats to other programs and services, such as a design tool or an issue tracker." }),
     ...c.servers.map((s) => server(s, save)), addServer(save),
   ]]]);
+}
+
+function unquoteYaml(value) {
+  if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) return value.slice(1, -1).replace(/\\(["\\])/g, "$1");
+  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) return value.slice(1, -1).replace(/''/g, "'");
+  return value;
+}
+
+function parseImportedSkill(raw, filename) {
+  const head = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
+  const meta = {};
+  if (head) {
+    let key = "";
+    for (const line of head[1].split(/\r?\n/)) {
+      const m = /^([\w-]+):\s*(.*)$/.exec(line);
+      if (m) meta[(key = m[1])] = /^[>|][-+]?$/.test(m[2]) ? "" : unquoteYaml(m[2]);
+      else if (key && /^\s+\S/.test(line)) meta[key] = `${meta[key] ?? ""} ${line.trim()}`.trim();
+    }
+  }
+  const stem = (filename || "").replace(/\.[^.]+$/, "");
+  const fallbackName = /^skill$/i.test(stem) ? "" : stem;
+  return {
+    name: (meta.name || fallbackName).trim().toLowerCase().replace(/^\/+/, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64),
+    description: (meta.description || "").slice(0, 400),
+    body: raw.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim(),
+  };
+}
+
+function skillsPanel(c, save) {
+  const editorSlot = el("div");
+  const openEditor = (initial = null) => {
+    const editing = Boolean(initial?.editing);
+    const keepOn = editing ? initial.on === true : true;
+    const nameIn = el("input", { class: "input", value: initial?.name ?? "", placeholder: "Short name, such as review", spellcheck: "false", "aria-label": "Skill name", disabled: editing });
+    const descIn = el("input", { class: "input", value: initial?.description ?? "", placeholder: "When to use it, e.g. Check my writing before I send it", "aria-label": "When to use this skill" });
+    const bodyIn = el("textarea", { class: "input skill-body", rows: "6", placeholder: "Write what you want the model to do, in plain words.", "aria-label": "Skill instructions" });
+    bodyIn.value = initial?.body ?? "";
+    const preview = el("small", { class: "note" });
+    const syncPreview = () => {
+      const slug = nameIn.value.trim().toLowerCase().replace(/^\/+/, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
+      preview.textContent = slug ? `Start any message with /${slug} to use it.` : "Letters, numbers, and dashes.";
+    };
+    nameIn.addEventListener("input", syncPreview);
+    syncPreview();
+    editorSlot.replaceChildren(el("section", { class: "item" },
+      el("strong", { text: editing ? `Edit /${initial.name}` : "New skill" }),
+      el("label", { class: "stack" }, el("small", { text: "Name" }), nameIn, preview),
+      el("label", { class: "stack" }, el("small", { text: "When to use it" }), descIn),
+      el("label", { class: "stack" }, el("small", { text: "Instructions" }), bodyIn),
+      el("div", { class: "row" },
+        button(editing ? "Save changes" : "Save skill", () => save({ createSkill: { name: nameIn.value, description: descIn.value, body: bodyIn.value, on: keepOn } }), { primary: true }),
+        button("Cancel", () => editorSlot.replaceChildren(), { quiet: true }))));
+    (editing ? descIn : nameIn).focus();
+  };
+  const fileIn = el("input", { type: "file", accept: ".md,.txt,text/markdown,text/plain", hidden: true });
+  fileIn.addEventListener("change", async () => {
+    const file = fileIn.files?.[0];
+    fileIn.value = "";
+    if (!file) return;
+    try {
+      openEditor(parseImportedSkill(await file.text(), file.name));
+    } catch {
+      editorSlot.replaceChildren(el("p", { class: "needs", text: "Could not read that file. Try a plain .md or .txt file." }));
+    }
+  });
+  const sourceOf = (s) => (s.from === "skills" ? "saved in VB Harness" : s.from);
+  const rowOf = (s) => {
+    const desc = s.description.length > 130 ? `${s.description.slice(0, 128).trim()}…` : s.description || "No description";
+    const controls = el("div", { class: "row skill-actions" },
+      s.editable && button("Edit", async () => {
+        const detail = await get(`/api/connections/skills/${encodeURIComponent(s.name)}`);
+        openEditor({ ...detail, on: s.on, editing: true });
+      }, { quiet: true }),
+      s.editable && button("Remove", async () => {
+        if (await confirmed(`Remove /${s.name}?`, "This deletes the skill you created in VB Harness.", "Remove", true)) await save({ deleteSkill: s.name });
+      }, { quiet: true }),
+      toggle(`Skill ${s.name}`, s.on, (on) => save({ skill: { name: s.name, on } })));
+    return setting(`/${s.name}`, `${desc} (${sourceOf(s)})`, controls);
+  };
+  return [
+    el("p", { text: "Instructions for one kind of work. A model reads one when your request fits it, or when you start a message with its name, such as /review." }),
+    el("div", { class: "row" },
+      button("New skill", () => openEditor(), { primary: true }),
+      button("Import a file", () => fileIn.click(), { quiet: true }),
+      fileIn),
+    editorSlot,
+    c.skills.length > 0 ? el("section", { class: "item" }, c.skills.map(rowOf)) :
+      el("p", { class: "note", text: "No skills yet. Click New skill to write one in plain words, or import a .md file." }),
+  ];
 }
 
 function server(s, save) {
