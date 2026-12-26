@@ -367,7 +367,7 @@ harness, so the app loads nothing from the internet. The choice is saved in `app
 ## Assistants: Claude, GPT, Gemini and OpenCode
 
 If you already pay for an AI plan, you can use it here next to your own models. **Settings → Assistants** lists the four
-tools, says which are installed and signed in, offers **Install it** (after confirming the exact `npm install -g` command)
+tools, says which are installed and signed in, offers **Install** (after confirming the exact `npm install -g` command)
 when a tool is missing, and connects one with a click.
 
 | Assistant | The tool it uses | Sign in with | Shows its limits |
