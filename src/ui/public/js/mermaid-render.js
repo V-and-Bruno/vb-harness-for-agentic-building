@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
-// Pure-DOM / SVG Mermaid diagram renderer (zero external deps, zero innerHTML, CSP-safe presentation attributes).
+// Pure-DOM / SVG Mermaid diagram renderer (zero external deps, DOM nodes only, CSP-safe presentation attributes).
 // Supports flowchart/graph, sequenceDiagram, stateDiagram, erDiagram, mindmap, and timeline.
 
 const NS = "http://www.w3.org/2000/svg";

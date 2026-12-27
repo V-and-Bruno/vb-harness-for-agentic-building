@@ -161,7 +161,17 @@ function parseImportedSkill(raw, filename) {
 }
 
 function skillsPanel(c, save) {
-  const editorSlot = el("div");
+  const editorInner = el("div", { class: "skill-drawer-inner" });
+  const editorSlot = el("div", { class: "skill-drawer" }, editorInner);
+  const showDrawer = (node) => {
+    editorInner.replaceChildren(node);
+    editorSlot.classList.remove("open");
+    requestAnimationFrame(() => editorSlot.classList.add("open"));
+  };
+  const closeDrawer = () => {
+    editorSlot.classList.remove("open");
+    setTimeout(() => { if (!editorSlot.classList.contains("open")) editorInner.replaceChildren(); }, 220);
+  };
   const openEditor = (initial = null) => {
     const editing = Boolean(initial?.editing);
     const keepOn = editing ? initial.on === true : true;
@@ -177,11 +187,11 @@ function skillsPanel(c, save) {
     nameIn.addEventListener("input", syncPreview);
     syncPreview();
     const warning = initial?.sourceUrl
-      ? el("div", { class: "verdict warn" },
-        el("div", { class: "row" }, icon("alert"), el("strong", { text: "Review before saving" })),
+      ? el("div", { class: "skill-warn" },
+        el("div", { class: "skill-warn-head" }, icon("alert"), el("strong", { text: "Review before saving" })),
         el("p", { class: "note", text: `Downloaded from ${initial.sourceUrl}. Read the instructions below carefully before saving. Untrusted skills can tell a model to do things you did not ask for.` }))
       : null;
-    editorSlot.replaceChildren(el("section", { class: "item" },
+    showDrawer(el("section", { class: "item" },
       el("strong", { text: editing ? `Edit /${initial.name}` : initial?.sourceUrl ? "Review GitHub skill" : "New skill" }),
       warning,
       el("label", { class: "stack" }, el("small", { text: "Name" }), nameIn, preview),
@@ -189,7 +199,7 @@ function skillsPanel(c, save) {
       el("label", { class: "stack" }, el("small", { text: "Instructions" }), bodyIn),
       el("div", { class: "row" },
         button(editing ? "Save changes" : "Save skill", () => save({ createSkill: { name: nameIn.value, description: descIn.value, body: bodyIn.value, on: keepOn } }), { primary: true }),
-        button("Cancel", () => editorSlot.replaceChildren(), { quiet: true }))));
+        button("Cancel", closeDrawer, { quiet: true }))));
     (editing ? descIn : nameIn).focus();
   };
   const openGitHubImport = () => {
@@ -225,15 +235,15 @@ function skillsPanel(c, save) {
         submit();
       }
     });
-    editorSlot.replaceChildren(el("section", { class: "item" },
+    showDrawer(el("section", { class: "item" },
       el("strong", { text: "Import from GitHub" }),
-      el("div", { class: "verdict warn" },
-        el("div", { class: "row" }, icon("alert"), el("strong", { text: "Only import skills from people you trust" })),
+      el("div", { class: "skill-warn" },
+        el("div", { class: "skill-warn-head" }, icon("alert"), el("strong", { text: "Only import skills from people you trust" })),
         el("p", { class: "note", text: "You are downloading instructions from outside VB Harness. A malicious skill can tell a model to take actions or share information you did not intend. You will see the full text to review before anything is saved." })),
       el("div", { class: "row" },
         urlIn,
         button("Fetch", submit, { primary: true }),
-        button("Cancel", () => editorSlot.replaceChildren(), { quiet: true })),
+        button("Cancel", closeDrawer, { quiet: true })),
       status));
     urlIn.focus();
   };
@@ -243,7 +253,7 @@ function skillsPanel(c, save) {
     try {
       openEditor(parseImportedSkill(await file.text(), file.name));
     } catch {
-      editorSlot.replaceChildren(el("p", { class: "needs", text: "Could not read that file. Try a plain .md or .txt file." }));
+      showDrawer(el("p", { class: "needs", text: "Could not read that file. Try a plain .md or .txt file." }));
     }
   };
   fileIn.addEventListener("change", () => {
@@ -268,7 +278,7 @@ function skillsPanel(c, save) {
   const listWrap = c.skills.length > 0
     ? el("section", { class: "item" }, c.skills.map(rowOf))
     : el("p", { class: "note", text: "No skills yet. Click New skill to write one in plain words, import a .md file, or import from GitHub." });
-  const dropZone = el("div", { class: "stack drop" },
+  const dropZone = el("div", { class: "stack skill-drop" },
     el("p", { text: "Instructions for one kind of work. A model reads one when your request fits it, or when you start a message with its name, such as /review. You can also drop a .md file anywhere here." }),
     el("div", { class: "row" },
       button("New skill", () => openEditor(), { primary: true }),

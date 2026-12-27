@@ -43,27 +43,53 @@ function isDarkUi() {
 }
 
 const storageKey = (chatId) => `vbh.diagrams.${chatId || "scratch"}`;
+const SAVED_LIBRARY_KEY = "vbh.diagrams.saved";
 
 /** Whether this chat already has saved diagrams in localStorage. */
 export function hasSavedDiagrams(chatId) {
   return chatId ? loadSaved(chatId).length > 0 : false;
 }
 
-function loadSaved(chatId) {
+function loadListFrom(key) {
   try {
-    const raw = localStorage.getItem(storageKey(chatId));
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((d) => d && typeof d.id === "string" && typeof d.title === "string" && typeof d.code === "string").slice(0, 30);
+    return parsed
+      .filter((d) => d && typeof d.id === "string" && typeof d.title === "string" && typeof d.code === "string")
+      .map((d) => ({
+        id: d.id,
+        title: d.title,
+        code: d.code,
+        theme: THEME_CHOICES.some(([id]) => id === d.theme) ? d.theme : "auto",
+        ...(d.hidden === true ? { hidden: true } : {}),
+      }))
+      .slice(0, 40);
   } catch {
     return [];
   }
 }
 
-function saveList(chatId, list) {
+function saveListTo(key, list) {
   try {
-    localStorage.setItem(storageKey(chatId), JSON.stringify(list.slice(0, 30)));
+    localStorage.setItem(key, JSON.stringify(list.slice(0, 40)));
   } catch { /* ignore quota errors */ }
+}
+
+function loadSaved(chatId) {
+  return loadListFrom(storageKey(chatId));
+}
+
+function saveList(chatId, list) {
+  saveListTo(storageKey(chatId), list);
+}
+
+function loadLibrary() {
+  return loadListFrom(SAVED_LIBRARY_KEY);
+}
+
+function saveLibrary(list) {
+  saveListTo(SAVED_LIBRARY_KEY, list);
 }
 
 const newId = () => `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -82,6 +108,7 @@ export function renderDiagram(opts = {}) {
     const existing = saved.find((d) => d.title === title && d.code.trim() === code.trim());
     if (existing) {
       existing.theme = theme;
+      delete existing.hidden;
       saveList(chatId, saved);
       return existing;
     }
@@ -93,7 +120,7 @@ export function renderDiagram(opts = {}) {
 
   let active = initial && typeof initial.code === "string"
     ? upsertDiagram(initial)
-    : (saved[0] ?? null);
+    : (saved.find((d) => !d.hidden) ?? saved[0] ?? null);
 
   const state = {
     id: active?.id ?? null,
@@ -253,14 +280,74 @@ export function renderDiagram(opts = {}) {
     })));
   };
 
+  const openSessionMenu = (anchor) => {
+    const items = saved.length > 0
+      ? saved.map((d) => ({
+        label: d.hidden ? `${d.title} (hidden)` : d.title,
+        checked: d.id === state.id,
+        action: () => {
+          delete d.hidden;
+          saveList(chatId, saved);
+          selectEntry(d);
+        },
+      }))
+      : [{ label: "No diagrams in this session yet", disabled: true }];
+    menu(anchor, items);
+  };
+
+  const openSavedLibraryMenu = (anchor) => {
+    const lib = loadLibrary();
+    const items = lib.length > 0
+      ? lib.map((d) => ({
+        label: d.title,
+        action: () => {
+          const entry = upsertDiagram({ title: d.title, code: d.code, theme: d.theme });
+          selectEntry(entry);
+        },
+      }))
+      : [{ label: "No saved diagrams yet", disabled: true }];
+    menu(anchor, items);
+  };
+
+  const saveToSavedLibrary = () => {
+    if (!state.code.trim()) {
+      showToast("Write or generate a diagram first");
+      return;
+    }
+    const lib = loadLibrary();
+    const title = state.title.trim() || "Untitled diagram";
+    const existing = lib.find((d) => d.title === title);
+    if (existing) {
+      existing.code = state.code;
+      existing.theme = state.theme;
+    } else {
+      lib.unshift({ id: newId(), title, code: state.code, theme: state.theme });
+    }
+    saveLibrary(lib);
+    showToast(`Saved "${title}" to Saved Diagrams`);
+  };
+
+  const hideCurrentFromList = () => {
+    if (state.id === null) return;
+    const hit = saved.find((d) => d.id === state.id);
+    if (!hit) return;
+    hit.hidden = true;
+    saveList(chatId, saved);
+    const next = saved.find((d) => !d.hidden) ?? null;
+    selectEntry(next, { openCode: next === null });
+    showToast(`Removed "${hit.title}" from list (kept in Session diagrams)`);
+  };
+
   const openDiagramMenu = (anchor) => {
+    const visible = saved.filter((d) => !d.hidden);
+    const libCount = loadLibrary().length;
     const items = [
-      ...saved.map((d) => ({
+      ...visible.map((d) => ({
         label: d.title,
         checked: d.id === state.id,
         action: () => selectEntry(d),
       })),
-      ...(saved.length > 0 ? [{ line: true }] : []),
+      ...(visible.length > 0 ? [{ line: true }] : []),
       {
         label: "New blank diagram",
         icon: "plus",
@@ -270,6 +357,27 @@ export function renderDiagram(opts = {}) {
           saveList(chatId, saved);
           selectEntry(item, { openCode: true });
         },
+      },
+      ...(state.code.trim() ? [{
+        label: "Save to Saved Diagrams",
+        icon: "download",
+        action: saveToSavedLibrary,
+      }] : []),
+      ...(state.id !== null ? [{
+        label: "Remove from list",
+        icon: "x",
+        action: hideCurrentFromList,
+      }] : []),
+      { line: true },
+      {
+        label: saved.length > 0 ? `Session diagrams (${saved.length}) ›` : "Session diagrams ›",
+        icon: "list",
+        action: () => openSessionMenu(anchor),
+      },
+      {
+        label: libCount > 0 ? `Saved Diagrams (${libCount}) ›` : "Saved Diagrams ›",
+        icon: "folder",
+        action: () => openSavedLibraryMenu(anchor),
       },
       {
         label: "Templates ›",
@@ -282,11 +390,12 @@ export function renderDiagram(opts = {}) {
 
   const deleteCurrent = async () => {
     if (state.id === null) return;
-    if (!await confirmed(`Delete "${state.title}"?`, "Removes this diagram from this chat.", "Delete", true)) return;
+    if (!await confirmed(`Delete "${state.title}" permanently?`, "Removes this diagram from this chat.", "Delete", true)) return;
     const idx = saved.findIndex((d) => d.id === state.id);
     if (idx !== -1) saved.splice(idx, 1);
     saveList(chatId, saved);
-    selectEntry(saved[0] ?? null, { openCode: saved.length === 0 });
+    const next = saved.find((d) => !d.hidden) ?? null;
+    selectEntry(next, { openCode: next === null });
     showToast("Diagram deleted");
   };
 
@@ -339,7 +448,8 @@ export function renderDiagram(opts = {}) {
         drawBar();
         if (state.showCode) codeIn.focus();
       }, { icon: "code", quiet: true }),
-      state.id !== null && el("button", { type: "button", class: "btn quiet danger", "aria-label": "Delete this diagram", title: "Delete this diagram", onclick: () => void deleteCurrent() }, icon("trash")),
+      state.id !== null && el("button", { type: "button", class: "btn quiet", "aria-label": "Remove from list", title: "Remove from list (keeps in Session diagrams)", onclick: hideCurrentFromList }, icon("x")),
+      state.id !== null && el("button", { type: "button", class: "btn quiet danger", "aria-label": "Delete this diagram permanently", title: "Delete this diagram permanently", onclick: () => void deleteCurrent() }, icon("trash")),
       el("span", { class: "grow" }),
       button("−", () => zoomAt(state.zoom - 0.2), { quiet: true, title: "Zoom out" }),
       button(`${Math.round(state.zoom * 100)}%`, fitView, { quiet: true, title: "Fit diagram to canvas" }),

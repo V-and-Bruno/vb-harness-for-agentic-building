@@ -1116,8 +1116,22 @@ dialog[open] { animation: dialog-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 .skel-line { height: 14px; }
 .skel.w80 { width: 80%; } .skel.w72 { width: 72%; } .skel.w64 { width: 64%; } .skel.w56 { width: 56%; }
 
+/* Skills drop zone, smooth drawer, warning callout, and Archived sidebar toggle */
+.skill-drop { border: 1.5px solid transparent; border-radius: 10px; transition: border-color 0.15s, background 0.15s; }
+.skill-drop.over { border-style: dashed; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.skill-drawer { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease; }
+.skill-drawer.open { grid-template-rows: 1fr; opacity: 1; }
+.skill-drawer-inner { overflow: hidden; min-height: 0; }
+.skill-warn { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 9px; border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--bg)); }
+.skill-warn-head { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13.5px; }
+.skill-warn-head .icon { color: var(--warn); flex: none; }
+.skill-warn p { margin: 0; line-height: 1.48; }
+.archived-toggle { margin-top: 10px; color: var(--faint); font-size: 12.5px; }
+.archived-toggle:hover { color: var(--text); }
+
 @media (prefers-reduced-motion: reduce) {
   .skel, .side, .panel, .menu, .model-pop, dialog[open], .toast, .pg-toast, .user-actions, .msg-flash,
+  .skill-drawer, .skill-drop,
   .weekdays button::before, .tp-mer::before, .tm-scope::before,
   .mp-cell i::after, .mp-tab::before, .mp-row::before { animation: none !important; transition: none !important; }
 }

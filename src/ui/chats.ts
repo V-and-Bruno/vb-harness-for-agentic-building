@@ -75,10 +75,12 @@ export interface Chat {
   source?: { app: string; count: number };
   /** the reminder that writes here: this chat never goes to another model than the reminder's */
   reminder?: string;
+  /** hidden from the main sidebar list, shown under Archived */
+  archived?: boolean;
 }
 
 /** What the sidebar shows; run is the chat's latest build. */
-export interface ChatSummary { id: string; title: string; updated: string; run?: string; reminder?: string }
+export interface ChatSummary { id: string; title: string; updated: string; run?: string; reminder?: string; archived?: boolean }
 
 /** Chats, saved as chats/<id>.json (git-ignored, DESIGN.md 11.3). */
 export class Chats {
@@ -108,7 +110,7 @@ export class Chats {
     if (known?.sig === sig) return known.summary;
     const chat = this.#read(id);
     const run = chat?.messages.findLast((m) => m.role === "build")?.runId;
-    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run }), ...(chat.reminder === undefined ? {} : { reminder: chat.reminder }) };
+    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run }), ...(chat.reminder === undefined ? {} : { reminder: chat.reminder }), ...(chat.archived === true ? { archived: true } : {}) };
     this.#index.set(id, { sig, summary });
     return summary;
   }
@@ -152,6 +154,14 @@ export class Chats {
     chat.updated = isoSeconds(new Date());
     writeJson(this.#path(chat.id), chat);
     return chat;
+  }
+
+  /** Archive or unarchive a chat. */
+  setArchived(id: unknown, archived: boolean): Chat {
+    return this.update(id, (chat) => {
+      if (archived) chat.archived = true;
+      else delete chat.archived;
+    });
   }
 
   /** Add a message; the first one names the chat. */

@@ -437,7 +437,7 @@ export async function renderPlayground(opts = {}) {
           const chatTitle = prev?.chatTitle ?? (chatId === "scratch" ? "Scratchpad" : app.chat?.title ?? "This chat");
           const entry = { ...d, chatTitle };
           saved.current = [entry, ...saved.current.filter((x) => x.id !== d.id)];
-          if (!pg.showGallery && !opts.runId) drawTargetBar();
+          if (!pg.showGallery) drawTargetBar();
         }
       } catch (e) {
         showToast(e.message);
@@ -594,18 +594,17 @@ export async function renderPlayground(opts = {}) {
   };
 
   const drawTargetBar = () => {
-    if (opts.runId) {
-      targetRow.hidden = true;
-      return;
-    }
     targetRow.hidden = false;
     const choices = [[null, "Blank canvas"], ...app.projects.map((p) => [p.name, p.name])];
     const current = pg.state.project ?? null;
-    const designsBtn = button("Designs", () => {
+    const designCount = saved.current.length;
+    const designsLabel = pg.showGallery ? "Close designs" : designCount > 0 ? `Designs (${designCount})` : "Designs";
+    const designsBtn = button(designsLabel, () => {
       pg.showGallery = !pg.showGallery;
       drawTargetBar();
       drawPreview();
-    }, { quiet: true, "aria-expanded": String(pg.showGallery), title: "Saved designs and a blank canvas" });
+    }, { quiet: true, "aria-expanded": String(pg.showGallery), title: "Switch between saved designs or start a blank canvas" });
+    const newBtn = button("New", () => resetToBlank(), { quiet: true, icon: "plus", title: "Start a new blank design canvas" });
     const deleteBtn = pg.designId ? button("Delete", async () => {
       const id = pg.designId;
       if (!id) return;
@@ -623,10 +622,15 @@ export async function renderPlayground(opts = {}) {
       }
     }, { quiet: true, icon: "trash", title: "Delete this design" }) : null;
     targetRow.replaceChildren(
-      el("span", { class: "note", text: "Designing" }),
-      dropdown("Design", choices, current, (val) => void switchTarget(val)),
+      ...(!opts.runId ? [
+        el("span", { class: "note", text: "Designing" }),
+        dropdown("Design", choices, current, (val) => void switchTarget(val)),
+      ] : [
+        el("span", { class: "note", text: pg.title || pg.state.siteName || "Design" }),
+      ]),
       el("span", { class: "grow" }),
       deleteBtn,
+      newBtn,
       designsBtn,
     );
   };

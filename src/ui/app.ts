@@ -164,7 +164,7 @@ export class App {
     ["GET", /^\/api\/chats$/, (r) => jsonReply(this.#chatList(r.remote))],
     ["POST", /^\/api\/chats$/, (r) => jsonReply(this.#chats.create(this.#modelChoice(bodyOf(r)["model"])))],
     ["GET", /^\/api\/chats\/([\w-]+)$/, (_, [id]) => jsonReply(this.#chats.get(id))],
-    ["POST", /^\/api\/chats\/([\w-]+)\/(rename|delete|model|send|compact|clear)$/, (r, [id = "", action]) => this.#chatAction(id, action, bodyOf(r))],
+    ["POST", /^\/api\/chats\/([\w-]+)\/(rename|delete|archive|model|send|compact|clear)$/, (r, [id = "", action]) => this.#chatAction(id, action, bodyOf(r))],
     ["GET", /^\/api\/streams\/([0-9a-f]{16})$/, (r, [id = ""]) => streamReply(async (events) =>
       this.#loaded === null ? events.event("error", { error: "no model is set up" }) : this.#loaded.conversation.run(id, events, r.remote))],
     ["POST", /^\/api\/streams\/([0-9a-f]{16})\/stop$/, (_, [id = ""]) => jsonReply({ stopped: this.#loaded?.conversation.stop(id) ?? false })],
@@ -464,6 +464,7 @@ export class App {
       return jsonReply({ deleted: id });
     }
     if (action === "rename") return jsonReply(this.#chats.rename(id, data["title"]));
+    if (action === "archive") return jsonReply(this.#chats.setArchived(id, data["archived"] !== false));
     if (action === "compact") return jsonReply(await this.#ready().conversation.compact(id));
     if (action === "model") return jsonReply(this.#switchModel(id, data));
     return data["mode"] === "build" ? this.#sendBuild(id, data) : this.#sendChat(id, data);
