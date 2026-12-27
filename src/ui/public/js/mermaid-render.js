@@ -147,15 +147,22 @@ function parseFlowchart(lines) {
       groupStack.pop();
       continue;
     }
-    // Edge formats: A -->|label| B, A -- label --> B, A -.-> B, A ==> B, A --- B
-    const edgeRe = /^(.+?)\s*(?:(-->|-\.->|==>|---)\s*(?:\|([^|]+)\|)?|--\s+([^->]+?)\s+(-->|-\.->|==>))\s*(.+)$/;
-    const em = edgeRe.exec(line);
-    if (em) {
-      const fromId = ensureNode(em[1]);
-      const toId = ensureNode(em[6]);
-      const arrow = em[2] || em[5] || "-->";
-      const label = (em[3] || em[4] || "").trim().replace(/^"(.*)"$/, "$1");
-      if (fromId && toId) edges.push({ from: fromId, to: toId, label, arrow });
+    // Edge formats (supports chained edges like A --> B --> C): A -->|label| B, A -- label --> B, A -.-> B, A ==> B, A --- B
+    const connRe = /\s*(?:(-->|-\.->|==>|---)\s*(?:\|([^|]+)\|)?|--\s+(.+?)\s+(-->|-\.->|==>))\s*/g;
+    const matches = [...line.matchAll(connRe)];
+    if (matches.length > 0) {
+      let prevEnd = 0;
+      const parts = [];
+      for (const m of matches) {
+        parts.push({ node: line.slice(prevEnd, m.index).trim(), arrow: m[1] || m[4] || "-->", label: (m[2] || m[3] || "").trim().replace(/^"(.*)"$/, "$1") });
+        prevEnd = m.index + m[0].length;
+      }
+      parts.push({ node: line.slice(prevEnd).trim(), arrow: null, label: "" });
+      for (let i = 0; i < parts.length - 1; i += 1) {
+        const fromId = ensureNode(parts[i].node);
+        const toId = ensureNode(parts[i + 1].node);
+        if (fromId && toId) edges.push({ from: fromId, to: toId, label: parts[i].label, arrow: parts[i].arrow });
+      }
       continue;
     }
     ensureNode(line);

@@ -226,11 +226,11 @@ const MANUAL_TOPICS: Record<string, string> = {
 /** Return the compact menu or a focused Q/A topic for Diagram Mode. */
 export function diagramManual(topic?: string): string {
   const key = (topic ?? "menu").trim().toLowerCase() || "menu";
-  if (key in MANUAL_TOPICS) return MANUAL_TOPICS[key]!;
+  if (Object.hasOwn(MANUAL_TOPICS, key)) return MANUAL_TOPICS[key]!;
   return `Unknown topic "${key}".\n\n${MANUAL_TOPICS["menu"]!}`;
 }
 
-const VALID_HEADER = /^(?:flowchart\s+(?:TD|TB|LR|RL|BT)|graph\s+(?:TD|TB|LR|RL|BT)|sequenceDiagram|stateDiagram-v2|stateDiagram|erDiagram|classDiagram|mindmap|timeline)\b/;
+const VALID_HEADER = /^(?:flowchart\s+(?:TD|TB|LR|RL|BT)|graph\s+(?:TD|TB|LR|RL|BT)|sequenceDiagram|stateDiagram-v2|stateDiagram|erDiagram|mindmap|timeline)\b/;
 const NODE_ID = /^[A-Za-z_][A-Za-z0-9_-]{0,40}$/;
 const MAX_CODE = 24_000;
 
@@ -247,13 +247,15 @@ export function validateMermaid(raw: string): { ok: true; code: string } | { ok:
       hint: "Start with flowchart TD, flowchart LR, sequenceDiagram, stateDiagram-v2, erDiagram, mindmap, or timeline. Call diagram_manual() for examples.",
     };
   }
-  let depth = 0;
-  for (const line of lines) {
-    if (/^subgraph\b/.test(line)) depth += 1;
-    else if (line === "end") depth -= 1;
-    if (depth < 0) return { ok: false, error: "Extra `end` with no matching `subgraph`.", hint: "Call diagram_manual({ topic: \"qa-subgraphs\" })." };
+  if (/^(?:flowchart|graph)\b/.test(first)) {
+    let depth = 0;
+    for (const line of lines) {
+      if (/^subgraph\b/.test(line)) depth += 1;
+      else if (line === "end") depth -= 1;
+      if (depth < 0) return { ok: false, error: "Extra `end` with no matching `subgraph`.", hint: "Call diagram_manual({ topic: \"qa-subgraphs\" })." };
+    }
+    if (depth > 0) return { ok: false, error: `Missing ${depth} closing \`end\` for subgraph.`, hint: "Close every `subgraph` with `end` on its own line." };
   }
-  if (depth > 0) return { ok: false, error: `Missing ${depth} closing \`end\` for subgraph.`, hint: "Close every `subgraph` with `end` on its own line." };
   return { ok: true, code };
 }
 

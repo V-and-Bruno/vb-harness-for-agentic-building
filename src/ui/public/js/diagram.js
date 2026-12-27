@@ -31,11 +31,7 @@ let activeDiagramSink = null;
 /** Push a live agent diagram update into the currently mounted Diagram panel, if any. */
 export function applyDiagramCanvas(patch) {
   if (!patch || typeof patch !== "object") return false;
-  if (activeDiagramSink) {
-    activeDiagramSink(patch);
-    return true;
-  }
-  return false;
+  return activeDiagramSink ? activeDiagramSink(patch) : false;
 }
 
 function isDarkUi() {
@@ -110,6 +106,7 @@ export function renderDiagram(opts = {}) {
   const drawBar = () => {
     const matchedTpl = TEMPLATES.find((t) => t.code.trim() === state.code.trim())?.id ?? "";
     const tplChoices = [...(matchedTpl ? [] : [["", state.title]]), ...TEMPLATES.map((t) => [t.id, t.label])];
+    const copyBtn = button("Copy", () => void copy(state.code, copyBtn), { icon: "copy", quiet: true });
     bar.replaceChildren(
       dropdown("Diagram template", tplChoices, matchedTpl, (id) => {
         const tpl = TEMPLATES.find((t) => t.id === id);
@@ -135,7 +132,7 @@ export function renderDiagram(opts = {}) {
       button("−", () => { state.zoom = Math.max(0.5, +(state.zoom - 0.15).toFixed(2)); drawBar(); drawSvg(); }, { quiet: true, title: "Zoom out" }),
       button(`${Math.round(state.zoom * 100)}%`, () => { state.zoom = 1; drawBar(); drawSvg(); }, { quiet: true, title: "Reset zoom" }),
       button("+", () => { state.zoom = Math.min(2, +(state.zoom + 0.15).toFixed(2)); drawBar(); drawSvg(); }, { quiet: true, title: "Zoom in" }),
-      button("Copy", () => { void copy(state.code); showToast("Copied Mermaid code"); }, { icon: "copy", quiet: true }),
+      copyBtn,
       button("SVG", downloadSvg, { icon: "download", quiet: true, title: "Download SVG" }),
     );
   };
@@ -148,7 +145,7 @@ export function renderDiagram(opts = {}) {
   activeDiagramSink = (patch) => {
     if (!root.isConnected) {
       activeDiagramSink = null;
-      return;
+      return false;
     }
     if (typeof patch.title === "string" && patch.title.trim()) state.title = patch.title.trim().slice(0, 80);
     if (typeof patch.code === "string" && patch.code.trim()) {
@@ -159,6 +156,7 @@ export function renderDiagram(opts = {}) {
     drawBar();
     drawSvg();
     showToast(typeof patch.note === "string" && patch.note.trim() ? patch.note.trim().slice(0, 120) : `Updated: ${state.title}`);
+    return true;
   };
 
   drawBar();
