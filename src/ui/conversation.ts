@@ -115,6 +115,11 @@ export class Conversation {
     return (await Promise.all([...this.#o.config.profiles.values()].map((p) => this.#modelsOf(p)))).flat();
   }
 
+  /** @returns each configured profile's default model without probing servers or CLIs (fast startup) */
+  cachedModels(): ModelEntry[] {
+    return [...this.#o.config.profiles.values()].map((p) => ({ profile: p.name, model: p.model, label: `${p.name} · ${p.model}` }));
+  }
+
   /** @throws ModelUnavailableError unless the server has this very model: some servers would answer with another one */
   async mustList({ profile: name, model }: ModelChoice): Promise<void> {
     const profile = this.#o.config.profiles.get(name);
@@ -391,7 +396,7 @@ export class Conversation {
       return other === undefined ? [] : [{ name, trusted: this.#o.trusts?.(other, other.model) === true, ask: (question) => this.#askHelper(other, question, assistant?.readFrom ?? null) }];
     });
     const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
-    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma });
+    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma, designCanvas: true });
   }
 
   // Designs the user linked to in this chat, for a model that can call tools. A link in a reply, a file or a design counts for nothing.

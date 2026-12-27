@@ -8,6 +8,7 @@ import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } fr
 import { $, alive, announce, button, copy, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
+import { applyToDesign } from "./panel.js";
 import { homeNote, homeProgress, loadProgress } from "./progress.js";
 import { makeWebsite } from "./projects.js";
 import { reuseMark } from "./reuse.js";
@@ -181,12 +182,28 @@ function buildRequestFrom(text) {
 const BUILDABLE_TAG = /\n?\[buildable\]\s*$/i;
 const cleanReply = (text) => String(text ?? "").replace(BUILDABLE_TAG, "").trimEnd();
 
+/** Extract the latest fenced ```design-canvas JSON block from a reply, if present and valid. */
+function extractDesignCanvas(text) {
+  let found = null;
+  const re = /```design-canvas\s*\n([\s\S]*?)```/gi;
+  let m;
+  while ((m = re.exec(String(text ?? ""))) !== null) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) found = parsed;
+    } catch { /* ignore invalid JSON */ }
+  }
+  return found;
+}
+
 const after = (text, isLast, use, buildable) => {
   const shown = cleanReply(text);
   if (!shown.trim()) return null;
-  const directions = !REMOTE && !app.chat?.reminder ? extractDesignDirections(shown) : [];
+  const canvas = !REMOTE && !app.chat?.reminder ? extractDesignCanvas(shown) : null;
+  const directions = !REMOTE && !app.chat?.reminder && !canvas ? extractDesignDirections(shown) : [];
   return el("div", { class: "row after" },
     copyButton(shown),
+    canvas && button("Show on Design canvas", () => void applyToDesign(canvas), { icon: "palette", quiet: true, title: "Apply this look to the live Design canvas" }),
     directions.length > 0 && button("Open in Design Playground", async () => {
       const proj = app.projects[0]?.name;
       const chatId = app.chat?.id ?? null;
@@ -217,7 +234,7 @@ function lookups(steps = []) {
   const label = el("span");
   let [n, project] = [0, true];
   const add = (s) => {
-    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for" }[s.tool] ?? "Looked at";
+    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", update_design: "Updated Design canvas:" }[s.tool] ?? "Looked at";
     list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma"].includes(s.tool) ? " (it did not work)" : " (not found)"}` }));
     project &&= !["skill", "mcp", "figma"].includes(s.tool);
     label.textContent = `${project ? "Looked at your project" : "Looked things up"} (${n += 1})`;
@@ -319,10 +336,19 @@ export function streamReply(id, chat, again) {
     if (asked === null) node.insertBefore((asked = helperRows()).node, body);
     asked.set(d, d.id);
   });
+  let paintedCanvas = false;
+  on("design", (d) => {
+    paintedCanvas = true;
+    if (!REMOTE) void applyToDesign(d);
+  });
   on("notice", (d) => node.insertBefore(el("p", { class: "remark" }, d.text, " ", d.text.includes("Settings → Models") && !REMOTE && button("Open Settings", () => go("settings", "models"))), body));
   on("done", (d) => {
     thought?.done(d.thinkingMs);
     paint();
+    if (!REMOTE && !paintedCanvas && !app.chat?.reminder) {
+      const canvas = extractDesignCanvas(text);
+      if (canvas) void applyToDesign(canvas);
+    }
     const buildable = d.finish === "stopped" ? false : d.buildable;
     node.append(...pageRows(steps), ...[after(text, true, d.usage, buildable)].filter(Boolean));
     announce("The reply is finished.");

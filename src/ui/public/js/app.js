@@ -79,9 +79,9 @@ function parseChatHash() {
   }
 }
 
-async function openHome() {
+async function openHome({ refreshProgress = true } = {}) {
   if (!await leave()) return;
-  await loadProgress();
+  if (refreshProgress) await loadProgress();
   app.chat = null;
   loadDraft();
   setMode(REMOTE ? "chat" : remembered("homeMode") || "build"); // a build works in a copy: nothing changes until the user keeps it
@@ -359,13 +359,21 @@ window.addEventListener("hashchange", () => {
 });
 
 try {
-  await loadState();
-  await loadProgress();
+  await loadState({ fast: true });
   $("chat-list").removeAttribute("aria-busy");
   $("view").removeAttribute("aria-busy");
   const linked = parseChatHash();
-  if (linked) await openChat(linked.id, linked.index).catch(() => openHome());
-  else await openHome();
+  if (linked) await openChat(linked.id, linked.index).catch(() => openHome({ refreshProgress: false }));
+  else await openHome({ refreshProgress: false });
+  void loadState().then(() => {
+    void drawChats();
+    drawTop();
+    sync();
+    if (app.state.configured && app.chat === null && !settingsOpen && !padOpen) drawHome();
+  }, () => {});
+  void loadProgress().then(() => {
+    if (app.state.configured && app.chat === null && !settingsOpen && !padOpen) drawHome();
+  }, () => {});
   void loadLimits();
   void loadTaskmaster();
   void loadReminders();

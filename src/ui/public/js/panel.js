@@ -7,7 +7,7 @@ import { fileDiff } from "./diff.js";
 import { $, announce, button, confirmed, copyButton, dialog, el, icon, problem, redraw, remember, remembered, working } from "./dom.js";
 import { highlight, langOf } from "./highlight.js";
 import { markdown } from "./markdown.js";
-import { renderPlayground } from "./playground.js";
+import { applyDesignCanvas, renderPlayground } from "./playground.js";
 
 // The panel beside the chat: whether the result is good, what changed, the files, and the live Design Playground. An edit is
 // saved as a commit on the build's own branch; the user's project stays as it is until they merge the branch.
@@ -16,6 +16,7 @@ const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"]
 const MIN_WIDTH = 360;
 let open = null; // {card, tab, file, changes, designOpts}
 let editor = null; // {path, version, saved, text(), saving: a promise while a save runs}
+let pendingCanvas = null;
 
 export const isOpen = (card) => open !== null && open.card === card;
 export const isDesignOpen = () => open !== null && open.tab === "design";
@@ -72,6 +73,23 @@ export async function openDesignPanel(opts = {}) {
   if (REMOTE) return;
   const card = opts.card ?? null;
   await openPanel(card, "design", null, opts);
+}
+
+/** Paint a live agent canvas update into Design Mode, opening the panel if needed. */
+export async function applyToDesign(patch) {
+  if (REMOTE || !patch) return;
+  if (isDesignOpen()) {
+    if (applyDesignCanvas(patch)) return;
+    pendingCanvas = pendingCanvas ? { ...pendingCanvas, ...patch } : patch;
+    return;
+  }
+  pendingCanvas = null;
+  await openDesignPanel({ canvas: patch });
+  if (pendingCanvas && isDesignOpen()) {
+    const next = pendingCanvas;
+    pendingCanvas = null;
+    applyDesignCanvas(next);
+  }
 }
 
 /** @returns false when the user stays with an unsaved edit */

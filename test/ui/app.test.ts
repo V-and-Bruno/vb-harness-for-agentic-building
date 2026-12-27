@@ -527,3 +527,16 @@ test("linking and fixing: only a real yes confirms, and the project is described
   assert.equal((await post("/api/projects/unlink", { name: "repo" })).status, 200);
   assert.deepEqual((await get("/api/projects")).json, []);
 }));
+
+test("GET /api/state?fast=1 returns configured models without probing servers", () => withDir((tmp) =>
+  withLlm({ models: [{ id: "m-live" }] }, (llm) =>
+    withUi(tmp, { config: rawConfig(llm.baseUrl) }, async ({ get }) => {
+      const modelHits = () => llm.requests.filter((r) => r.path.endsWith("/models")).length;
+      const fast = (await get("/api/state?fast=1")).json;
+      assert.equal(modelHits(), 0, "fast startup state never waits on /models");
+      assert.equal(fast.configured, true);
+      assert.ok(fast.models.length > 0, "fast startup returns configured profile models");
+      const full = (await get("/api/state")).json;
+      assert.equal(modelHits(), 1, "full state probes /models");
+      assert.ok(full.models.some((m: any) => m.model === "m-live"));
+    }))));
