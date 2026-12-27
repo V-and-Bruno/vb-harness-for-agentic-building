@@ -225,14 +225,62 @@ export async function syncLan() {
   else if ($("banner").textContent.startsWith("Phones")) banner(null);
 }
 
-/** The app does not update itself. It shows the download and the steps, for the way this copy was installed. */
+const updateActionLabel = (u) => (u?.git ? "Update now" : u?.installer ? "Download installer" : "Get it");
+
+/** Update dialog: one-click fast-forward pull for Git copies, direct OS installer for desktop releases, or zip fallback. */
 function showUpdate(u) {
-  const steps = u.git
-    ? [["Close VB Harness."], ["Open a terminal in this folder: ", el("code", { text: u.folder })], ["Type this and press Enter: ", el("code", { text: "git pull" }), copyButton("git pull")], ["Start VB Harness again."]]
-    : [["Press ", el("strong", { text: "Download" }), " below, then unzip the file."], ["Close VB Harness."],
-      ["Copy everything inside the new folder into this one, and choose ", el("strong", { text: "Replace" }), ": ", el("code", { text: u.folder }), copyButton(u.folder)], ["Start VB Harness again."]];
+  if (u.git) {
+    const status = el("div", { class: "stack" });
+    const manual = el("details", { class: "note" },
+      el("summary", { text: "Or update in a terminal" }),
+      el("ol", {},
+        el("li", { text: "Close VB Harness." }),
+        el("li", {}, "Open a terminal in this folder: ", el("code", { text: u.folder })),
+        el("li", {}, "Type this and press Enter: ", el("code", { text: "git pull" }), copyButton("git pull")),
+        el("li", { text: "Start VB Harness again." }),
+      ),
+    );
+    const runBtn = button("Update now", async () => {
+      runBtn.disabled = true;
+      status.replaceChildren(working("Updating VB Harness…"));
+      try {
+        const res = await post("/api/update", { confirm: true });
+        status.replaceChildren(el("p", {
+          class: "good",
+          text: res.alreadyUpToDate
+            ? `Already up to date. Close and reopen VB Harness if it still shows v${u.current}.`
+            : `Updated to v${u.latest}. Close and reopen VB Harness to start using it.`,
+        }));
+        banner(null);
+      } catch (e) {
+        status.replaceChildren(problem(e.message));
+        manual.open = true;
+        runBtn.disabled = false;
+      }
+    }, { primary: true });
+    dialog(`Update to v${u.latest}`, el("div", { class: "stack" },
+      el("p", { text: `VB Harness will pull v${u.latest} into this folder using git pull --ff-only. Your chats, projects and settings stay as they are.` }),
+      status,
+      manual,
+    ), [link(u.url, "What is new"), runBtn]);
+    return;
+  }
+
+  if (u.installer) {
+    dialog(`Update to v${u.latest}`, el("div", { class: "stack" },
+      el("ol", {},
+        el("li", {}, "Press ", el("strong", { text: "Download installer" }), " below."),
+        el("li", {}, "Open ", el("code", { text: u.installer.name }), " once it finishes downloading."),
+      ),
+      el("p", { class: "note", text: "Your chats, projects and settings stay as they are." }),
+    ), [link(u.url, "What is new"), el("a", { class: "btn primary", href: u.installer.url, target: "_blank", rel: "noopener noreferrer", text: "Download installer" })]);
+    return;
+  }
+
+  const steps = [["Press ", el("strong", { text: "Download" }), " below, then unzip the file."], ["Close VB Harness."],
+    ["Copy everything inside the new folder into this one, and choose ", el("strong", { text: "Replace" }), ": ", el("code", { text: u.folder }), copyButton(u.folder)], ["Start VB Harness again."]];
   dialog(`Get version ${u.latest}`, el("div", {}, el("ol", {}, steps.map((step) => el("li", {}, step))), el("p", { class: "note", text: "Your chats, projects and settings stay as they are." })),
-    [link(u.url, "What is new"), !u.git && el("a", { class: "btn primary", href: u.download, target: "_blank", rel: "noopener noreferrer", text: "Download" })]);
+    [link(u.url, "What is new"), el("a", { class: "btn primary", href: u.download, target: "_blank", rel: "noopener noreferrer", text: "Download" })]);
 }
 
 let latestUpdate = null;
@@ -245,7 +293,7 @@ export async function syncUpdate() {
   if (!u?.available || !u.latest || remembered("dismissedUpdate") === u.latest) return;
   if (!$("banner").hidden) return;
   banner(`VB Harness v${u.latest} is available (you have v${u.current}).`,
-    button("Get it", () => showUpdate(u), { primary: true }),
+    button(updateActionLabel(u), () => showUpdate(u), { primary: true }),
     el("a", { class: "btn quiet", href: u.url, target: "_blank", rel: "noopener noreferrer" }, "Release notes"),
     button("Dismiss", () => {
       remember("dismissedUpdate", u.latest);
@@ -268,7 +316,7 @@ async function helpTab() {
     } else if (u.available) {
       updateBox.replaceChildren(el("div", { class: "update-callout" },
         el("p", { class: "update-head" }, el("strong", { text: `Update available: v${u.latest}` }), el("span", { class: "note", text: `(you have v${u.current})` })),
-        el("div", { class: "row update-actions" }, button("Get it", () => showUpdate(u), { primary: true }), link(u.url, "Release notes"))));
+        el("div", { class: "row update-actions" }, button(updateActionLabel(u), () => showUpdate(u), { primary: true }), link(u.url, "Release notes"))));
     } else {
       updateBox.replaceChildren(el("p", { class: "good", text: `You are on the latest version (v${u.current}).` }));
     }

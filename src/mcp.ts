@@ -15,7 +15,7 @@ const PROTOCOL = "2025-06-18";
 const TIMEOUT_SEC = 60;
 const MAX_TOOLS = 40;
 const RESULT_CHARS = 20_000;
-const TOOL_NAME = /^[\w-]{1,64}$/;
+const TOOL_NAME = /^[\w.:-]{1,64}$/;
 
 export interface McpTool { name: string; description: string; schema: Json; readOnly: boolean }
 
@@ -25,6 +25,8 @@ export class McpClient {
   readonly #http: HttpLike;
   readonly #headers: Record<string, string>;
   #session: string | null = null;
+  #protocol: string = PROTOCOL;
+  #initialized = false;
   #id = 0;
 
   constructor(server: McpServer, http: HttpLike, env: Readonly<Partial<Env>>) {
@@ -36,13 +38,22 @@ export class McpClient {
 
   /** @returns the tools the user's setting allows. @throws ModelUnavailableError when the server does not answer */
   async tools(): Promise<McpTool[]> {
-    await this.#request("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "vb-harness", version: "1" } });
-    await this.#send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    const all = await this.allTools();
+    return this.server.tools === "read" ? all.filter((t) => t.readOnly) : all;
+  }
+
+  /** @returns every tool advertised by the server (before the read-only filter). @throws ModelUnavailableError */
+  async allTools(): Promise<McpTool[]> {
+    const init = await this.#request("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "vb-harness", version: "1" } });
+    if (typeof init["protocolVersion"] === "string" && init["protocolVersion"].trim() !== "") {
+      this.#protocol = init["protocolVersion"].trim();
+    }
+    this.#initialized = true;
+    await this.#send({ jsonrpc: "2.0", method: "notifications/initialized" }).catch(() => null);
     const { tools } = await this.#request("tools/list", {});
     return (Array.isArray(tools) ? tools : []).filter(isObject).flatMap((t) => {
       if (typeof t["name"] !== "string" || !TOOL_NAME.test(t["name"])) return [];
       const readOnly = isObject(t["annotations"]) && t["annotations"]["readOnlyHint"] === true;
-      if (this.server.tools === "read" && !readOnly) return [];
       return [{ name: t["name"], description: String(t["description"] ?? "").slice(0, 1000), schema: isObject(t["inputSchema"]) ? t["inputSchema"] : { type: "object", properties: {} }, readOnly }];
     }).slice(0, MAX_TOOLS);
   }
@@ -64,16 +75,35 @@ export class McpClient {
   }
 
   async #send(message: Json): Promise<Json | null> {
-    const headers = { ...this.#headers, ...(this.#session === null ? {} : { "Mcp-Session-Id": this.#session, "MCP-Protocol-Version": PROTOCOL }) };
-    const res = await this.#http.post(this.server.url ?? "", message, { headers, timeoutSec: TIMEOUT_SEC });
-    if (!isOk(res)) throw new ModelUnavailableError(`${this.server.name}: HTTP ${res.status}${/^\s*</.test(res.body) ? "" : ` ${errorText(res).slice(0, 160)}`}`);
+    const url = this.server.url ?? "";
+    const headers = {
+      ...this.#headers,
+      ...(this.#session === null ? {} : { "Mcp-Session-Id": this.#session }),
+      ...(this.#initialized ? { "MCP-Protocol-Version": this.#protocol } : {}),
+    };
+    let res;
+    try {
+      res = await this.#http.post(url, message, { headers, timeoutSec: TIMEOUT_SEC });
+    } catch (error) {
+      if (url.includes("3845/mcp")) {
+        throw new ModelUnavailableError(`${this.server.name}: Figma Desktop local MCP did not answer on 127.0.0.1:3845. Open Figma Desktop, switch to Dev Mode (or Preferences), and turn on Enable local MCP server.`);
+      }
+      throw error;
+    }
+    if (!isOk(res)) {
+      if (res.status === 401 && url.includes("mcp.figma.com")) {
+        throw new ModelUnavailableError(`${this.server.name}: Figma's hosted MCP (mcp.figma.com) requires OAuth sign-in. Use Figma Desktop's local MCP (http://127.0.0.1:3845/mcp) instead.`);
+      }
+      throw new ModelUnavailableError(`${this.server.name}: HTTP ${res.status}${/^\s*</.test(res.body) ? "" : ` ${errorText(res).slice(0, 160)}`}`);
+    }
     this.#session ??= res.session ?? null;
     if (isObject(res.json)) return res.json;
-    // Or as server-sent events: the one with this request's number is the answer.
-    for (const line of res.body.split("\n")) {
-      if (!line.startsWith("data:")) continue;
+    // Or as server-sent events: join multi-line data blocks and return the event matching this request's id.
+    for (const block of res.body.split(/\r?\n\r?\n/)) {
+      const data = block.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n");
+      if (data === "") continue;
       try {
-        const event: unknown = JSON.parse(line.slice(5));
+        const event: unknown = JSON.parse(data);
         if (isObject(event) && event["id"] === message["id"] && message["id"] !== undefined) return event;
       } catch {
         // a comment, or part of another message

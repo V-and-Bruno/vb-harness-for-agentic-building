@@ -57,7 +57,7 @@ import { keepBranch } from "./keep.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
-import { RELEASE_API, updateView } from "./update.ts";
+import { RELEASE_API, updateGitCheckout, updateView } from "./update.ts";
 import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
 import { Previews } from "./previews.ts";
 import { Publisher, type PublishRunner, onlineOf } from "./publish.ts";
@@ -93,6 +93,8 @@ export interface AppOptions {
   publishRunner?: PublishRunner;
   /** the time, for reminders */
   now?: () => Date;
+  /** test hook for the installation folder checked/updated by /api/update */
+  installDir?: string;
 }
 
 /** What needs a valid config: all of it is replaced when the config changes. */
@@ -147,6 +149,7 @@ export class App {
     ["GET", /^\/theme\.css$/, () => textReply(lookCss(loadLook(this.#home)), TYPES["css"])],
     ["GET", /^\/api\/state$/, async (r) => jsonReply(await this.#state(r.remote))],
     ["GET", /^\/api\/update$/, async (r) => jsonReply(r.remote ? { current: VERSION, latest: null, available: false } : await this.#updateCheck(r.query["refresh"] === "1"))],
+    ["POST", /^\/api\/update$/, async (r) => (r.remote ? errorReply(403, "updates are only available on this computer") : jsonReply(await this.#applyUpdate(bodyOf(r))))],
     ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
     ["GET", /^\/api\/context$/, async (r) => jsonReply(await this.#usage(r.query))],
     ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#loaded?.conversation.abilities(this.#modelChoice(r.query)) ?? { images: false, tools: false })],
@@ -336,6 +339,7 @@ export class App {
   async #state(remote = false): Promise<Json> {
     return { version: VERSION, ...(remote ? {} : { runtime: { node: process.version, platform: process.platform }, configPath: this.#file }), configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", chats: this.#chatList(remote), models: await this.#modelList(),
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
+      mcp: [...(this.#loaded?.config.mcp.values() ?? [])].map(({ name, on, url, tools }) => ({ name, on, url, tools })),
       missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
   }
 
@@ -1062,7 +1066,12 @@ export class App {
     const server = this.#ready().config.mcp.get(name);
     if (server === undefined) throw new ParseError("no such server");
     if (server.url === null) throw new ParseError("a program is started by an assistant, so it cannot be tried here");
-    return { tools: (await new McpClient(server, this.#http, this.#o.env).tools()).map(({ name: tool, description, readOnly }) => ({ name: tool, description, readOnly })) };
+    const all = await new McpClient(server, this.#http, this.#o.env).allTools();
+    const allowed = server.tools === "read" ? all.filter((t) => t.readOnly) : all;
+    return {
+      total: all.length,
+      tools: allowed.map(({ name: tool, description, readOnly }) => ({ name: tool, description, readOnly })),
+    };
   }
 
   #progressNow(): Json {
@@ -1167,9 +1176,17 @@ export class App {
     if (!refresh && this.#updateCache !== null && now - this.#updateCache.at < this.#updateCache.ttl) return this.#updateCache.result;
     const release = await this.#http.get(RELEASE_API, { headers: { Accept: "application/vnd.github+json", "User-Agent": `vb-harness/${VERSION}` }, timeoutSec: 5 })
       .then((res) => (isOk(res) ? res.json : null), () => null);
-    const result = updateView(release, VERSION, INSTALLED);
+    const result = updateView(release, VERSION, this.#o.installDir ?? INSTALLED);
     this.#updateCache = { at: now, ttl: result["latest"] === null ? 15 * 60 * 1000 : 6 * 60 * 60 * 1000, result };
     return result;
+  }
+
+  async #applyUpdate(data: Json): Promise<Json> {
+    if (data["confirm"] !== true) throw new ParseError("confirm before updating");
+    if (this.#builds.isBusy) throw new ConfigError("a build is still going: wait for it, or stop it first");
+    const res = await updateGitCheckout(this.#o.installDir ?? INSTALLED, this.#o.env, join(this.#home, ".cache"));
+    this.#updateCache = null;
+    return { ...res };
   }
 
   #ready(): Loaded {

@@ -252,8 +252,18 @@ function server(s, save) {
       if (tools === "all" && !await confirmed(`Allow every tool of ${name}?`, "Models could then also change or send things through it, without asking you each time.", "Allow", true)) return;
       await put({ tools });
     })), el("div", { class: "row" }, s.url !== null && button("Try it", async () => {
-      const { tools } = await post("/api/connections/test", { name });
-      out.replaceChildren(el("p", { class: "good", text: tools.length === 0 ? "It answers, but has no tools that only read." : `It answers. ${tools.length} tools: ${tools.map((t) => t.name).join(", ")}` }));
+      out.replaceChildren(working("Connecting…"));
+      try {
+        const { tools, total } = await post("/api/connections/test", { name });
+        const msg = tools.length > 0
+          ? `Connected. ${tools.length} tools: ${tools.map((t) => t.name).join(", ")}`
+          : total > 0
+            ? `Connected (${total} tools found), but none are marked read-only. Switch "What it may do" above to Everything to use them.`
+            : "Connected, but this server advertised no tools.";
+        out.replaceChildren(el("p", { class: tools.length > 0 ? "good" : "note", text: msg }));
+      } catch (e) {
+        out.replaceChildren(problem(e.message));
+      }
     }), button("Remove", async () => { if (await confirmed(`Remove ${name}?`, "Only the entry here is removed.", "Remove", true)) await save({ server: { name, value: null } }); }, { quiet: true })), out);
 }
 

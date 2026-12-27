@@ -513,7 +513,13 @@ export async function send() {
     const live = streamOf(app.chat);
     if (live !== null) await stop(true);
     const text = input().value;
-    const command = /^\/(compact|clear)$/.exec(text.trim())?.[1];
+    const command = /^\/(compact|clear|mcp)$/.exec(text.trim())?.[1];
+    if (command === "mcp") {
+      input().value = "";
+      remember(draftKey(), "");
+      pickMcp();
+      return;
+    }
     if (command && app.chat) {
       input().value = "";
       return go(command);
@@ -609,6 +615,32 @@ async function attach(files) {
   say(null);
 }
 
+function pickMcp(anchor = $("add")) {
+  const servers = app.state.mcp ?? [];
+  const items = servers.length > 0
+    ? [
+      { heading: "Tool servers (MCP)" },
+      ...servers.map((s) => ({
+        label: s.name,
+        detail: `${s.on ? "On" : "Off"} · ${s.tools === "all" ? "Everything" : "Read only"}${s.url ? ` · ${s.url}` : ""}`,
+        icon: "plug",
+        action: () => {
+          const rest = input().value.replace(/^\/mcp\s*/i, "").trim();
+          loadDraft(rest ? `Use ${s.name}: ${rest}` : `Use ${s.name} to `);
+          input().focus();
+        },
+      })),
+      ...(!REMOTE ? [{ line: true }, { label: "Manage tool servers…", icon: "sliders", action: () => go("settings", "tools") }] : []),
+    ]
+    : [
+      { heading: "Tool servers (MCP)" },
+      ...(!REMOTE
+        ? [{ label: "Connect Figma or another MCP server…", detail: "Open Settings → Skills and tools", icon: "plug", action: () => go("settings", "tools") }]
+        : [{ label: "No tool servers configured", detail: "Add them on the computer running VB Harness", icon: "plug", action: () => {} }]),
+    ];
+  menu(anchor, items);
+}
+
 function pickSkill() {
   menu($("add"), [{ heading: "Follow a skill" }, ...app.state.skills.map((s) => ({ label: `/${s.name}`, detail: s.description.slice(0, 90), icon: "list", action: () => {
     loadDraft(`/${s.name} ${input().value.replace(/^\/[\w-]+\s*/, "")}`);
@@ -626,6 +658,7 @@ function add() {
     { label: "Picture", detail: "PNG, JPEG or WebP", icon: "image", action: () => mode === "build" ? say("Pictures and files work in Chat.", true) : can.images ? choose(".png,.jpg,.jpeg,.webp") : say("This model cannot see pictures. Choose another model for that.", true) },
     { label: "Table or PDF", detail: "CSV, Excel or PDF", icon: "sheet", action: () => mode === "build" ? say("Pictures and files work in Chat.", true) : choose(".csv,.xlsx,.pdf") },
     mode === "chat" && app.state.skills?.length > 0 && { label: "Skill", detail: "Follow set instructions", icon: "list", action: pickSkill },
+    { label: "Tool servers (/mcp)", detail: app.state.mcp?.length ? `${app.state.mcp.filter((s) => s.on).length} connected` : "Connect Figma or MCP tools", icon: "plug", action: () => pickMcp($("add")) },
     !REMOTE && app.state.configured && { line: true },
     !REMOTE && app.state.configured && { label: "Add a project…", icon: "folderPlus", action: () => addProject() },
     !REMOTE && p?.preview && { label: `Preview ${p.name}`, icon: "play", action: () => preview({ project: p.name }) },
@@ -648,6 +681,7 @@ export function wireComposer() {
     remember(draftKey(), input().value);
     guess(about);
     say(null);
+    if (/^\/mcp$/i.test(input().value.trim())) pickMcp($("add"));
   });
   for (const off of ["blur", "pointerdown"]) input().addEventListener(off, dropGuess);
   input().addEventListener("keydown", (ev) => {
