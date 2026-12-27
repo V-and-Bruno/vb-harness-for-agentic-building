@@ -44,6 +44,11 @@ function isDarkUi() {
 
 const storageKey = (chatId) => `vbh.diagrams.${chatId || "scratch"}`;
 
+/** Whether this chat already has saved diagrams in localStorage. */
+export function hasSavedDiagrams(chatId) {
+  return chatId ? loadSaved(chatId).length > 0 : false;
+}
+
 function loadSaved(chatId) {
   try {
     const raw = localStorage.getItem(storageKey(chatId));
@@ -334,7 +339,7 @@ export function renderDiagram(opts = {}) {
         drawBar();
         if (state.showCode) codeIn.focus();
       }, { icon: "code", quiet: true }),
-      state.id !== null && button("", () => void deleteCurrent(), { icon: "trash", quiet: true, danger: true, title: "Delete this diagram" }),
+      state.id !== null && el("button", { type: "button", class: "btn quiet danger", "aria-label": "Delete this diagram", title: "Delete this diagram", onclick: () => void deleteCurrent() }, icon("trash")),
       el("span", { class: "grow" }),
       button("−", () => zoomAt(state.zoom - 0.2), { quiet: true, title: "Zoom out" }),
       button(`${Math.round(state.zoom * 100)}%`, fitView, { quiet: true, title: "Fit diagram to canvas" }),

@@ -362,7 +362,7 @@ export class Assistants {
       return { r, text, failure, used };
     };
     let attempt = await runOnce(wantThinking);
-    if (wantThinking && !attempt.r.success && attempt.text.trim() === "" && /unrecognized (?:flag|option)|unknown (?:flag|option)/i.test(attempt.failure || attempt.r.stderr)) {
+    if (wantThinking && !o.signal?.aborted && !attempt.r.success && attempt.text.trim() === "" && /unrecognized (?:flag|option)|unknown (?:flag|option)/i.test(attempt.failure || attempt.r.stderr)) {
       this.#noThinking.add(a.id);
       attempt = await runOnce(false);
     }
