@@ -435,27 +435,29 @@ export function renderDiagram(opts = {}) {
     );
     const copyBtn = button("Copy", () => void copy(state.code, copyBtn), { icon: "copy", quiet: true });
     bar.replaceChildren(
-      picker,
-      dropdown("Diagram theme", THEME_CHOICES, state.theme, (theme) => {
-        state.theme = theme;
-        persistCurrent();
-        drawBar();
-        drawSvg();
-      }),
-      button(state.showCode ? "Hide code" : "Code", () => {
-        state.showCode = !state.showCode;
-        editorWrap.hidden = !state.showCode;
-        drawBar();
-        if (state.showCode) codeIn.focus();
-      }, { icon: "code", quiet: true }),
-      state.id !== null && el("button", { type: "button", class: "btn quiet", "aria-label": "Remove from list", title: "Remove from list (keeps in Session diagrams)", onclick: hideCurrentFromList }, icon("x")),
-      state.id !== null && el("button", { type: "button", class: "btn quiet danger", "aria-label": "Delete this diagram permanently", title: "Delete this diagram permanently", onclick: () => void deleteCurrent() }, icon("trash")),
-      el("span", { class: "grow" }),
-      button("−", () => zoomAt(state.zoom - 0.2), { quiet: true, title: "Zoom out" }),
-      button(`${Math.round(state.zoom * 100)}%`, fitView, { quiet: true, title: "Fit diagram to canvas" }),
-      button("+", () => zoomAt(state.zoom + 0.2), { quiet: true, title: "Zoom in" }),
-      copyBtn,
-      button("SVG", downloadSvg, { icon: "download", quiet: true, title: "Download SVG" }),
+      ...[
+        picker,
+        dropdown("Diagram theme", THEME_CHOICES, state.theme, (theme) => {
+          state.theme = theme;
+          persistCurrent();
+          drawBar();
+          drawSvg();
+        }),
+        button(state.showCode ? "Hide code" : "Code", () => {
+          state.showCode = !state.showCode;
+          editorWrap.hidden = !state.showCode;
+          drawBar();
+          if (state.showCode) codeIn.focus();
+        }, { icon: "code", quiet: true }),
+        state.id !== null && el("button", { type: "button", class: "btn quiet", "aria-label": "Remove from list", title: "Remove from list (keeps in Session diagrams)", onclick: hideCurrentFromList }, icon("x")),
+        state.id !== null && el("button", { type: "button", class: "btn quiet danger", "aria-label": "Delete this diagram permanently", title: "Delete this diagram permanently", onclick: () => void deleteCurrent() }, icon("trash")),
+        el("span", { class: "grow" }),
+        button("−", () => zoomAt(state.zoom - 0.2), { quiet: true, title: "Zoom out" }),
+        button(`${Math.round(state.zoom * 100)}%`, fitView, { quiet: true, title: "Fit diagram to canvas" }),
+        button("+", () => zoomAt(state.zoom + 0.2), { quiet: true, title: "Zoom in" }),
+        copyBtn,
+        button("SVG", downloadSvg, { icon: "download", quiet: true, title: "Download SVG" }),
+      ].filter(Boolean),
     );
   };
 
