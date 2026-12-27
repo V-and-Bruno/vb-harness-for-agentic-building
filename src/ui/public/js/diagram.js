@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
-import { announce, button, copy, dropdown, el, problem } from "./dom.js";
+import { app } from "./api.js";
+import { announce, button, confirmed, copy, dropdown, el, icon, menu, problem } from "./dom.js";
 import { renderMermaidSvg } from "./mermaid-render.js";
 
-// Diagram Mode: live interactive Mermaid SVG canvas with starter templates, themes, zoom, editable source, and SVG export.
-// Pure DOM + SVG only (I15).
+// Diagram Mode: pannable, zoomable Mermaid SVG canvas with per-chat saved diagrams, blank canvas creation,
+// "Templates >" submenu, theme picker, live code editor, copy, and SVG export. Pure DOM + SVG only (I15).
 
 const TEMPLATES = [
   { id: "web-app", label: "Web App Architecture", code: `flowchart LR\n  User(["User Browser"]) --> CDN["Edge CDN"]\n  CDN --> Web["Web App"]\n  Web --> API["API Server"]\n  API --> DB[("Primary Database")]\n  API --> Cache[("Redis Cache")]` },
@@ -41,28 +42,79 @@ function isDarkUi() {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
 }
 
+const storageKey = (chatId) => `vbh.diagrams.${chatId || "scratch"}`;
+
+function loadSaved(chatId) {
+  try {
+    const raw = localStorage.getItem(storageKey(chatId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((d) => d && typeof d.id === "string" && typeof d.title === "string" && typeof d.code === "string").slice(0, 30);
+  } catch {
+    return [];
+  }
+}
+
+function saveList(chatId, list) {
+  try {
+    localStorage.setItem(storageKey(chatId), JSON.stringify(list.slice(0, 30)));
+  } catch { /* ignore quota errors */ }
+}
+
+const newId = () => `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
 /** Render Diagram Mode inside the right-hand panel body. */
 export function renderDiagram(opts = {}) {
-  const initial = opts.diagram ?? {};
+  const chatId = opts.chatId ?? app.chat?.id ?? null;
+  const saved = loadSaved(chatId);
+  const initial = opts.diagram ?? null;
+
+  const upsertDiagram = (entry) => {
+    const title = (typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : "Untitled diagram").slice(0, 80);
+    const code = typeof entry.code === "string" ? entry.code : "";
+    const theme = THEME_CHOICES.some(([id]) => id === entry.theme) ? entry.theme : "auto";
+    // If an existing diagram has the same title and code, reuse it; otherwise create a new saved entry so nothing is lost.
+    const existing = saved.find((d) => d.title === title && d.code.trim() === code.trim());
+    if (existing) {
+      existing.theme = theme;
+      saveList(chatId, saved);
+      return existing;
+    }
+    const item = { id: newId(), title, code, theme };
+    saved.unshift(item);
+    saveList(chatId, saved);
+    return item;
+  };
+
+  let active = initial && typeof initial.code === "string"
+    ? upsertDiagram(initial)
+    : (saved[0] ?? null);
+
   const state = {
-    title: typeof initial.title === "string" && initial.title.trim() ? initial.title.trim() : TEMPLATES[0].label,
-    code: typeof initial.code === "string" && initial.code.trim() ? initial.code.trim() : TEMPLATES[0].code,
-    theme: THEME_CHOICES.some(([id]) => id === initial.theme) ? initial.theme : "auto",
+    id: active?.id ?? null,
+    title: active?.title ?? "Blank diagram",
+    code: active?.code ?? "",
+    theme: active?.theme ?? "auto",
     zoom: 1,
-    showCode: false,
+    panX: 32,
+    panY: 32,
+    svgW: 600,
+    svgH: 320,
+    showCode: active === null,
     svg: null,
   };
 
   let toastTimer = 0;
   const root = el("div", { class: "dg-root" });
   const bar = el("div", { class: "dg-bar" });
-  const editorWrap = el("div", { class: "dg-editor", hidden: true });
+  const editorWrap = el("div", { class: "dg-editor", hidden: !state.showCode });
   const stage = el("div", { class: "dg-stage" });
-  const canvas = el("div", { class: "dg-canvas" });
+  const viewport = el("div", { class: "dg-viewport" });
   const toastHost = el("div", { class: "pg-toast-host" });
-  stage.append(canvas, toastHost);
+  const hint = el("div", { class: "dg-hint", text: "Drag to pan · Scroll to zoom" });
+  stage.append(viewport, hint, toastHost);
 
-  const codeIn = el("textarea", { class: "input dg-code", rows: "8", spellcheck: "false", "aria-label": "Mermaid diagram source" });
+  const codeIn = el("textarea", { class: "input dg-code", rows: "8", spellcheck: "false", placeholder: "flowchart LR\n  A[Start] --> B[Next]", "aria-label": "Mermaid diagram source" });
   codeIn.value = state.code;
   editorWrap.append(
     codeIn,
@@ -77,24 +129,107 @@ export function renderDiagram(opts = {}) {
     toastTimer = setTimeout(() => { if (t.isConnected) t.remove(); }, 3600);
   };
 
-  const drawSvg = () => {
-    const res = renderMermaidSvg(state.code, { theme: state.theme, dark: isDarkUi() });
+  const persistCurrent = () => {
+    if (!state.code.trim() && state.id === null) return;
+    if (state.id === null) {
+      const created = { id: newId(), title: state.title, code: state.code, theme: state.theme };
+      saved.unshift(created);
+      state.id = created.id;
+    } else {
+      const hit = saved.find((d) => d.id === state.id);
+      if (hit) {
+        hit.title = state.title;
+        hit.code = state.code;
+        hit.theme = state.theme;
+      } else {
+        saved.unshift({ id: state.id, title: state.title, code: state.code, theme: state.theme });
+      }
+    }
+    saveList(chatId, saved);
+  };
+
+  const clampZoom = (z) => Math.max(0.25, Math.min(3, +z.toFixed(2)));
+
+  const applyTransform = () => {
+    viewport.style.transform = `translate(${Math.round(state.panX)}px, ${Math.round(state.panY)}px) scale(${state.zoom})`;
+    stage.style.backgroundPosition = `${Math.round(state.panX)}px ${Math.round(state.panY)}px`;
+  };
+
+  const fitView = () => {
+    const sw = stage.clientWidth || 640;
+    const sh = stage.clientHeight || 420;
+    const pad = 48;
+    const scale = Math.min(1.25, Math.max(0.45, Math.min((sw - pad * 2) / Math.max(1, state.svgW), (sh - pad * 2) / Math.max(1, state.svgH))));
+    state.zoom = clampZoom(scale);
+    state.panX = (sw - state.svgW * state.zoom) / 2;
+    state.panY = Math.max(24, (sh - state.svgH * state.zoom) / 2);
+    applyTransform();
+    drawBar();
+  };
+
+  const zoomAt = (nextZoom, cx = null, cy = null) => {
+    const clamped = clampZoom(nextZoom);
+    const rect = stage.getBoundingClientRect();
+    const ox = cx === null ? rect.width / 2 : cx - rect.left;
+    const oy = cy === null ? rect.height / 2 : cy - rect.top;
+    const ratio = clamped / state.zoom;
+    state.panX = ox - (ox - state.panX) * ratio;
+    state.panY = oy - (oy - state.panY) * ratio;
+    state.zoom = clamped;
+    applyTransform();
+    drawBar();
+  };
+
+  const selectEntry = (entry, { openCode = false } = {}) => {
+    state.id = entry?.id ?? null;
+    state.title = entry?.title ?? "Blank diagram";
+    state.code = entry?.code ?? "";
+    state.theme = entry?.theme ?? "auto";
+    codeIn.value = state.code;
+    if (openCode) {
+      state.showCode = true;
+      editorWrap.hidden = false;
+    }
+    drawBar();
+    drawSvg({ fit: true });
+    if (openCode) codeIn.focus();
+  };
+
+  const drawSvg = ({ fit = false } = {}) => {
+    if (!state.code.trim()) {
+      state.svg = null;
+      viewport.replaceChildren(el("div", { class: "dg-empty" },
+        el("strong", { text: "Blank diagram canvas" }),
+        el("p", { class: "note", text: "Write Mermaid code above, pick a template, or ask the chat to draw a diagram." }),
+      ));
+      state.panX = 32;
+      state.panY = 32;
+      state.zoom = 1;
+      applyTransform();
+      return;
+    }
+    const res = renderMermaidSvg(state.code, { theme: state.theme, dark: isDarkUi(), transparent: true });
     if (res.error) {
       state.svg = null;
-      canvas.replaceChildren(problem(res.error));
+      viewport.replaceChildren(el("div", { class: "dg-error" }, problem(res.error)));
+      state.panX = 24;
+      state.panY = 24;
+      state.zoom = 1;
+      applyTransform();
       return;
     }
     state.svg = res.svg;
-    const baseW = Number(res.svg.getAttribute("width") || 600);
-    const baseH = Number(res.svg.getAttribute("height") || 320);
-    res.svg.style.width = `${Math.round(baseW * state.zoom)}px`;
-    res.svg.style.height = `${Math.round(baseH * state.zoom)}px`;
-    canvas.replaceChildren(res.svg);
+    state.svgW = Number(res.svg.getAttribute("width") || 600);
+    state.svgH = Number(res.svg.getAttribute("height") || 320);
+    viewport.replaceChildren(res.svg);
+    if (fit) requestAnimationFrame(fitView);
+    else applyTransform();
   };
 
   const downloadSvg = () => {
-    if (!state.svg) return;
-    const xml = new XMLSerializer().serializeToString(state.svg);
+    const full = renderMermaidSvg(state.code, { theme: state.theme, dark: isDarkUi(), transparent: false });
+    if (!full.svg) return;
+    const xml = new XMLSerializer().serializeToString(full.svg);
     const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = el("a", { href: url, download: `${state.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "diagram"}.svg` });
@@ -103,22 +238,93 @@ export function renderDiagram(opts = {}) {
     announce("SVG downloaded.");
   };
 
+  const openTemplatesMenu = (anchor) => {
+    menu(anchor, TEMPLATES.map((tpl) => ({
+      label: tpl.label,
+      action: () => {
+        const entry = upsertDiagram({ title: tpl.label, code: tpl.code, theme: state.theme });
+        selectEntry(entry);
+      },
+    })));
+  };
+
+  const openDiagramMenu = (anchor) => {
+    const items = [
+      ...saved.map((d) => ({
+        label: d.title,
+        checked: d.id === state.id,
+        action: () => selectEntry(d),
+      })),
+      ...(saved.length > 0 ? [{ line: true }] : []),
+      {
+        label: "New blank diagram",
+        icon: "plus",
+        action: () => {
+          const item = { id: newId(), title: `Diagram ${saved.length + 1}`, code: "", theme: state.theme };
+          saved.unshift(item);
+          saveList(chatId, saved);
+          selectEntry(item, { openCode: true });
+        },
+      },
+      {
+        label: "Templates ›",
+        icon: "branch",
+        action: () => openTemplatesMenu(anchor),
+      },
+    ];
+    menu(anchor, items);
+  };
+
+  const deleteCurrent = async () => {
+    if (state.id === null) return;
+    if (!await confirmed(`Delete "${state.title}"?`, "Removes this diagram from this chat.", "Delete", true)) return;
+    const idx = saved.findIndex((d) => d.id === state.id);
+    if (idx !== -1) saved.splice(idx, 1);
+    saveList(chatId, saved);
+    selectEntry(saved[0] ?? null, { openCode: saved.length === 0 });
+    showToast("Diagram deleted");
+  };
+
+  // Drag to pan
+  let drag = null;
+  stage.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || ev.target.closest("button, textarea, input")) return;
+    drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, px: state.panX, py: state.panY };
+    stage.setPointerCapture(ev.pointerId);
+    stage.classList.add("panning");
+  });
+  stage.addEventListener("pointermove", (ev) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    state.panX = drag.px + (ev.clientX - drag.x);
+    state.panY = drag.py + (ev.clientY - drag.y);
+    applyTransform();
+  });
+  const endDrag = (ev) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    drag = null;
+    stage.classList.remove("panning");
+  };
+  stage.addEventListener("pointerup", endDrag);
+  stage.addEventListener("pointercancel", endDrag);
+
+  // Scroll wheel to zoom around cursor
+  stage.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+    zoomAt(state.zoom * factor, ev.clientX, ev.clientY);
+  }, { passive: false });
+
   const drawBar = () => {
-    const matchedTpl = TEMPLATES.find((t) => t.code.trim() === state.code.trim())?.id ?? "";
-    const tplChoices = [...(matchedTpl ? [] : [["", state.title]]), ...TEMPLATES.map((t) => [t.id, t.label])];
+    const picker = el("button", { type: "button", class: "btn", "aria-haspopup": "menu", "aria-label": "Diagrams", onclick: () => openDiagramMenu(picker) },
+      el("span", { class: "path", text: state.title }),
+      icon("down"),
+    );
     const copyBtn = button("Copy", () => void copy(state.code, copyBtn), { icon: "copy", quiet: true });
     bar.replaceChildren(
-      dropdown("Diagram template", tplChoices, matchedTpl, (id) => {
-        const tpl = TEMPLATES.find((t) => t.id === id);
-        if (!tpl) return;
-        state.title = tpl.label;
-        state.code = tpl.code;
-        codeIn.value = tpl.code;
-        drawBar();
-        drawSvg();
-      }),
+      picker,
       dropdown("Diagram theme", THEME_CHOICES, state.theme, (theme) => {
         state.theme = theme;
+        persistCurrent();
         drawBar();
         drawSvg();
       }),
@@ -128,10 +334,11 @@ export function renderDiagram(opts = {}) {
         drawBar();
         if (state.showCode) codeIn.focus();
       }, { icon: "code", quiet: true }),
+      state.id !== null && button("", () => void deleteCurrent(), { icon: "trash", quiet: true, danger: true, title: "Delete this diagram" }),
       el("span", { class: "grow" }),
-      button("−", () => { state.zoom = Math.max(0.5, +(state.zoom - 0.15).toFixed(2)); drawBar(); drawSvg(); }, { quiet: true, title: "Zoom out" }),
-      button(`${Math.round(state.zoom * 100)}%`, () => { state.zoom = 1; drawBar(); drawSvg(); }, { quiet: true, title: "Reset zoom" }),
-      button("+", () => { state.zoom = Math.min(2, +(state.zoom + 0.15).toFixed(2)); drawBar(); drawSvg(); }, { quiet: true, title: "Zoom in" }),
+      button("−", () => zoomAt(state.zoom - 0.2), { quiet: true, title: "Zoom out" }),
+      button(`${Math.round(state.zoom * 100)}%`, fitView, { quiet: true, title: "Fit diagram to canvas" }),
+      button("+", () => zoomAt(state.zoom + 0.2), { quiet: true, title: "Zoom in" }),
       copyBtn,
       button("SVG", downloadSvg, { icon: "download", quiet: true, title: "Download SVG" }),
     );
@@ -139,6 +346,7 @@ export function renderDiagram(opts = {}) {
 
   codeIn.addEventListener("input", () => {
     state.code = codeIn.value;
+    persistCurrent();
     drawSvg();
   });
 
@@ -147,20 +355,18 @@ export function renderDiagram(opts = {}) {
       activeDiagramSink = null;
       return false;
     }
-    if (typeof patch.title === "string" && patch.title.trim()) state.title = patch.title.trim().slice(0, 80);
-    if (typeof patch.code === "string" && patch.code.trim()) {
-      state.code = patch.code.trim();
-      codeIn.value = state.code;
-    }
-    if (THEME_CHOICES.some(([id]) => id === patch.theme)) state.theme = patch.theme;
-    drawBar();
-    drawSvg();
-    showToast(typeof patch.note === "string" && patch.note.trim() ? patch.note.trim().slice(0, 120) : `Updated: ${state.title}`);
+    const entry = upsertDiagram({
+      title: typeof patch.title === "string" && patch.title.trim() ? patch.title.trim() : `Diagram ${saved.length + 1}`,
+      code: typeof patch.code === "string" ? patch.code : state.code,
+      theme: THEME_CHOICES.some(([id]) => id === patch.theme) ? patch.theme : state.theme,
+    });
+    selectEntry(entry);
+    showToast(typeof patch.note === "string" && patch.note.trim() ? patch.note.trim().slice(0, 120) : `Saved: ${entry.title}`);
     return true;
   };
 
   drawBar();
-  drawSvg();
-  if (typeof initial.note === "string" && initial.note.trim()) showToast(initial.note.trim().slice(0, 120));
+  drawSvg({ fit: true });
+  if (initial && typeof initial.note === "string" && initial.note.trim()) showToast(initial.note.trim().slice(0, 120));
   return [root];
 }

@@ -101,12 +101,14 @@ export async function pickFolder(env: exec.Env): Promise<string | null> {
 export async function openProjectFolder(dir: string, env: exec.Env): Promise<void> {
   if (!isDir(dir)) throw new ConfigError("that project folder does not exist on disk");
   const target = process.platform === "win32" ? dir.replaceAll("/", "\\") : dir;
-  const argv = process.platform === "win32" ? ["explorer.exe", target]
+  const argv = process.platform === "win32"
+    ? ["powershell", "-NoProfile", "-Command", "Invoke-Item -LiteralPath $env:VBH_OPEN_DIR"]
     : process.platform === "darwin" ? ["open", target]
       : ["xdg-open", target];
+  const runEnv = process.platform === "win32" ? { ...env, VBH_OPEN_DIR: target } : env;
   try {
-    const res = await runFixed(argv, dir, env, 15);
-    if (process.platform !== "win32" && !res.success) throw new ConfigError(`could not open folder: ${(res.stderr || res.stdout).trim() || `exit ${res.exitCode}`}`);
+    const res = await runFixed(argv, dir, runEnv, 15);
+    if (!res.success) throw new ConfigError(`could not open folder: ${(res.stderr || res.stdout).trim() || `exit ${res.exitCode}`}`);
   } catch (error) {
     if (error instanceof CommandNotFoundError) throw new ConfigError("no file manager command found on this computer");
     throw error;

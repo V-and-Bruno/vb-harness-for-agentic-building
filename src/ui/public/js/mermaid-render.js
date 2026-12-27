@@ -45,21 +45,24 @@ function svgEl(tag, attrs = {}, text = null) {
 }
 
 function measureText(str, maxChars = 28) {
-  const words = String(str ?? "").trim().split(/\s+/).filter(Boolean);
+  const paragraphs = String(str ?? "").split(/<br\s*\/?>|\\n|\n/i);
   const lines = [];
-  let cur = "";
-  for (const w of words) {
-    if (cur && cur.length + 1 + w.length > maxChars) {
-      lines.push(cur);
-      cur = w;
-    } else {
-      cur = cur ? `${cur} ${w}` : w;
+  for (const para of paragraphs) {
+    const words = para.trim().split(/\s+/).filter(Boolean);
+    let cur = "";
+    for (const w of words) {
+      if (cur && cur.length + 1 + w.length > maxChars) {
+        lines.push(cur);
+        cur = w;
+      } else {
+        cur = cur ? `${cur} ${w}` : w;
+      }
     }
+    if (cur) lines.push(cur);
   }
-  if (cur) lines.push(cur);
   if (lines.length === 0) lines.push("");
   const longest = Math.max(...lines.map((l) => l.length));
-  return { lines, w: Math.max(96, Math.min(240, longest * 7.6 + 34)), h: Math.max(42, lines.length * 18 + 22) };
+  return { lines, w: Math.max(104, Math.min(260, longest * 7.8 + 36)), h: Math.max(44, lines.length * 19 + 22) };
 }
 
 function appendTextLines(parent, lines, cx, cy, attrs) {
@@ -97,6 +100,7 @@ function parseNodeToken(raw) {
     { re: /^([A-Za-z_][\w-]*)\[\((.*?)\)\]$/, shape: "database" },
     { re: /^([A-Za-z_][\w-]*)\(\((.*?)\)\)$/, shape: "circle" },
     { re: /^([A-Za-z_][\w-]*)\[\[(.*?)\]\]$/, shape: "subroutine" },
+    { re: /^([A-Za-z_][\w-]*)\{\{(.*?)\}\}$/, shape: "hexagon" },
     { re: /^([A-Za-z_][\w-]*)\{(.*?)\}$/, shape: "diamond" },
     { re: /^([A-Za-z_][\w-]*)\((.*?)\)$/, shape: "rounded" },
     { re: /^([A-Za-z_][\w-]*)\[(.*?)\]$/, shape: "box" },
@@ -170,7 +174,7 @@ function parseFlowchart(lines) {
   return { dir, nodes: [...nodes.values()], edges, groups };
 }
 
-function drawFlowchart(data, pal) {
+function drawFlowchart(data, pal, transparent = false) {
   const { dir, nodes, edges, groups } = data;
   if (nodes.length === 0) return { error: "No flowchart nodes found." };
   const horiz = dir === "LR" || dir === "RL";
@@ -180,8 +184,8 @@ function drawFlowchart(data, pal) {
   const sized = new Map();
   for (const n of nodes) {
     const m = measureText(n.label, n.shape === "diamond" ? 18 : 26);
-    const w = n.shape === "diamond" ? Math.max(m.w + 28, 128) : n.shape === "circle" ? Math.max(m.w, 64) : m.w;
-    const h = n.shape === "diamond" ? Math.max(m.h + 24, 68) : n.shape === "circle" ? Math.max(m.h, 64) : n.shape === "database" ? m.h + 14 : m.h;
+    const w = n.shape === "diamond" ? Math.max(m.w + 32, 134) : n.shape === "hexagon" ? Math.max(m.w + 26, 128) : n.shape === "circle" ? Math.max(m.w, 64) : m.w;
+    const h = n.shape === "diamond" ? Math.max(m.h + 26, 70) : n.shape === "circle" ? Math.max(m.h, 64) : n.shape === "database" ? m.h + 14 : m.h;
     sized.set(n.id, { ...n, ...m, w, h, layer: 0, order: 0, x: 0, y: 0 });
   }
 
@@ -221,9 +225,9 @@ function drawFlowchart(data, pal) {
   const byLayer = Array.from({ length: maxLayer + 1 }, () => []);
   for (const n of sized.values()) byLayer[n.layer].push(n);
 
-  const gapMain = horiz ? 72 : 58;
-  const gapCross = horiz ? 34 : 38;
-  const pad = 40;
+  const gapMain = horiz ? 124 : 78;
+  const gapCross = horiz ? 44 : 46;
+  const pad = 44;
 
   // Compute coordinates
   const layerSpan = byLayer.map((arr) => Math.max(...arr.map((n) => (horiz ? n.w : n.h)), 48));
@@ -253,7 +257,7 @@ function drawFlowchart(data, pal) {
   const totalH = (horiz ? maxCross + pad * 2 : mainPos - gapMain + pad);
   const svg = svgEl("svg", { xmlns: NS, viewBox: `0 0 ${Math.ceil(totalW)} ${Math.ceil(totalH)}`, width: Math.ceil(totalW), height: Math.ceil(totalH), role: "img", "aria-label": "Flowchart diagram" });
   addMarkers(svg, pal);
-  svg.append(svgEl("rect", { x: 0, y: 0, width: totalW, height: totalH, rx: 12, fill: pal.bg }));
+  if (!transparent) svg.append(svgEl("rect", { x: 0, y: 0, width: totalW, height: totalH, rx: 12, fill: pal.bg }));
 
   // Subgraph boxes
   for (const g of groups) {
@@ -267,7 +271,8 @@ function drawFlowchart(data, pal) {
     svg.append(svgEl("text", { x: minX + 12, y: minY + 18, "font-family": FONT, "font-size": 11.5, "font-weight": 700, fill: pal.muted }, g.title));
   }
 
-  // Edges
+  // Edges (lines first; labels go on top after nodes so they are never covered)
+  const labelLayer = svgEl("g");
   for (const e of edges) {
     const a = sized.get(e.from);
     const b = sized.get(e.to);
@@ -279,17 +284,17 @@ function drawFlowchart(data, pal) {
       y1 = a.y + a.h / 2;
       x2 = forward ? b.x : b.x + b.w;
       y2 = b.y + b.h / 2;
-      const dx = Math.max(32, Math.abs(x2 - x1) * 0.45) * (forward ? 1 : -1);
+      const dx = Math.max(36, Math.abs(x2 - x1) * 0.45) * (forward ? 1 : -1);
       d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
       lx = (x1 + x2) / 2;
-      ly = (y1 + y2) / 2 - 8;
+      ly = (y1 + y2) / 2 - 10;
     } else {
       const forward = a.y <= b.y;
       x1 = a.x + a.w / 2;
       y1 = forward ? a.y + a.h : a.y;
       x2 = b.x + b.w / 2;
       y2 = forward ? b.y : b.y + b.h;
-      const dy = Math.max(28, Math.abs(y2 - y1) * 0.45) * (forward ? 1 : -1);
+      const dy = Math.max(30, Math.abs(y2 - y1) * 0.45) * (forward ? 1 : -1);
       d = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
       lx = (x1 + x2) / 2;
       ly = (y1 + y2) / 2;
@@ -306,9 +311,9 @@ function drawFlowchart(data, pal) {
       ...(noHead ? {} : { "marker-end": thick ? "url(#vb-arrow-accent)" : "url(#vb-arrow)" }),
     }));
     if (e.label) {
-      const lw = e.label.length * 6.8 + 14;
-      svg.append(svgEl("rect", { x: lx - lw / 2, y: ly - 10, width: lw, height: 20, rx: 6, fill: pal.labelBg, stroke: pal.stroke, "stroke-width": 1 }));
-      svg.append(svgEl("text", { x: lx, y: ly, "text-anchor": "middle", "dominant-baseline": "central", "font-family": FONT, "font-size": 11.5, "font-weight": 600, fill: pal.muted }, e.label));
+      const lw = e.label.length * 6.8 + 16;
+      labelLayer.append(svgEl("rect", { x: lx - lw / 2, y: ly - 10, width: lw, height: 20, rx: 6, fill: pal.labelBg, stroke: pal.stroke, "stroke-width": 1 }));
+      labelLayer.append(svgEl("text", { x: lx, y: ly, "text-anchor": "middle", "dominant-baseline": "central", "font-family": FONT, "font-size": 11.5, "font-weight": 600, fill: pal.muted }, e.label));
     }
   }
 
@@ -317,11 +322,14 @@ function drawFlowchart(data, pal) {
     const cx = n.x + n.w / 2;
     const cy = n.y + n.h / 2;
     const g = svgEl("g");
-    const isHighlight = n.shape === "pill" || n.shape === "diamond";
+    const isHighlight = n.shape === "pill" || n.shape === "diamond" || n.shape === "hexagon";
     const fill = isHighlight ? pal.accentSoft : pal.node;
     const stroke = isHighlight ? pal.accent : pal.stroke;
     if (n.shape === "diamond") {
       g.append(svgEl("polygon", { points: `${cx},${n.y} ${n.x + n.w},${cy} ${cx},${n.y + n.h} ${n.x},${cy}`, fill, stroke, "stroke-width": 1.6 }));
+    } else if (n.shape === "hexagon") {
+      const inset = 14;
+      g.append(svgEl("polygon", { points: `${n.x + inset},${n.y} ${n.x + n.w - inset},${n.y} ${n.x + n.w},${cy} ${n.x + n.w - inset},${n.y + n.h} ${n.x + inset},${n.y + n.h} ${n.x},${cy}`, fill, stroke, "stroke-width": 1.6 }));
     } else if (n.shape === "pill") {
       g.append(svgEl("rect", { x: n.x, y: n.y, width: n.w, height: n.h, rx: n.h / 2, fill, stroke, "stroke-width": 1.75 }));
     } else if (n.shape === "circle") {
@@ -340,6 +348,7 @@ function drawFlowchart(data, pal) {
     appendTextLines(g, n.lines, cx, n.shape === "database" ? cy + 4 : cy, { "font-size": 13, "font-weight": 600, fill: pal.text });
     svg.append(g);
   }
+  svg.append(labelLayer);
   return { svg };
 }
 
@@ -530,7 +539,7 @@ function drawTimeline(lines, pal) {
 }
 
 /** Render Mermaid source into a pure SVG element. @returns {{ svg?: SVGSVGElement, error?: string }} */
-export function renderMermaidSvg(code, { theme = "auto", dark = true } = {}) {
+export function renderMermaidSvg(code, { theme = "auto", dark = true, transparent = false } = {}) {
   const clean = String(code ?? "").replace(/\r\n/g, "\n").trim();
   if (!clean) return { error: "Enter Mermaid syntax or pick a template." };
   const rawLines = clean.split("\n");
@@ -538,7 +547,7 @@ export function renderMermaidSvg(code, { theme = "auto", dark = true } = {}) {
   const first = lines[0] ?? "";
   const pal = paletteFor(theme, dark);
 
-  if (/^(?:flowchart|graph)\b/i.test(first)) return drawFlowchart(parseFlowchart(lines), pal);
+  if (/^(?:flowchart|graph)\b/i.test(first)) return drawFlowchart(parseFlowchart(lines), pal, transparent);
   if (/^sequenceDiagram\b/i.test(first)) return drawSequence(lines, pal);
   if (/^stateDiagram(?:-v2)?\b/i.test(first)) return drawState(lines, pal);
   if (/^erDiagram\b/i.test(first)) return drawEr(lines, pal);

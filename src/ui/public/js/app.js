@@ -312,7 +312,7 @@ app.views = {
   },
   diagram: (opts = {}) => {
     const card = opts.card ?? (app.chat ? latest() : null);
-    return openDiagramPanel({ ...opts, card: card && isOver(card) ? card : null });
+    return openDiagramPanel({ ...opts, card: card && isOver(card) ? card : null, chatId: opts.chatId ?? app.chat?.id ?? null });
   },
   askDesign: (text, opts) => askDesign(text, opts),
   chats: drawChats, title: drawTop, sync: () => {
