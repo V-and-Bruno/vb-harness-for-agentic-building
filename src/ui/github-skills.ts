@@ -59,7 +59,7 @@ export function parseGitHubSkillSource(raw: string): GitHubSkillSource {
   if (text === "") throw new ParseError("Paste a GitHub link or owner/repo first.");
 
   // Shorthand: owner/repo or owner/repo/path/to/skill
-  if (!/^[a-z]+:\/\//i.test(text) && !text.startsWith("github.com/") && !text.startsWith("raw.githubusercontent.com/")) {
+  if (!/^[a-z]+:\/\//i.test(text) && !/^(?:www\.)?(?:github\.com|raw\.githubusercontent\.com)\//i.test(text)) {
     const parts = text.split("/").filter(Boolean);
     if (parts.length < 2) throw new ParseError("Enter a GitHub link or owner/repo.");
     const { owner, repo } = validateRepo(parts[0] ?? "", parts[1] ?? "");
@@ -75,7 +75,12 @@ export function parseGitHubSkillSource(raw: string): GitHubSkillSource {
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new ParseError("Only GitHub links are supported.");
   const host = url.hostname.toLowerCase();
-  const segs = url.pathname.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+  let segs: string[];
+  try {
+    segs = url.pathname.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+  } catch {
+    throw new ParseError("That GitHub link has invalid encoding.");
+  }
 
   if (host === "raw.githubusercontent.com") {
     if (segs.length < 4) throw new ParseError("That raw GitHub link is missing a file path.");
@@ -107,14 +112,16 @@ export function parseGitHubSkillSource(raw: string): GitHubSkillSource {
   throw new ParseError("Paste a GitHub repo link, folder link, or link to a SKILL.md file.");
 }
 
+function encodeSegments(s: string): string {
+  return s.split("/").map(encodeURIComponent).join("/");
+}
+
 function rawUrl(owner: string, repo: string, ref: string, path: string): string {
-  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  return `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/${encodedPath}`;
+  return `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeSegments(ref)}/${encodeSegments(path)}`;
 }
 
 function blobUrl(owner: string, repo: string, ref: string, path: string): string {
-  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  return `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/blob/${encodeURIComponent(ref)}/${encodedPath}`;
+  return `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/blob/${encodeSegments(ref)}/${encodeSegments(path)}`;
 }
 
 function fallbackName(path: string, repo: string): string {
@@ -125,11 +132,11 @@ function fallbackName(path: string, repo: string): string {
 }
 
 async function fetchRawSkill(http: HttpLike, owner: string, repo: string, ref: string, path: string): Promise<GitHubSkillResult> {
-  const res = await http.get(rawUrl(owner, repo, ref, path), { headers: { "User-Agent": "vb-harness" }, timeoutSec: TIMEOUT_SEC });
+  const res = await http.get(rawUrl(owner, repo, ref, path), { headers: { "User-Agent": "vb-harness" }, timeoutSec: TIMEOUT_SEC, maxBytes: MAX_BYTES });
   if (!isOk(res)) {
     throw new ParseError(res.status === 404 ? `Could not find ${path} in ${owner}/${repo}.` : `GitHub returned ${res.status} for ${owner}/${repo}.`);
   }
-  if (res.body.length > MAX_BYTES) throw new ParseError("That file is too large for a skill (over 64 KB).");
+  if (Buffer.byteLength(res.body, "utf8") > MAX_BYTES) throw new ParseError("That file is too large for a skill (over 64 KB).");
   if (res.body.trim() === "") throw new ParseError("That file is empty.");
   const parsed = parseSkillMarkdown(res.body);
   return {

@@ -369,10 +369,10 @@ try {
     void drawChats();
     drawTop();
     sync();
-    if (app.chat === null && !settingsOpen && !padOpen) drawHome();
+    if (app.state.configured && app.chat === null && !settingsOpen && !padOpen) drawHome();
   }, () => {});
   void loadProgress().then(() => {
-    if (app.chat === null && !settingsOpen && !padOpen) drawHome();
+    if (app.state.configured && app.chat === null && !settingsOpen && !padOpen) drawHome();
   }, () => {});
   void loadLimits();
   void loadTaskmaster();

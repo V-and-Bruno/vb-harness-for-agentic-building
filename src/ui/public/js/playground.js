@@ -60,7 +60,14 @@ const COLOURS = [
 ];
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
+const RADIUS_RE = /^\d{1,3}(?:px|rem|em)$/;
+const FONT_RE = /^[A-Za-z0-9 ,'"-]{1,120}$/;
+const WEIGHT_RE = /^(?:[1-9]00|650)$/;
 const cleanHex = (v) => (typeof v === "string" && HEX_RE.test(v.trim()) ? v.trim().toLowerCase() : null);
+const cleanText = (v, max) => (typeof v === "string" ? v.replace(/[\r\n]+/g, " ").trim().slice(0, max) : "");
+const cleanRadius = (v) => (typeof v === "string" && RADIUS_RE.test(v.trim()) ? v.trim() : null);
+const cleanFont = (v) => (typeof v === "string" && FONT_RE.test(v.trim()) ? v.trim() : null);
+const cleanWeight = (v) => (typeof v === "string" && WEIGHT_RE.test(v.trim()) ? v.trim() : null);
 const schemeFill = (hex, hex2) => (hex2 ? `linear-gradient(135deg, ${hex}, ${hex2})` : hex);
 
 let activeCanvasSink = null;
@@ -115,8 +122,7 @@ function accentFromState(state) {
   return typeof raw === "string" && /^#[0-9a-f]{6}$/i.test(raw) ? raw.toLowerCase() : COLOURS[3].hex;
 }
 
-function applyMoodAndAccent(state, baseTokens, moodId, accentHex) {
-  const mood = moodById(moodId);
+function applyMoodAndAccent(state, baseTokens, mood, accentHex, overrides = {}) {
   const next = { ...baseTokens };
   if (state.kind === "scoot") {
     next.palette = mood.palette;
@@ -124,16 +130,17 @@ function applyMoodAndAccent(state, baseTokens, moodId, accentHex) {
     next.accent = accentHex;
     return next;
   }
+  const merged = { ...mood.vars, ...overrides };
   const roles = state.roles ?? {};
   const setRole = (role, val) => { if (roles[role] && val) next[roles[role]] = val; };
-  setRole("bg", mood.vars.bg);
-  setRole("surface", mood.vars.surface);
-  setRole("text", mood.vars.text);
-  setRole("muted", mood.vars.muted);
-  setRole("border", mood.vars.border);
+  setRole("bg", merged.bg);
+  setRole("surface", merged.surface);
+  setRole("text", merged.text);
+  setRole("muted", merged.muted);
+  setRole("border", merged.border);
   setRole("accent", accentHex);
-  setRole("radius", mood.vars.radius);
-  setRole("font", mood.vars.font);
+  setRole("radius", merged.radius);
+  setRole("font", merged.font);
   return next;
 }
 
@@ -176,28 +183,31 @@ function blankCanvasState() {
   };
 }
 
-function designRequestText(state, moodId, accentHex, partTitle = null, note = null) {
-  const mood = moodById(moodId);
+function designRequestText(state, mood, accentHex, partTitle = null, note = null, extra = {}) {
   const colour = COLOURS.find((c) => c.hex === accentHex);
-  const colourLabel = colour ? `${colour.name.toLowerCase()} (${accentHex})` : accentHex;
+  const baseName = extra.schemeName || (colour ? colour.name.toLowerCase() : accentHex);
+  const colourLabel = extra.accent2 ? `${baseName} gradient (${accentHex} to ${extra.accent2})` : (colour ? `${colour.name.toLowerCase()} (${accentHex})` : accentHex);
+  const merged = { ...mood.vars, ...(extra.overrides ?? {}) };
   const target = state.project ? state.project : "a new website";
+  const copyBits = [extra.copy?.brand ? `brand "${extra.copy.brand}"` : "", extra.copy?.heading ? `headline "${extra.copy.heading}"` : ""].filter(Boolean);
+  const tail = copyBits.length > 0 ? `, ${copyBits.join(", ")}` : "";
   if (note && partTitle) {
     return state.project
       ? `In ${state.project}, update the "${partTitle}" section: ${note}`
-      : `Build a website with a ${mood.label.toLowerCase()} look and ${colourLabel} accent. For the "${partTitle}" section: ${note}`;
+      : `Build a website with a "${mood.label}" look and ${colourLabel} accent. For the "${partTitle}" section: ${note}`;
   }
   if (note) {
     return state.project
       ? `Update the look of ${state.project}: ${note}`
-      : `Build a website with this look: ${note} (${mood.label.toLowerCase()} feel, ${colourLabel} accent).`;
+      : `Build a website with this look: ${note} ("${mood.label}" feel, ${colourLabel} accent${tail}).`;
   }
   if (state.kind === "scoot") {
-    return `Update ${target}'s look to a ${mood.label.toLowerCase()} feel (palette: ${mood.palette}, style: ${mood.look}, accent colour: ${colourLabel}).`;
+    return `Update ${target}'s look to "${mood.label}" (palette: ${mood.palette}, style: ${mood.look}, accent colour: ${colourLabel}${tail}).`;
   }
   if (!state.project) {
-    return `Build a new website with a ${mood.label.toLowerCase()} feel and a ${colourLabel} accent colour (background ${mood.vars.bg}, surface ${mood.vars.surface}, text ${mood.vars.text}, corner radius ${mood.vars.radius}).`;
+    return `Build a new website with a "${mood.label}" feel and ${colourLabel} accent (background ${merged.bg}, surface ${merged.surface}, text ${merged.text}, corner radius ${merged.radius}, font ${merged.font}${tail}).`;
   }
-  return `Update ${target}'s look to a ${mood.label.toLowerCase()} feel with a ${colourLabel} accent colour (background ${mood.vars.bg}, surface ${mood.vars.surface}, text ${mood.vars.text}, corner radius ${mood.vars.radius}).`;
+  return `Update ${target}'s look to "${mood.label}" with ${colourLabel} accent (background ${merged.bg}, surface ${merged.surface}, text ${merged.text}, corner radius ${merged.radius}, font ${merged.font}${tail}).`;
 }
 
 /**
@@ -250,18 +260,22 @@ export async function renderPlayground(opts = {}) {
 
   const normalizeVariation = (v, idx) => {
     const base = moodById(v.mood || pg.mood);
+    const brand = cleanText(v.brand, 80);
+    const heading = cleanText(v.heading, 140);
+    const subhead = cleanText(v.subhead, 260);
+    const radius = cleanRadius(v.radius) ?? base.vars.radius;
     return {
-      id: String(v.id || `var-${idx + 1}`),
-      label: String(v.label || v.name || `Look ${idx + 1}`).slice(0, 28),
+      id: cleanText(v.id, 32) || `var-${idx + 1}`,
+      label: cleanText(v.label ?? v.name, 28) || `Look ${idx + 1}`,
       palette: base.palette,
       look: base.look,
       font: base.font,
       accent: cleanHex(v.accent),
       accent2: cleanHex(v.accent2),
       copy: {
-        ...(v.brand ? { brand: String(v.brand) } : {}),
-        ...(v.heading ? { heading: String(v.heading) } : {}),
-        ...(v.subhead ? { subhead: String(v.subhead) } : {}),
+        ...(brand ? { brand } : {}),
+        ...(heading ? { heading } : {}),
+        ...(subhead ? { subhead } : {}),
       },
       vars: {
         bg: cleanHex(v.bg) ?? base.vars.bg,
@@ -269,10 +283,10 @@ export async function renderPlayground(opts = {}) {
         text: cleanHex(v.text) ?? base.vars.text,
         muted: cleanHex(v.muted) ?? base.vars.muted,
         border: cleanHex(v.border) ?? base.vars.border,
-        radius: v.radius || base.vars.radius,
-        btnRadius: v.btnRadius || v.radius || base.vars.btnRadius,
-        font: v.font || base.vars.font,
-        weight: v.weight || base.vars.weight,
+        radius,
+        btnRadius: cleanRadius(v.btnRadius) ?? radius,
+        font: cleanFont(v.font) ?? base.vars.font,
+        weight: cleanWeight(v.weight) ?? base.vars.weight,
       },
     };
   };
@@ -372,7 +386,7 @@ export async function renderPlayground(opts = {}) {
         return;
       }
     }
-    const text = designRequestText(pg.state, pg.mood, pg.accent, pg.selectedPart?.title ?? null, raw);
+    const text = designRequestText(pg.state, currentMoodObj(), pg.accent, pg.selectedPart?.title ?? null, raw, { accent2: pg.accent2, overrides: pg.overrides, copy: pg.copy });
     promptInput.value = "";
     go("askDesign", text, { targetMode: "build", projectName: pg.state.project });
     showToast("Sent to Build");
@@ -436,7 +450,8 @@ export async function renderPlayground(opts = {}) {
   };
 
   const applyChanges = async () => {
-    const tokens = applyMoodAndAccent(pg.state, pg.baseTokens, pg.mood, pg.accent);
+    const mood = currentMoodObj();
+    const tokens = applyMoodAndAccent(pg.state, pg.baseTokens, mood, pg.accent, pg.overrides);
     if (opts.runId && pg.state.project) {
       try {
         await post("/api/design/tokens", {
@@ -460,7 +475,8 @@ export async function renderPlayground(opts = {}) {
       }
       return;
     }
-    const text = designRequestText(pg.state, pg.mood, pg.accent);
+    const scheme = activeSchemes().find((s) => s.hex === pg.accent && (s.hex2 ?? null) === (pg.accent2 ?? null));
+    const text = designRequestText(pg.state, mood, pg.accent, null, null, { accent2: pg.accent2, overrides: pg.overrides, copy: pg.copy, schemeName: scheme?.name });
     go("askDesign", text, { targetMode: "build", projectName: pg.state.project });
     showToast("Ready to build in the box below");
   };
@@ -717,6 +733,7 @@ export async function renderPlayground(opts = {}) {
       }
       if (first.copy && Object.keys(first.copy).length > 0) pg.copy = { ...pg.copy, ...first.copy };
     } else if (patch.mood && MOODS.some((m) => m.id === patch.mood)) {
+      pg.variations = null;
       pg.mood = patch.mood;
     }
     if (Array.isArray(patch.schemes) && patch.schemes.length > 0) {
@@ -739,18 +756,24 @@ export async function renderPlayground(opts = {}) {
       const hex = cleanHex(patch[k]);
       if (hex) pg.overrides[k] = hex;
     }
-    for (const k of ["radius", "btnRadius", "font", "weight"]) {
-      if (typeof patch[k] === "string" && patch[k].trim()) pg.overrides[k] = patch[k].trim();
-    }
-    for (const k of ["brand", "heading", "subhead"]) {
-      if (typeof patch[k] === "string" && patch[k].trim()) pg.copy[k] = patch[k].trim();
+    const r = cleanRadius(patch.radius);
+    if (r) pg.overrides.radius = r;
+    const br = cleanRadius(patch.btnRadius);
+    if (br) pg.overrides.btnRadius = br;
+    const f = cleanFont(patch.font);
+    if (f) pg.overrides.font = f;
+    const w = cleanWeight(patch.weight);
+    if (w) pg.overrides.weight = w;
+    for (const [k, max] of [["brand", 80], ["heading", 140], ["subhead", 260]]) {
+      const s = cleanText(patch[k], max);
+      if (s) pg.copy[k] = s;
     }
     pg.useLive = false;
     pg.applied = false;
     drawControls();
     drawCorner();
     drawPreview();
-    showToast(patch.note || "Updated from chat");
+    showToast(cleanText(patch.note, 120) || "Updated from chat");
   };
 
   activeCanvasSink = (patch) => {

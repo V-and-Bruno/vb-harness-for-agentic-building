@@ -268,7 +268,7 @@ function skillsPanel(c, save) {
   const listWrap = c.skills.length > 0
     ? el("section", { class: "item" }, c.skills.map(rowOf))
     : el("p", { class: "note", text: "No skills yet. Click New skill to write one in plain words, import a .md file, or import from GitHub." });
-  const dropZone = el("div", { class: "stack" },
+  const dropZone = el("div", { class: "stack drop" },
     el("p", { text: "Instructions for one kind of work. A model reads one when your request fits it, or when you start a message with its name, such as /review. You can also drop a .md file anywhere here." }),
     el("div", { class: "row" },
       button("New skill", () => openEditor(), { primary: true }),

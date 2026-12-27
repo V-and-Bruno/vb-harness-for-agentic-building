@@ -16,6 +16,7 @@ const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"]
 const MIN_WIDTH = 360;
 let open = null; // {card, tab, file, changes, designOpts}
 let editor = null; // {path, version, saved, text(), saving: a promise while a save runs}
+let pendingCanvas = null;
 
 export const isOpen = (card) => open !== null && open.card === card;
 export const isDesignOpen = () => open !== null && open.tab === "design";
@@ -77,8 +78,18 @@ export async function openDesignPanel(opts = {}) {
 /** Paint a live agent canvas update into Design Mode, opening the panel if needed. */
 export async function applyToDesign(patch) {
   if (REMOTE || !patch) return;
-  if (isDesignOpen() && applyDesignCanvas(patch)) return;
+  if (isDesignOpen()) {
+    if (applyDesignCanvas(patch)) return;
+    pendingCanvas = pendingCanvas ? { ...pendingCanvas, ...patch } : patch;
+    return;
+  }
+  pendingCanvas = null;
   await openDesignPanel({ canvas: patch });
+  if (pendingCanvas && isDesignOpen()) {
+    const next = pendingCanvas;
+    pendingCanvas = null;
+    applyDesignCanvas(next);
+  }
 }
 
 /** @returns false when the user stays with an unsaved edit */

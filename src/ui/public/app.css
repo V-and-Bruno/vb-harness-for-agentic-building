@@ -356,7 +356,7 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 .panel > .bar-top > .icon-btn { flex: none; }
 .panel-title { font-size: 13px; font-weight: 600; color: var(--faint); }
 .panel-tabs { display: flex; align-items: center; flex: none; height: 38px; padding: 0 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg); }
-.tabs { display: flex; flex: 1 1 auto; gap: 6px; min-width: 0; padding: 0 6px; overflow-x: auto; scrollbar-width: none; }
+.tabs { display: flex; flex: 1 1 auto; gap: 6px; min-width: 0; padding: 0 8px; overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs button { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 26px; padding: 0 12px; color: var(--faint); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .tabs button:hover { color: var(--text); }
@@ -884,7 +884,7 @@ button.cover:hover { border-color: var(--accent); }
 .standing > span:last-child > strong { font-size: 13.5px; }
 .standing small { color: var(--faint); font-size: 12px; }
 .home-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 8px; color: var(--faint); font-size: 14px; }
-.settings .tabs { flex-wrap: wrap; padding: 0 6px; overflow: visible; }
+.settings .tabs { flex-wrap: wrap; padding: 0 8px; overflow: visible; }
 .settings .tabs button { height: 34px; padding: 0 16px; }
 @media (max-width: 760px) { .standings { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 4px; } }
 .starters[data-quiet] { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; }
