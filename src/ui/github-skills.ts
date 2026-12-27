@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { ModelUnavailableError, ParseError } from "../errors.ts";
-import { type HttpLike, isOk } from "../model/http.ts";
+import { AnswerTooLargeError, type HttpLike, isOk } from "../model/http.ts";
 import { isObject } from "../parse.ts";
 import { parseSkillMarkdown, slugOf } from "../skills.ts";
 
@@ -222,6 +222,7 @@ export async function fetchGitHubSkills(raw: string, http: HttpLike): Promise<Gi
     return { kind: "list", repo: `${owner}/${repo}`, items };
   } catch (error) {
     if (error instanceof ParseError) throw error;
+    if (error instanceof AnswerTooLargeError) throw new ParseError("That file is too large for a skill (over 64 KB).");
     if (error instanceof ModelUnavailableError) throw new ParseError("Could not reach GitHub. Check your connection and try again.");
     throw error;
   }

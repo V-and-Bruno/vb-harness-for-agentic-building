@@ -27,7 +27,7 @@ import * as parse from "../parse.ts";
 import { type Json, isObject } from "../parse.ts";
 import type { Pipeline } from "../pipeline.ts";
 import { type Fix, fixCommand, fixView, runFix, setupFixes } from "../project-setup.ts";
-import { CHECKS_FIX, type ProjectPlan, Projects, isPlainSite, pickFolder } from "../projects.ts";
+import { CHECKS_FIX, type ProjectPlan, Projects, isPlainSite, openProjectFolder, pickFolder } from "../projects.ts";
 import { ProgressBook } from "../progress.ts";
 import { actionArgv, lmStudioModels, runAction } from "../providers/actions.ts";
 import { ASSISTANT_MODEL, Assistants, type Limits, toolOf } from "../providers/assistants.ts";
@@ -265,7 +265,7 @@ export class App {
         return { ...status, linked: p.linked, publish: scoot, online: scoot ? onlineOf(p.path) : null };
       })));
     }],
-    ["POST", /^\/api\/projects\/(validate|link|unlink|clone|create|fix|pick|init-git)$/, (r, [action]) => this.#projectAction(action, bodyOf(r))],
+    ["POST", /^\/api\/projects\/(validate|link|unlink|clone|create|fix|pick|init-git|open)$/, (r, [action]) => (r.remote && action === "open" ? errorReply(403, "opening folders is only available on this computer") : this.#projectAction(action, bodyOf(r)))],
   ];
 
   /** @throws ConfigError, ParseError when there is a config and it is not valid */
@@ -882,6 +882,11 @@ export class App {
     const confirmed = data["confirm"] === true;
     const show = async (p: { name: string; path: string; linked: boolean }): Promise<Reply> => jsonReply({ ...(await this.#ready().projects.status(p.path, p.name)), linked: p.linked });
     switch (action) {
+      case "open": {
+        const project = projects.find(name);
+        await openProjectFolder(project.path, this.#o.env);
+        return jsonReply({ ok: true });
+      }
       case "validate": return jsonReply(await projects.status(path));
       case "init-git": return confirmed ? jsonReply(await projects.initGit(path)) : askFirst(projects.initGitPlan(path));
       case "fix": {

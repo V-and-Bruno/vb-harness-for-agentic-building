@@ -10,6 +10,7 @@ import type { Skill, Skills } from "../skills.ts";
 import { fence } from "../untrusted.ts";
 import type { ChatTools } from "./chat-tools.ts";
 import type { HelperAnswer, ReadStep } from "./chats.ts";
+import { DIAGRAM_TEMPLATES, DIAGRAM_THEMES, composeDiagramPatch, diagramManual } from "./diagram-manual.ts";
 import type { EventSink } from "./http.ts";
 import type { TextRequest } from "./requests.ts";
 
@@ -19,6 +20,7 @@ const MAX_MCP_CALLS = 12;
 const MAX_PAGE_ASKS = 8;
 const MAX_DESIGN_READS = 8;
 const MAX_DESIGN_UPDATES = 6;
+const MAX_DIAGRAM_CALLS = 8;
 /** A model that got this many requests wrong is not asked for them again. */
 const MAX_PAGE_FAILS = 2;
 const ANSWER_CHARS = 24_000;
@@ -52,6 +54,8 @@ export interface WorkbenchOptions {
   page?: PageAccess | undefined;
   /** whether the model can update the live Design canvas (never writes project files) */
   designCanvas?: boolean | undefined;
+  /** whether the model can use Diagram Mode (diagram_manual + update_diagram; never writes project files) */
+  diagramCanvas?: boolean | undefined;
 }
 
 /**
@@ -69,6 +73,8 @@ export class Workbench {
   #mcpCalls = 0;
   #designReads = 0;
   #designUpdates = 0;
+  #diagramCalls = 0;
+  #lastDiagramCode: string | null = null;
   #designRoom: number;
 
   constructor(options: WorkbenchOptions) {
@@ -97,6 +103,20 @@ export class Workbench {
         variations: { type: "array", description: "2 to 5 custom look variations replacing the default mood chips; each has label and optional bg, surface, text, muted, border, accent, accent2, radius, font, brand, heading, subhead", items: { type: "object" } },
         schemes: { type: "array", description: "2 to 5 custom colour/gradient schemes replacing the default colour dots; each has name, accent, and optional accent2, bg, surface, text, muted, border", items: { type: "object" } },
       }, [])] : []),
+      ...(options.diagramCanvas === true ? [
+        tool("diagram_manual", "Low-token Q/A catalog for Diagram Mode (Mermaid). Call with no topic for the compact menu of diagram types, starter templates, shapes, and Q/A topics, or pass a specific topic when you need syntax help.", {
+          topic: { type: "string", description: "Optional topic: menu, flowchart, sequence, state, er, mindmap, timeline, qa-quoting, qa-arrows, qa-subgraphs, qa-layout" },
+        }, []),
+        tool("update_diagram", "Paint or update the live Diagram Mode canvas (Mermaid syntax; never writes project files). Pick a starter template, pass Mermaid code directly, or incrementally addNode / addEdge.", {
+          title: { type: "string", description: "Short diagram title" },
+          template: { type: "string", enum: DIAGRAM_TEMPLATES.map((t) => t.id), description: "Starter template ID from diagram_manual" },
+          code: { type: "string", description: "Mermaid diagram source" },
+          theme: { type: "string", enum: [...DIAGRAM_THEMES], description: "Visual colour theme" },
+          addNode: { type: "object", description: "Incrementally add a flowchart node: { id, label, shape? }" },
+          addEdge: { type: "object", description: "Incrementally add a flowchart edge: { from, to, label?, style? }" },
+          note: { type: "string", description: "Short summary shown as toast" },
+        }, []),
+      ] : []),
       ...(page === undefined ? [] : [tool("ask_page_change", page.trusted ? "Make one change to the user's Taskmaster page." : "Ask the user to allow one change to their Taskmaster page. Nothing changes until they approve it.", {
         action: { type: "string", enum: ["done", "add", "change", "remove"], description: "done: tick off a task" }, old: { type: "string", description: "done: the words of the task. change, remove: the exact text on the page, there only once. add: empty" },
         text: { type: "string", description: "add, change: the text to write. done, remove: empty" }, under: { type: "string", description: "add: the heading to add it under, or empty for the end" }, why: { type: "string" } })]),
@@ -111,7 +131,7 @@ export class Workbench {
   /** Whether another call may be made in this reply. */
   get more(): boolean {
     const { reading, helpers, mcp, skills } = this.#o;
-    return (reading?.more ?? false) || this.#moreDesign || (this.#o.designCanvas === true && this.#designUpdates < MAX_DESIGN_UPDATES && this.steps.length < MAX_MCP_CALLS) || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
+    return (reading?.more ?? false) || this.#moreDesign || (this.#o.designCanvas === true && this.#designUpdates < MAX_DESIGN_UPDATES && this.steps.length < MAX_MCP_CALLS) || (this.#o.diagramCanvas === true && this.#diagramCalls < MAX_DIAGRAM_CALLS && this.steps.length < MAX_MCP_CALLS) || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
   }
 
   get #moreDesign(): boolean { return this.#o.figma !== undefined && this.#designReads < MAX_DESIGN_READS && this.#designRoom > 0; }
@@ -164,6 +184,8 @@ export class Workbench {
     if (name === "read_taskmaster" && this.#o.page?.read !== undefined) return this.#readPage();
     if (name === FIGMA_READ.name && this.#o.figma !== undefined) return this.#design(this.#o.figma.tools, args);
     if (name === "update_design" && this.#o.designCanvas === true) return this.#updateDesignCanvas(args);
+    if (name === "diagram_manual" && this.#o.diagramCanvas === true) return this.#diagramManual(args);
+    if (name === "update_diagram" && this.#o.diagramCanvas === true) return this.#updateDiagram(args);
     if (name === "use_skill" && this.#o.skills.on.length > 0) return this.#skill(String(args?.["name"] ?? ""));
     for (const { client, tools } of this.#o.mcp) {
       const tool = tools.find((t) => mcpName(client.server.name, t.name) === name);
@@ -248,6 +270,27 @@ export class Workbench {
     this.#o.events.event("design", patch);
     this.#note({ tool: "update_design", target, ok: true });
     return "Updated the live Design canvas. The user sees it beside the chat now; no project files were changed.";
+  }
+
+  #diagramManual(args: Json | null): string {
+    if (this.#diagramCalls >= MAX_DIAGRAM_CALLS) return this.#step({ tool: "diagram_manual", target: "", ok: false }, "error: no more Diagram manual lookups in this reply");
+    this.#diagramCalls += 1;
+    const topic = typeof args?.["topic"] === "string" && args["topic"].trim() !== "" ? args["topic"].trim().slice(0, 40) : "menu";
+    this.#note({ tool: "diagram_manual", target: topic, ok: true });
+    return diagramManual(topic);
+  }
+
+  #updateDiagram(args: Json | null): string {
+    if (args === null) return this.#step({ tool: "update_diagram", target: "", ok: false }, "error: the arguments must be one JSON object");
+    if (this.#diagramCalls >= MAX_DIAGRAM_CALLS) return this.#step({ tool: "update_diagram", target: "", ok: false }, "error: no more Diagram updates in this reply");
+    const composed = composeDiagramPatch(args, this.#lastDiagramCode);
+    if (!composed.ok) return this.#step({ tool: "update_diagram", target: "", ok: false }, `error: ${composed.error}`);
+    this.#diagramCalls += 1;
+    this.#lastDiagramCode = composed.code;
+    const target = String(composed.patch["title"] ?? "Diagram").slice(0, 120);
+    this.#o.events.event("diagram", composed.patch);
+    this.#note({ tool: "update_diagram", target, ok: true });
+    return "Updated the live Diagram canvas. The user sees the rendered Mermaid diagram beside the chat now; no project files were changed.";
   }
 
   #step(step: ReadStep, text: string): string {

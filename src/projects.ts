@@ -94,6 +94,24 @@ export async function pickFolder(env: exec.Env): Promise<string | null> {
   throw new ConfigError("no native folder picker found on this computer; paste the folder's full path instead");
 }
 
+/**
+ * Open a project folder in the OS file manager (File Explorer on Windows, Finder on macOS, Files on Linux).
+ * Only called locally for a registered project folder when the user asks.
+ */
+export async function openProjectFolder(dir: string, env: exec.Env): Promise<void> {
+  if (!isDir(dir)) throw new ConfigError("that project folder does not exist on disk");
+  const target = process.platform === "win32" ? dir.replaceAll("/", "\\") : dir;
+  const argv = process.platform === "win32" ? ["explorer.exe", target]
+    : process.platform === "darwin" ? ["open", target]
+      : ["xdg-open", target];
+  try {
+    await runFixed(argv, dir, env, 15);
+  } catch (error) {
+    if (error instanceof CommandNotFoundError) throw new ConfigError("no file manager command found on this computer");
+    throw error;
+  }
+}
+
 export interface ProjectsOptions {
   /** the harness folder (next to config.json) */
   home: string;
