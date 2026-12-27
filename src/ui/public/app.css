@@ -1128,6 +1128,9 @@ dialog[open] { animation: dialog-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 .skill-warn p { margin: 0; line-height: 1.48; }
 .archived-toggle { margin-top: 10px; color: var(--faint); font-size: 12.5px; }
 .archived-toggle:hover { color: var(--text); }
+.pg-blank { display: grid; place-content: center; gap: 8px; min-height: 460px; padding: 48px 28px; text-align: center; }
+.pg-blank strong { font-size: 18px; color: var(--pg-text); }
+.pg-blank p { max-width: 380px; margin: 0 auto; font-size: 13.5px; line-height: 1.5; color: var(--pg-muted); }
 
 @media (prefers-reduced-motion: reduce) {
   .skel, .side, .panel, .menu, .model-pop, dialog[open], .toast, .pg-toast, .user-actions, .msg-flash,

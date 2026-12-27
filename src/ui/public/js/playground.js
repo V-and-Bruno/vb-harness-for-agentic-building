@@ -186,12 +186,7 @@ function blankCanvasState() {
     previewUrl: null,
     pages: [{
       route: "/",
-      sections: [
-        { id: "hero", kind: "hero", title: "Hero", summary: "Describe the look you want above, or click any section to shape it." },
-        { id: "features", kind: "features", title: "Highlights", summary: "Key points, services, or products in your chosen look." },
-        { id: "cta", kind: "cta", title: "Call to action", summary: "A clear next step for visitors." },
-        { id: "footer", kind: "footer", title: "Footer", summary: "" },
-      ],
+      sections: [],
     }],
   };
 }
@@ -488,11 +483,29 @@ export async function renderPlayground(opts = {}) {
     drawPreview();
   };
 
+  const refreshSaved = async () => {
+    try {
+      const res = await get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`);
+      saved = {
+        current: Array.isArray(res?.current) ? res.current : [],
+        others: Array.isArray(res?.others) ? res.others : [],
+      };
+    } catch { /* keep existing */ }
+  };
+
   const selectSaved = (d, own) => {
     applySavedToPg(d, own);
     promptInput.value = "";
     syncPartChip();
     redrawAll();
+    if (!own && d?.id) {
+      void post("/api/design/saved/share", { chatId, designId: d.id, allow: true })
+        .then(() => {
+          d.permitted = true;
+          showToast("Opened design — the model in this chat can now see it");
+        })
+        .catch(() => {});
+    }
   };
 
   const resetToBlank = () => {
@@ -603,8 +616,16 @@ export async function renderPlayground(opts = {}) {
       pg.showGallery = !pg.showGallery;
       drawTargetBar();
       drawPreview();
-    }, { quiet: true, "aria-expanded": String(pg.showGallery), title: "Switch between saved designs or start a blank canvas" });
-    const newBtn = button("New", () => resetToBlank(), { quiet: true, icon: "plus", title: "Start a new blank design canvas" });
+      if (pg.showGallery) {
+        void refreshSaved().then(() => {
+          if (pg.showGallery) {
+            drawTargetBar();
+            drawPreview();
+          }
+        });
+      }
+    }, { icon: "window", "aria-expanded": String(pg.showGallery), title: "Switch between saved designs or start a blank canvas" });
+    const newBtn = button("New", () => resetToBlank(), { icon: "plus", title: "Start a new blank design canvas" });
     const deleteBtn = pg.designId ? button("Delete", async () => {
       const id = pg.designId;
       if (!id) return;
@@ -629,7 +650,7 @@ export async function renderPlayground(opts = {}) {
         el("span", { class: "note", text: pg.title || pg.state.siteName || "Design" }),
       ]),
       el("span", { class: "grow" }),
-      deleteBtn,
+      ...(deleteBtn ? [deleteBtn] : []),
       newBtn,
       designsBtn,
     );
@@ -899,22 +920,31 @@ export async function renderPlayground(opts = {}) {
     const pdfBtn = pg.useLive ? null : button("PDF", async () => {
       const mood = currentMoodObj();
       const merged = { ...mood.vars, ...pg.overrides };
+      const isDoc = pg.sections.length > 0;
       const pageSections = (pg.state.pages?.[0]?.sections ?? []).map((sec) => ({
+        kind: cleanText(sec.kind, 32),
         title: cleanText(sec.title, 100),
         summary: cleanText(sec.summary, 600),
         items: [],
       }));
-      const sections = pg.sections.length > 0 ? pg.sections : pageSections;
+      const sections = isDoc ? pg.sections : pageSections;
+      const navLinks = !isDoc
+        ? (pg.state.routes.length > 1 ? pg.state.routes.slice(0, 4) : ["/", "/about", "/contact"]).map((r) => (r === "/" ? "Home" : r.slice(1)))
+        : [];
       try {
         const res = await post("/api/design/pdf", {
           title: pg.title || pg.copy.heading || pg.copy.brand || pg.state.siteName || "Design Brief",
-          brand: pg.copy.brand || "",
-          heading: pg.copy.heading || "",
+          brand: pg.copy.brand || pg.state.siteName || "",
+          heading: pg.copy.heading || pg.title || pg.state.siteName || "",
           subhead: pg.copy.subhead || "",
           accent: pg.accent,
           bg: merged.bg,
+          surface: merged.surface,
+          border: merged.border,
           text: merged.text,
           muted: merged.muted,
+          layout: isDoc ? "document" : "page",
+          navLinks,
           metrics: pg.metrics,
           sections,
         });
@@ -1087,6 +1117,17 @@ export async function renderPlayground(opts = {}) {
       return;
     }
 
+    const page = pg.state.pages?.[0] ?? { sections: [] };
+    const isTrulyBlank = !pg.state.project && page.sections.length === 0 && !pg.copy.heading && !pg.copy.brand && !pg.copy.subhead;
+    if (isTrulyBlank) {
+      specimen.append(el("div", { class: "pg-blank" },
+        el("strong", { text: "Blank canvas" }),
+        el("p", { text: "Describe the page or strategy document you want above, or ask the chat to design something here." }),
+      ));
+      frameWrap.replaceChildren(specimen);
+      return;
+    }
+
     const nav = el("header", { class: "pg-nav" },
       el("strong", { class: "pg-brand", text: pg.copy.brand || pg.state.siteName }),
       !isPhone && el("nav", { class: "pg-nav-links" },
@@ -1097,9 +1138,11 @@ export async function renderPlayground(opts = {}) {
       el("span", { class: "pg-nav-cta", text: isPhone ? "Menu" : "Start" }),
     );
 
-    const page = pg.state.pages?.[0] ?? { sections: [] };
+    const renderedSections = page.sections.length > 0
+      ? page.sections
+      : [{ id: "hero", kind: "hero", title: pg.copy.heading || "Hero", summary: pg.copy.subhead || "" }];
     const sections = el("div", { class: "pg-sections" },
-      page.sections.map((sec) => renderSection(sec, isPhone)),
+      renderedSections.map((sec) => renderSection(sec, isPhone)),
     );
     specimen.append(nav, sections);
     frameWrap.replaceChildren(specimen);
