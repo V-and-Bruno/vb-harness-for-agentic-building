@@ -193,6 +193,24 @@ still has to get past code that can say no. Checks don't catch everything, so a 
 
 None of that is special to writing code. If your AI is good in the demo and wrong in front of customers, it is the same problem.
 
+### A small model, working on VB Harness itself
+
+We gave a local mixture-of-experts model (15B, about 2.5B of it active at a time) one small job on this project: write
+the tests for archiving a chat. VB Harness planned it, ran the checks and reviewed the result.
+
+| | |
+| --- | --- |
+| Result | one new test file, 58 lines |
+| Checks | types and guardrails passed; the unit tests showed no new failures |
+| Repair rounds | none |
+| Model replies | 79, of which 5 were refused by the harness |
+| Time on a home PC | 1 hour 24 minutes |
+
+We then broke the archive feature on purpose, and the new test failed, so it does check what it says.
+
+This is one run, on one well-scoped task, and it was slow. It is not a benchmark. An earlier attempt stopped at planning,
+and we have not compared the same model with and without VB Harness.
+
 VB Harness is made by V and Bruno, an engineering and design company. We build tools like this for other businesses:
 
 - **AI you can depend on:** checks, limits and tests around the model you have, or a smaller one that is enough.
