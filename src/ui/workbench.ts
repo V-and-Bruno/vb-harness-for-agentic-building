@@ -54,6 +54,8 @@ export interface WorkbenchOptions {
   page?: PageAccess | undefined;
   /** whether the model can update the live Design canvas (never writes project files) */
   designCanvas?: boolean | undefined;
+  /** optional callbacks to read/persist session designs (and user-permitted foreign designs) */
+  designStore?: { read(): Json; save(patch: Json): string | void } | undefined;
   /** whether the model can use Diagram Mode (diagram_manual + update_diagram; never writes project files) */
   diagramCanvas?: boolean | undefined;
 }
@@ -85,7 +87,8 @@ export class Workbench {
     this.definitions = [
       ...(reading?.definitions ?? []),
       ...(options.figma === undefined ? [] : [tool(FIGMA_READ.name, FIGMA_READ.description, FIGMA_READ.properties, [])]),
-      ...(options.designCanvas === true ? [tool("update_design", "Update the live Design canvas beside the chat (in-memory preview only; changes no project files). You can set mood/colours/copy, provide 2 to 5 custom look variations, and provide 2 to 5 colour or gradient schemes.", {
+      ...(options.designCanvas === true ? [tool("update_design", "Update the live Design canvas beside the chat (never writes project files). Use for UI looks or structured strategy documents (SEO plans, website plans, growth plans, research briefs).", {
+        title: { type: "string", description: "Short name for this design or document" },
         mood: { type: "string", enum: ["cosy", "crisp", "night", "calm", "lively"], description: "Base mood preset" },
         accent: { type: "string", description: "Primary accent hex colour, e.g. #2563eb" },
         accent2: { type: "string", description: "Optional second hex colour for a mix gradient accent" },
@@ -97,12 +100,15 @@ export class Workbench {
         radius: { type: "string", description: "Corner radius, e.g. 12px" },
         font: { type: "string", description: "Font family, e.g. Georgia, serif" },
         brand: { type: "string", description: "Site or brand name shown in the canvas" },
-        heading: { type: "string", description: "Hero headline shown in the canvas" },
-        subhead: { type: "string", description: "Hero subtitle shown in the canvas" },
+        heading: { type: "string", description: "Hero or document headline" },
+        subhead: { type: "string", description: "Subtitle or executive summary" },
+        metrics: { type: "array", description: "Optional KPI/metric cards: [{ label, value }]", items: { type: "object" } },
+        sections: { type: "array", description: "Structured document sections for plans/briefs: [{ title, summary, items?: string[] }]", items: { type: "object" } },
         note: { type: "string", description: "Short summary of this canvas update" },
-        variations: { type: "array", description: "2 to 5 custom look variations replacing the default mood chips; each has label and optional bg, surface, text, muted, border, accent, accent2, radius, font, brand, heading, subhead", items: { type: "object" } },
-        schemes: { type: "array", description: "2 to 5 custom colour/gradient schemes replacing the default colour dots; each has name, accent, and optional accent2, bg, surface, text, muted, border", items: { type: "object" } },
+        variations: { type: "array", description: "2 to 5 custom look variations replacing the default mood chips", items: { type: "object" } },
+        schemes: { type: "array", description: "2 to 5 custom colour/gradient schemes replacing the default colour dots", items: { type: "object" } },
       }, [])] : []),
+      ...(options.designStore !== undefined ? [tool("read_session_designs", "Read designs saved in this chat session, plus any designs from other sessions that the user explicitly shared with this chat.", {}, [])] : []),
       ...(options.diagramCanvas === true ? [
         tool("diagram_manual", "Low-token Q/A catalog for Diagram Mode (Mermaid). Call with no topic for the compact menu of diagram types, starter templates, shapes, and Q/A topics, or pass a specific topic when you need syntax help.", {
           topic: { type: "string", description: "Optional topic: menu, flowchart, sequence, state, er, mindmap, timeline, qa-quoting, qa-arrows, qa-subgraphs, qa-layout" },
@@ -184,6 +190,7 @@ export class Workbench {
     if (name === "read_taskmaster" && this.#o.page?.read !== undefined) return this.#readPage();
     if (name === FIGMA_READ.name && this.#o.figma !== undefined) return this.#design(this.#o.figma.tools, args);
     if (name === "update_design" && this.#o.designCanvas === true) return this.#updateDesignCanvas(args);
+    if (name === "read_session_designs" && this.#o.designStore !== undefined) return this.#readSessionDesigns();
     if (name === "diagram_manual" && this.#o.diagramCanvas === true) return this.#diagramManual(args);
     if (name === "update_diagram" && this.#o.diagramCanvas === true) return this.#updateDiagram(args);
     if (name === "use_skill" && this.#o.skills.on.length > 0) return this.#skill(String(args?.["name"] ?? ""));
@@ -266,10 +273,18 @@ export class Workbench {
     const patch = sanitizeDesignCanvasPatch(args);
     if (patch === null) return this.#step({ tool: "update_design", target: "", ok: false }, "error: provide at least one valid colour, mood, variation, scheme, or copy field");
     this.#designUpdates += 1;
-    const target = String(patch["note"] ?? patch["mood"] ?? (Array.isArray(patch["variations"]) ? `${patch["variations"].length} variations` : Array.isArray(patch["schemes"]) ? `${patch["schemes"].length} schemes` : patch["accent"] ?? "canvas")).slice(0, 120);
-    this.#o.events.event("design", patch);
+    const savedId = this.#o.designStore?.save(patch);
+    const emittedPatch = typeof savedId === "string" && savedId !== "" ? { ...patch, id: savedId } : patch;
+    const target = String(patch["title"] ?? patch["note"] ?? patch["mood"] ?? (Array.isArray(patch["variations"]) ? `${patch["variations"].length} variations` : Array.isArray(patch["schemes"]) ? `${patch["schemes"].length} schemes` : patch["accent"] ?? "canvas")).slice(0, 120);
+    this.#o.events.event("design", emittedPatch);
     this.#note({ tool: "update_design", target, ok: true });
     return "Updated the live Design canvas. The user sees it beside the chat now; no project files were changed.";
+  }
+
+  #readSessionDesigns(): string {
+    if (this.steps.length >= MAX_MCP_CALLS) return this.#step({ tool: "read_session_designs", target: "", ok: false }, "error: no more lookups in this reply");
+    const data = this.#o.designStore?.read() ?? {};
+    return this.#step({ tool: "read_session_designs", target: "session designs", ok: true }, JSON.stringify(data, null, 2).slice(0, ANSWER_CHARS));
   }
 
   #diagramManual(args: Json | null): string {
@@ -339,14 +354,39 @@ export function sanitizeDesignCanvasPatch(raw: Json): Json | null {
   if (typeof raw["btnRadius"] === "string" && CANVAS_RADIUS.test(raw["btnRadius"].trim())) out["btnRadius"] = raw["btnRadius"].trim();
   if (typeof raw["font"] === "string" && CANVAS_FONT.test(raw["font"].trim())) out["font"] = raw["font"].trim();
   if (typeof raw["weight"] === "string" && CANVAS_WEIGHT.test(raw["weight"].trim())) out["weight"] = raw["weight"].trim();
+  const title = cleanStr(raw["title"], 80);
   const brand = cleanStr(raw["brand"], 80);
   const heading = cleanStr(raw["heading"], 140);
-  const subhead = cleanStr(raw["subhead"], 260);
+  const subhead = cleanStr(raw["subhead"], 320);
   const note = cleanStr(raw["note"], 120);
+  if (title !== undefined) out["title"] = title;
   if (brand !== undefined) out["brand"] = brand;
   if (heading !== undefined) out["heading"] = heading;
   if (subhead !== undefined) out["subhead"] = subhead;
   if (note !== undefined) out["note"] = note;
+
+  if (Array.isArray(raw["metrics"])) {
+    const metrics = raw["metrics"].slice(0, 8).flatMap((m): Json[] => {
+      if (!isObject(m)) return [];
+      const label = cleanStr(m["label"], 48);
+      const value = cleanStr(m["value"], 48);
+      return label && value ? [{ label, value }] : [];
+    });
+    if (metrics.length > 0) out["metrics"] = metrics;
+  }
+
+  if (Array.isArray(raw["sections"])) {
+    const sections = raw["sections"].slice(0, 24).flatMap((s): Json[] => {
+      if (!isObject(s)) return [];
+      const st = cleanStr(s["title"], 100);
+      const summary = cleanStr(s["summary"], 600);
+      const items = Array.isArray(s["items"])
+        ? s["items"].slice(0, 20).map((it) => cleanStr(it, 240)).filter((it): it is string => it !== undefined)
+        : [];
+      return st || summary || items.length > 0 ? [{ title: st ?? "Section", ...(summary ? { summary } : {}), ...(items.length > 0 ? { items } : {}) }] : [];
+    });
+    if (sections.length > 0) out["sections"] = sections;
+  }
 
   if (Array.isArray(raw["variations"])) {
     const vars = raw["variations"].slice(0, 5).flatMap((v, idx): Json[] => {

@@ -16,7 +16,7 @@ import type { StreamRequest, StreamResult, StreamedCall } from "../model/stream.
 import { type TokenUse, sumUse, withTime } from "../model/usage.ts";
 import { MESSAGE_OVERHEAD, estimate } from "../model/tokens.ts";
 import type { ChatMessage, ThinkingControl } from "../model/wire.ts";
-import { isObject } from "../parse.ts";
+import { type Json, isObject } from "../parse.ts";
 import { McpClient, mcpForAssistant, mcpName } from "../mcp.ts";
 import { renderPrompt } from "../prompts.ts";
 import { toolOf } from "../providers/assistants.ts";
@@ -26,6 +26,7 @@ import { count } from "../text.ts";
 import { fence } from "../untrusted.ts";
 import { type ChatTools, MAX_LOOKUPS } from "./chat-tools.ts";
 import type { Chat, Chats, Message, ModelChoice, ReadStep } from "./chats.ts";
+import type { DesignStore } from "./design-store.ts";
 import type { EventSink } from "./http.ts";
 import { RequestFilter, writtenAs } from "./requests.ts";
 import { type Helper, MAX_ASKS, type PageAccess, Workbench, type WorkbenchOptions } from "./workbench.ts";
@@ -81,6 +82,8 @@ export interface ConversationOptions {
   skills?: Skills;
   /** the Taskmaster page, for reminders: to read, and to ask for changes */
   desk?: NotepadDesk;
+  /** per-session saved designs and cross-session share permissions */
+  designStore?: DesignStore;
   /** the user trusts this very model with the Taskmaster page */
   trusts?: (profile: Profile, model: string) => boolean;
   /** carries out a request that a trusted model left on the desk */
@@ -251,7 +254,7 @@ export class Conversation {
     const reading = reminder ? null : await this.#reading(last?.reads, caps);
     const assistant = toolOf(profile.baseUrl) === null || reminder ? null : await this.#assistantExtras(last?.reads, events);
     const trusted = !remote && this.#o.desk !== undefined && this.#o.trusts?.(profile, model === "auto" ? caps.modelId : model) === true;
-    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(profile, caps, reading, assistant, this.#designsOf(chat, caps), trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events);
+    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(chat.id, profile, caps, reading, assistant, this.#designsOf(chat, caps), trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events);
     if (signal.aborted) return events.event("done", { finish: "stopped" });
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
@@ -387,8 +390,8 @@ export class Conversation {
   }
 
   // What the user turned on for every reply: tool servers, skills, other models to ask, and the page for a trusted model.
-  async #workbench(profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, figma: WorkbenchOptions["figma"], page: PageAccess | undefined, events: EventSink): Promise<Workbench> {
-    const { config, skills } = this.#o;
+  async #workbench(chatId: string, profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, figma: WorkbenchOptions["figma"], page: PageAccess | undefined, events: EventSink): Promise<Workbench> {
+    const { config, skills, designStore } = this.#o;
     const servers = caps.toolCalls === "native" ? [...config.mcp.values()].filter((s) => s.on && s.url !== null) : [];
     const mcp = (await Promise.all(servers.map((s) => this.#mcpTools(s.name, events)))).flatMap((m) => m ?? []);
     const helpers = config.helpers.filter((name) => name !== profile.name).flatMap((name): Helper[] => {
@@ -396,7 +399,34 @@ export class Conversation {
       return other === undefined ? [] : [{ name, trusted: this.#o.trusts?.(other, other.model) === true, ask: (question) => this.#askHelper(other, question, assistant?.readFrom ?? null) }];
     });
     const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
-    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma, designCanvas: true, diagramCanvas: true });
+    let activeDesignId: string | null = null;
+    const storeBridge = designStore === undefined ? undefined : {
+      read: () => designStore.accessibleTo(chatId) as unknown as Json,
+      save: (patch: Json): string => {
+        const prev = activeDesignId === null ? undefined : designStore.listFor(chatId).current.find((d) => d.id === activeDesignId);
+        const overrides: Record<string, string> = { ...(prev?.overrides ?? {}) };
+        for (const k of ["bg", "surface", "text", "muted", "border", "radius", "btnRadius", "font", "weight"]) {
+          if (typeof patch[k] === "string" && patch[k].trim() !== "") overrides[k] = patch[k].trim();
+        }
+        const saved = designStore.save({
+          ...(activeDesignId === null ? {} : { id: activeDesignId }),
+          chatId,
+          title: patch["title"] ?? prev?.title ?? patch["heading"] ?? patch["brand"] ?? "Design",
+          mood: patch["mood"] ?? prev?.mood ?? "crisp",
+          accent: patch["accent"] ?? prev?.accent ?? "#2563eb",
+          accent2: patch["accent2"] ?? prev?.accent2 ?? null,
+          overrides,
+          copy: { ...(prev?.copy ?? {}), ...(patch["brand"] ? { brand: patch["brand"] } : {}), ...(patch["heading"] ? { heading: patch["heading"] } : {}), ...(patch["subhead"] ? { subhead: patch["subhead"] } : {}) },
+          metrics: patch["metrics"] ?? prev?.metrics ?? [],
+          sections: patch["sections"] ?? prev?.sections ?? [],
+          variations: patch["variations"] ?? prev?.variations ?? null,
+          schemes: patch["schemes"] ?? prev?.schemes ?? null,
+        });
+        activeDesignId = saved.id;
+        return saved.id;
+      },
+    };
+    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma, designCanvas: true, ...(storeBridge === undefined ? {} : { designStore: storeBridge }), diagramCanvas: true });
   }
 
   // Designs the user linked to in this chat, for a model that can call tools. A link in a reply, a file or a design counts for nothing.

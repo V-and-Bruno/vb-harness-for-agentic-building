@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { app, get, go, post } from "./api.js";
-import { announce, button, dropdown, el, icon, problem, working } from "./dom.js";
+import { announce, button, confirmed, dropdown, el, icon, problem, working } from "./dom.js";
 
 // Design Mode (08 — "Describe it"): one calm prompt box with mood words, colour dots, and Apply,
 // over a live preview where clicking any section targets just that part. Pure DOM + CSSOM only (I15).
@@ -69,6 +69,19 @@ const cleanRadius = (v) => (typeof v === "string" && RADIUS_RE.test(v.trim()) ? 
 const cleanFont = (v) => (typeof v === "string" && FONT_RE.test(v.trim()) ? v.trim() : null);
 const cleanWeight = (v) => (typeof v === "string" && WEIGHT_RE.test(v.trim()) ? v.trim() : null);
 const schemeFill = (hex, hex2) => (hex2 ? `linear-gradient(135deg, ${hex}, ${hex2})` : hex);
+const cleanMetrics = (raw) => (Array.isArray(raw) ? raw.slice(0, 8).flatMap((m) => {
+  if (!m || typeof m !== "object") return [];
+  const label = cleanText(m.label, 48);
+  const value = cleanText(m.value, 48);
+  return label && value ? [{ label, value }] : [];
+}) : []);
+const cleanSections = (raw) => (Array.isArray(raw) ? raw.slice(0, 24).flatMap((s) => {
+  if (!s || typeof s !== "object") return [];
+  const title = cleanText(s.title, 100);
+  const summary = cleanText(s.summary, 600);
+  const items = Array.isArray(s.items) ? s.items.slice(0, 20).map((it) => cleanText(it, 240)).filter(Boolean) : [];
+  return title || summary || items.length > 0 ? [{ title: title || "Section", summary, items }] : [];
+}) : []);
 
 let activeCanvasSink = null;
 
@@ -233,6 +246,16 @@ export async function renderPlayground(opts = {}) {
     return [root];
   }
 
+  const chatId = opts.chatId || app.chat?.id || "scratch";
+  const saved = { current: [], others: [] };
+  try {
+    const list = await get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`);
+    if (list && Array.isArray(list.current)) saved.current = list.current;
+    if (list && Array.isArray(list.others)) saved.others = list.others;
+  } catch {
+    // Saved designs are optional: the canvas still opens blank when they cannot be read.
+  }
+
   const initialMood = moodFromState(state);
   const initialAccent = accentFromState(state);
 
@@ -248,6 +271,11 @@ export async function renderPlayground(opts = {}) {
     schemes: null, // null = default COLOURS, or 2-5 agent-proposed colour/gradient schemes
     overrides: {}, // { bg, surface, text, muted, border, radius, btnRadius, font, weight }
     copy: {}, // { brand, heading, subhead }
+    designId: null,
+    title: "",
+    metrics: [], // [{ label, value }]
+    sections: [], // [{ title, summary, items }]
+    showGallery: false,
     device: "computer",
     useLive: Boolean(state.previewUrl),
     selectedPart: null, // { id, title }
@@ -309,7 +337,57 @@ export async function renderPlayground(opts = {}) {
     };
   };
 
+  let designEpoch = 0;
+
+  const applySavedToPg = (d, own) => {
+    if (!d || typeof d !== "object") return;
+    designEpoch += 1;
+    pg.designId = own && typeof d.id === "string" && d.id ? d.id : null;
+    pg.title = cleanText(d.title, 80);
+    if (MOODS.some((m) => m.id === d.mood)) pg.mood = d.mood;
+    const accent = cleanHex(d.accent);
+    if (accent) {
+      pg.accent = accent;
+      pg.accent2 = cleanHex(d.accent2);
+    }
+    pg.overrides = {};
+    const ov = d.overrides && typeof d.overrides === "object" ? d.overrides : {};
+    for (const k of ["bg", "surface", "text", "muted", "border"]) {
+      const hex = cleanHex(ov[k]);
+      if (hex) pg.overrides[k] = hex;
+    }
+    const radius = cleanRadius(ov.radius);
+    if (radius) pg.overrides.radius = radius;
+    const btnRadius = cleanRadius(ov.btnRadius);
+    if (btnRadius) pg.overrides.btnRadius = btnRadius;
+    const font = cleanFont(ov.font);
+    if (font) pg.overrides.font = font;
+    const weight = cleanWeight(ov.weight);
+    if (weight) pg.overrides.weight = weight;
+    pg.copy = {};
+    const copy = d.copy && typeof d.copy === "object" ? d.copy : {};
+    for (const [k, max] of [["brand", 80], ["heading", 140], ["subhead", 260]]) {
+      const s = cleanText(copy[k], max);
+      if (s) pg.copy[k] = s;
+    }
+    pg.metrics = cleanMetrics(d.metrics);
+    pg.sections = cleanSections(d.sections);
+    const vars = Array.isArray(d.variations) ? d.variations.slice(0, 5).map(normalizeVariation) : [];
+    pg.variations = vars.length > 0 ? vars : null;
+    const schemes = Array.isArray(d.schemes) ? d.schemes.slice(0, 5).map(normalizeScheme).filter(Boolean) : [];
+    pg.schemes = schemes.length > 0 ? schemes : null;
+    pg.savedMood = pg.mood;
+    pg.savedAccent = pg.accent;
+    pg.useLive = false;
+    pg.selectedPart = null;
+    pg.applied = true;
+    pg.showGallery = false;
+  };
+
+  if (!opts.canvas && !opts.runId && saved.current.length > 0) applySavedToPg(saved.current[0], true);
+
   let toastTimer = 0;
+  let saving = Promise.resolve();
 
   const shell = el("div", { class: "pg-shell" });
   const sayWrap = el("div", { class: "pg-say" });
@@ -330,6 +408,42 @@ export async function renderPlayground(opts = {}) {
     const t = el("div", { class: "pg-toast", role: "status", text });
     toastHost.replaceChildren(t);
     toastTimer = setTimeout(() => { if (t.isConnected) t.remove(); }, 4200);
+  };
+
+  const persistDesign = () => {
+    const epoch = designEpoch;
+    saving = saving.then(async () => {
+      if (epoch !== designEpoch) return;
+      try {
+        const res = await post("/api/design/saved", {
+          ...(pg.designId ? { id: pg.designId } : {}),
+          chatId,
+          title: pg.title || pg.copy.heading || pg.copy.brand || pg.state.siteName || "Untitled design",
+          project: pg.state.project ?? null,
+          mood: pg.mood,
+          accent: pg.accent,
+          accent2: pg.accent2 ?? null,
+          overrides: { ...pg.overrides },
+          copy: { ...pg.copy },
+          metrics: pg.metrics.map((m) => ({ label: m.label, value: m.value })),
+          sections: pg.sections.map((s) => ({ title: s.title, summary: s.summary, items: [...s.items] })),
+          variations: pg.variations,
+          schemes: pg.schemes,
+        });
+        const d = res?.design;
+        if (epoch === designEpoch && d && typeof d === "object" && typeof d.id === "string" && d.id) {
+          pg.designId = d.id;
+          const prev = saved.current.find((x) => x.id === d.id);
+          const chatTitle = prev?.chatTitle ?? (chatId === "scratch" ? "Scratchpad" : app.chat?.title ?? "This chat");
+          const entry = { ...d, chatTitle };
+          saved.current = [entry, ...saved.current.filter((x) => x.id !== d.id)];
+          if (!pg.showGallery && !opts.runId) drawTargetBar();
+        }
+      } catch (e) {
+        showToast(e.message);
+      }
+    });
+    return saving;
   };
 
   const partLabel = el("span");
@@ -365,6 +479,47 @@ export async function renderPlayground(opts = {}) {
       partChip.hidden = true;
       promptInput.placeholder = "Describe the look you want…";
     }
+  };
+
+  const redrawAll = () => {
+    drawTargetBar();
+    drawControls();
+    drawCorner();
+    drawPreview();
+  };
+
+  const selectSaved = (d, own) => {
+    applySavedToPg(d, own);
+    promptInput.value = "";
+    syncPartChip();
+    redrawAll();
+  };
+
+  const resetToBlank = () => {
+    designEpoch += 1;
+    const blank = blankCanvasState();
+    pg.state = blank;
+    pg.baseTokens = { ...blank.tokens };
+    pg.mood = moodFromState(blank);
+    pg.accent = accentFromState(blank);
+    pg.accent2 = COLOURS.find((c) => c.hex === pg.accent)?.hex2 ?? null;
+    pg.savedMood = pg.mood;
+    pg.savedAccent = pg.accent;
+    pg.variations = null;
+    pg.schemes = null;
+    pg.overrides = {};
+    pg.copy = {};
+    pg.designId = null;
+    pg.title = "";
+    pg.metrics = [];
+    pg.sections = [];
+    pg.showGallery = false;
+    pg.useLive = false;
+    pg.selectedPart = null;
+    pg.applied = false;
+    promptInput.value = "";
+    syncPartChip();
+    redrawAll();
   };
 
   const handlePromptSubmit = (ev) => {
@@ -410,6 +565,7 @@ export async function renderPlayground(opts = {}) {
     try {
       const next = await loadDesignTarget(projectName);
       if (seq !== targetSeq) return;
+      designEpoch += 1;
       pg.state = next;
       pg.baseTokens = { ...next.tokens };
       pg.mood = moodFromState(next);
@@ -421,15 +577,17 @@ export async function renderPlayground(opts = {}) {
       pg.schemes = null;
       pg.overrides = {};
       pg.copy = {};
+      pg.designId = null;
+      pg.title = "";
+      pg.metrics = [];
+      pg.sections = [];
+      pg.showGallery = false;
       pg.useLive = Boolean(next.previewUrl);
       pg.selectedPart = null;
       pg.applied = false;
       promptInput.value = "";
       syncPartChip();
-      drawTargetBar();
-      drawControls();
-      drawCorner();
-      drawPreview();
+      redrawAll();
     } catch (e) {
       if (seq === targetSeq) showToast(e.message);
     }
@@ -443,9 +601,33 @@ export async function renderPlayground(opts = {}) {
     targetRow.hidden = false;
     const choices = [[null, "Blank canvas"], ...app.projects.map((p) => [p.name, p.name])];
     const current = pg.state.project ?? null;
+    const designsBtn = button("Designs", () => {
+      pg.showGallery = !pg.showGallery;
+      drawTargetBar();
+      drawPreview();
+    }, { quiet: true, "aria-expanded": String(pg.showGallery), title: "Saved designs and a blank canvas" });
+    const deleteBtn = pg.designId ? button("Delete", async () => {
+      const id = pg.designId;
+      if (!id) return;
+      const entry = saved.current.find((x) => x.id === id);
+      const label = entry?.title || pg.title || "Untitled design";
+      const ok = await confirmed("Delete this design?", `"${label}" will be removed from this chat's saved designs.`, "Delete", true);
+      if (!ok) return;
+      try {
+        await post("/api/design/saved", { deleteId: id });
+        saved.current = saved.current.filter((x) => x.id !== id);
+        resetToBlank();
+        showToast("Design deleted");
+      } catch (e) {
+        showToast(e.message);
+      }
+    }, { quiet: true, icon: "trash", title: "Delete this design" }) : null;
     targetRow.replaceChildren(
       el("span", { class: "note", text: "Designing" }),
       dropdown("Design", choices, current, (val) => void switchTarget(val)),
+      el("span", { class: "grow" }),
+      deleteBtn,
+      designsBtn,
     );
   };
 
@@ -553,6 +735,113 @@ export async function renderPlayground(opts = {}) {
     chipsRow.replaceChildren(...[moodGroup, dots, resetBtn, el("span", { class: "grow" }), applyBtn].filter(Boolean));
   };
 
+  const galleryDate = (iso) => {
+    const t = typeof iso === "string" ? Date.parse(iso) : NaN;
+    return Number.isNaN(t) ? "" : new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  };
+
+  const thumbOf = (d) => {
+    const mood = moodById(MOODS.some((m) => m.id === d.mood) ? d.mood : "crisp");
+    const ov = d.overrides && typeof d.overrides === "object" ? d.overrides : {};
+    const bg = cleanHex(ov.bg) ?? mood.vars.bg;
+    const surface = cleanHex(ov.surface) ?? mood.vars.surface;
+    const accent = cleanHex(d.accent) ?? mood.vars.text;
+    const accent2 = cleanHex(d.accent2);
+    const thumb = el("span", { class: "pg-thumb", "aria-hidden": "true" });
+    thumb.style.background = accent2
+      ? `linear-gradient(150deg, ${accent} 0 20%, ${accent2} 20% 32%, ${surface} 32% 68%, ${bg} 68% 100%)`
+      : `linear-gradient(150deg, ${accent} 0 20%, ${surface} 20% 68%, ${bg} 68% 100%)`;
+    return thumb;
+  };
+
+  const drawGallery = () => {
+    const head = el("div", { class: "pg-gallery-head" },
+      el("h3", { text: "Designs in this chat" }),
+      button("Back to canvas", () => {
+        pg.showGallery = false;
+        drawTargetBar();
+        drawPreview();
+      }, { quiet: true, icon: "back", title: "Return to the canvas" }),
+    );
+
+    const newCard = el("button", {
+      type: "button",
+      class: "cover",
+      title: "Start a new blank canvas",
+      onclick: () => resetToBlank(),
+    },
+      el("span", { class: "pg-thumb-new", "aria-hidden": "true" }, icon("plus")),
+      el("strong", { text: "New blank canvas" }),
+    );
+
+    const currentCards = [newCard, ...saved.current.map((d) => {
+      const active = Boolean(pg.designId) && d.id === pg.designId;
+      const kind = Array.isArray(d.sections) && d.sections.length > 0 ? "Strategy doc" : "Design";
+      return el("button", {
+        type: "button",
+        class: "cover",
+        title: d.title || "Untitled design",
+        "aria-current": active ? "true" : null,
+        onclick: () => selectSaved(d, true),
+      },
+        thumbOf(d),
+        el("strong", { text: d.title || "Untitled design" }),
+        el("small", { text: [galleryDate(d.updatedAt), kind].filter(Boolean).join(" · ") }),
+      );
+    })];
+
+    const children = [head, el("div", { class: "shelf" }, currentCards)];
+
+    if (saved.others.length > 0) {
+      children.push(
+        el("h3", { text: "From other chats" }),
+        el("div", { class: "shelf" }, saved.others.map((d) => {
+          const small = el("small", { text: d.permitted ? "Model can read this" : (d.chatTitle || "Another chat") });
+          const toggle = el("button", {
+            type: "button",
+            class: "toggle",
+            role: "switch",
+            "aria-checked": String(d.permitted === true),
+            "aria-label": `Share ${d.title || "design"} with this chat`,
+            title: "Let the model read this design in this chat",
+            onclick: async () => {
+              const allow = d.permitted !== true;
+              toggle.disabled = true;
+              try {
+                const res = await post("/api/design/saved/share", { chatId, designId: d.id, allow });
+                d.permitted = res && typeof res.permitted === "boolean" ? res.permitted : allow;
+                toggle.setAttribute("aria-checked", String(d.permitted));
+                small.textContent = d.permitted ? "Model can read this" : (d.chatTitle || "Another chat");
+                showToast(d.permitted ? "Shared with this chat" : "No longer shared with this chat");
+              } catch (e) {
+                showToast(e.message);
+              } finally {
+                toggle.disabled = false;
+              }
+            },
+          });
+          return el("div", { class: "cover", title: d.title || "Untitled design" },
+            el("button", {
+              type: "button",
+              class: "pg-cover-open",
+              title: `Open ${d.title || "Untitled design"}`,
+              onclick: () => selectSaved(d, false),
+            },
+              thumbOf(d),
+              el("strong", { text: d.title || "Untitled design" }),
+              small,
+            ),
+            el("div", { class: "pg-cover-foot" },
+              el("span", { text: "Share with this chat" }),
+              toggle,
+            ),
+          );
+        })),
+      );
+    }
+    return el("div", { class: "pg-gallery" }, children);
+  };
+
   const drawCorner = () => {
     const nextDev = pg.device === "phone" ? "computer" : "phone";
     const devBtn = button(nextDev === "phone" ? "Phone" : "Computer", () => {
@@ -603,7 +892,35 @@ export async function renderPlayground(opts = {}) {
         showToast("Live site did not answer yet — try again in a moment");
       }, { icon: "play", quiet: true }));
 
-    corner.replaceChildren(...[liveBtn, devBtn].filter(Boolean));
+    const pdfBtn = pg.useLive ? null : button("PDF", async () => {
+      const mood = currentMoodObj();
+      const merged = { ...mood.vars, ...pg.overrides };
+      const pageSections = (pg.state.pages?.[0]?.sections ?? []).map((sec) => ({
+        title: cleanText(sec.title, 100),
+        summary: cleanText(sec.summary, 600),
+        items: [],
+      }));
+      const sections = pg.sections.length > 0 ? pg.sections : pageSections;
+      try {
+        const res = await post("/api/design/pdf", {
+          title: pg.title || pg.copy.heading || pg.copy.brand || pg.state.siteName || "Design Brief",
+          brand: pg.copy.brand || "",
+          heading: pg.copy.heading || "",
+          subhead: pg.copy.subhead || "",
+          accent: pg.accent,
+          bg: merged.bg,
+          text: merged.text,
+          muted: merged.muted,
+          metrics: pg.metrics,
+          sections,
+        });
+        showToast(`Saved to Downloads/${res.filename}`);
+      } catch (e) {
+        showToast(e.message);
+      }
+    }, { quiet: true, icon: "download", title: "Save this design as a PDF in Downloads" });
+
+    corner.replaceChildren(...[liveBtn, devBtn, pdfBtn].filter(Boolean));
   };
 
   const renderSection = (sec, isPhone) => {
@@ -669,7 +986,65 @@ export async function renderPlayground(opts = {}) {
     return card;
   };
 
+  const renderDoc = () => {
+    const eyebrow = pg.copy.brand || pg.title || "Strategy brief";
+    const heading = pg.copy.heading || pg.title || pg.copy.brand || "Strategy brief";
+    const lead = pg.copy.subhead || "";
+    const doc = el("article", { class: "pg-doc" },
+      el("span", { class: "pg-eyebrow", text: eyebrow }),
+      el("h1", { class: "pg-h1", text: heading }),
+      lead ? el("p", { class: "pg-lead", text: lead }) : null,
+    );
+
+    if (pg.metrics.length > 0) {
+      doc.append(el("div", { class: "pg-doc-metrics" }, pg.metrics.map((m) =>
+        el("div", { class: "pg-doc-metric" },
+          el("strong", { text: m.value }),
+          el("small", { text: m.label }),
+        ),
+      )));
+    }
+
+    pg.sections.forEach((sec, i) => {
+      const id = `doc-${i}`;
+      const selected = pg.selectedPart?.id === id;
+      const selectPart = () => {
+        pg.selectedPart = selected ? null : { id, title: sec.title };
+        syncPartChip();
+        drawPreview();
+        if (!selected) promptInput.focus({ preventScroll: true });
+      };
+      doc.append(el("section", {
+        class: `pg-doc-section${selected ? " selected" : ""}`,
+        tabindex: "0",
+        role: "button",
+        "aria-pressed": String(selected),
+        title: `Click to ask for changes to ${sec.title}`,
+        onclick: selectPart,
+        onkeydown: (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            selectPart();
+          }
+        },
+      },
+        el("span", { class: "pg-doc-num", text: String(i + 1).padStart(2, "0") }),
+        el("h4", { class: "pg-h2", text: sec.title }),
+        sec.summary ? el("p", { class: "pg-lead", text: sec.summary }) : null,
+        sec.items && sec.items.length > 0 ? el("ul", { class: "pg-doc-list" }, sec.items.map((item) => el("li", { text: item }))) : null,
+      ));
+    });
+    return doc;
+  };
+
   const drawPreview = () => {
+    if (pg.showGallery) {
+      corner.hidden = true;
+      scrollWrap.replaceChildren(drawGallery());
+      return;
+    }
+    corner.hidden = false;
+    if (frameWrap.parentNode !== scrollWrap) scrollWrap.replaceChildren(frameWrap);
     const isPhone = pg.device === "phone";
     frameWrap.dataset.device = pg.device;
     if (pg.useLive && pg.state.previewUrl) {
@@ -701,6 +1076,12 @@ export async function renderPlayground(opts = {}) {
       "--pg-heading-weight": merged.weight,
     };
     for (const [k, v] of Object.entries(vars)) specimen.style.setProperty(k, v);
+
+    if (pg.sections.length > 0) {
+      specimen.append(renderDoc());
+      frameWrap.replaceChildren(specimen);
+      return;
+    }
 
     const nav = el("header", { class: "pg-nav" },
       el("strong", { class: "pg-brand", text: pg.copy.brand || pg.state.siteName }),
@@ -764,16 +1145,35 @@ export async function renderPlayground(opts = {}) {
     if (f) pg.overrides.font = f;
     const w = cleanWeight(patch.weight);
     if (w) pg.overrides.weight = w;
-    for (const [k, max] of [["brand", 80], ["heading", 140], ["subhead", 260]]) {
+    for (const [k, max] of [["brand", 80], ["heading", 140], ["subhead", 320]]) {
       const s = cleanText(patch[k], max);
       if (s) pg.copy[k] = s;
     }
+    const title = cleanText(patch.title, 80);
+    if (title) pg.title = title;
+    const metrics = cleanMetrics(patch.metrics);
+    if (metrics.length > 0) pg.metrics = metrics;
+    const sections = cleanSections(patch.sections);
+    if (sections.length > 0) pg.sections = sections;
+    const serverId = cleanText(patch.id, 60);
+    if (serverId) pg.designId = serverId;
+    pg.showGallery = false;
     pg.useLive = false;
     pg.applied = false;
+    drawTargetBar();
     drawControls();
     drawCorner();
     drawPreview();
     showToast(cleanText(patch.note, 120) || "Updated from chat");
+    if (serverId) {
+      void get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`).then((fresh) => {
+        if (Array.isArray(fresh?.current)) saved.current = fresh.current;
+        if (Array.isArray(fresh?.others)) saved.others = fresh.others;
+        drawTargetBar();
+      }, () => {});
+    } else {
+      void persistDesign();
+    }
   };
 
   activeCanvasSink = (patch) => {
