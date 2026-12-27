@@ -1421,3 +1421,10 @@ its last step. The harness now tries once more as the computer's user. A name th
 
 - **Why:** Asking a non-coder to open a terminal and run `git merge harness/...` at the very end of a successful build stopped them from finishing.
 - **How it stays safe (I3, I4, I11):** `src/ui/keep.ts` is the tenth approved `exec.run` site, reachable only via localhost-only `POST /api/runs/:id/keep` with `{ confirm: true }` (blocked on LAN, unreachable by any model or tool, refused for demos and running builds). It accepts only `^harness/r\d{8}-\d{6}-[0-9a-f]{4}$` branch names, refuses dirty checkouts, disables git hooks (`-c core.hooksPath=<empty>` and `--no-verify`), and aborts cleanly on conflict. `src/repo/git.ts`'s `gitAllowed` remains unchanged (no `merge` for builds or models), and the terminal command remains available in a collapsed fallback.
+
+## Easy one-click update (1.3.2, approved by the owner on 2026-12-27)
+
+- **Why:** Telling users to close VB Harness, open a terminal, run `git pull`, or unzip a source archive over their install folder created unnecessary friction, especially for non-coders.
+- **How it stays safe (I3, I4, I15):**
+  - **Desktop app users:** `updateView()` matches a direct OS installer asset (`.exe`, `.dmg`, `.AppImage`) from the GitHub release, strictly pinned to `https://github.com/V-and-Bruno/vb-harness-for-agentic-building/releases/download/<tag>/`. Still never runs `npm` or untrusted code.
+  - **Git copies:** `src/ui/update.ts` is the eleventh approved `exec.run` site, reachable only via localhost-only `POST /api/update` with `{ confirm: true }` (blocked on LAN, unreachable by any model or tool, refused while a build is running or when the working tree has local changes). It disables git hooks (`-c core.hooksPath=<empty>`) and runs only `git pull --ff-only`, with manual terminal steps kept in a collapsed fallback.

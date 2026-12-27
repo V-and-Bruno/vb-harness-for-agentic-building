@@ -83,7 +83,7 @@ export const alive = (text) => el("span", { class: "alive", text });
 export const problem = (text) => el("p", { class: "problem", role: "alert", text });
 
 /** A menu below or above an element. items: {label, detail, icon, action, checked, danger} or {heading, extra} */
-export function menu(anchor, items, { right = false } = {}) {
+export function menu(anchor, items, { right = false, focus = true } = {}) {
   const open = document.querySelector(".menu");
   if (open) {
     open.shut();
@@ -125,7 +125,7 @@ export function menu(anchor, items, { right = false } = {}) {
   box.style.top = `${at.bottom + box.offsetHeight + 8 > innerHeight ? Math.max(8, at.top - box.offsetHeight - 6) : at.bottom + 6}px`;
   document.addEventListener("pointerdown", outside, true);
   document.addEventListener("keydown", key, true);
-  (box.querySelector('[aria-checked="true"]') ?? box.querySelector("button"))?.focus({ focusVisible: false });
+  if (focus) (box.querySelector('[aria-checked="true"]') ?? box.querySelector("button"))?.focus({ focusVisible: false });
 }
 
 /** Bring the window to the front, after a click on a notification. */
