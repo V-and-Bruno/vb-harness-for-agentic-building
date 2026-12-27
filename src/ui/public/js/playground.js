@@ -51,13 +51,29 @@ const MOODS = [
 ];
 
 const COLOURS = [
-  { name: "Tomato", hex: "#d9483b", words: ["tomato", "red", "crimson", "coral"] },
-  { name: "Honey", hex: "#d98a1c", words: ["honey", "amber", "gold", "yellow", "orange"] },
-  { name: "Leaf", hex: "#1f8f5f", words: ["leaf", "green", "emerald", "forest", "sage", "mint"] },
-  { name: "Sky", hex: "#2563eb", words: ["sky", "blue", "ocean", "navy", "indigo", "cyan", "teal"] },
-  { name: "Grape", hex: "#7c3aed", words: ["grape", "purple", "violet", "lavender", "plum"] },
-  { name: "Berry", hex: "#db2777", words: ["berry", "pink", "rose", "magenta"] },
+  { name: "Tomato", hex: "#d9483b", hex2: "#f08a4b", words: ["tomato", "red", "crimson", "coral"] },
+  { name: "Honey", hex: "#d98a1c", hex2: "#f2c14e", words: ["honey", "amber", "gold", "yellow", "orange"] },
+  { name: "Leaf", hex: "#1f8f5f", hex2: "#38b2ac", words: ["leaf", "green", "emerald", "forest", "sage", "mint"] },
+  { name: "Sky", hex: "#2563eb", hex2: "#60a5fa", words: ["sky", "blue", "ocean", "navy", "indigo", "cyan", "teal"] },
+  { name: "Grape", hex: "#7c3aed", hex2: "#c084fc", words: ["grape", "purple", "violet", "lavender", "plum"] },
+  { name: "Berry", hex: "#db2777", hex2: "#f472b6", words: ["berry", "pink", "rose", "magenta"] },
 ];
+
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+const cleanHex = (v) => (typeof v === "string" && HEX_RE.test(v.trim()) ? v.trim().toLowerCase() : null);
+const schemeFill = (hex, hex2) => (hex2 ? `linear-gradient(135deg, ${hex}, ${hex2})` : hex);
+
+let activeCanvasSink = null;
+
+/** Push a live agent canvas patch into the currently mounted Design panel, if any. */
+export function applyDesignCanvas(patch) {
+  if (!patch || typeof patch !== "object") return false;
+  if (activeCanvasSink) {
+    activeCanvasSink(patch);
+    return true;
+  }
+  return false;
+}
 
 const MOOD_WORDS = {
   cosy: ["cosy", "cozy", "warm", "bakery", "cream", "classic", "editorial", "serif"],
@@ -215,12 +231,68 @@ export async function renderPlayground(opts = {}) {
     baseTokens: { ...state.tokens },
     mood: initialMood,
     accent: initialAccent,
+    accent2: COLOURS.find((c) => c.hex === initialAccent)?.hex2 ?? null,
     savedMood: initialMood,
     savedAccent: initialAccent,
+    variations: null, // null = default MOODS, or 2-5 agent-proposed variations
+    schemes: null, // null = default COLOURS, or 2-5 agent-proposed colour/gradient schemes
+    overrides: {}, // { bg, surface, text, muted, border, radius, btnRadius, font, weight }
+    copy: {}, // { brand, heading, subhead }
     device: "computer",
     useLive: Boolean(state.previewUrl),
     selectedPart: null, // { id, title }
     applied: false,
+  };
+
+  const activeMoods = () => (Array.isArray(pg.variations) && pg.variations.length > 0 ? pg.variations : MOODS);
+  const activeSchemes = () => (Array.isArray(pg.schemes) && pg.schemes.length > 0 ? pg.schemes : COLOURS);
+  const currentMoodObj = () => activeMoods().find((m) => m.id === pg.mood) ?? activeMoods()[0] ?? moodById(pg.mood);
+
+  const normalizeVariation = (v, idx) => {
+    const base = moodById(v.mood || pg.mood);
+    return {
+      id: String(v.id || `var-${idx + 1}`),
+      label: String(v.label || v.name || `Look ${idx + 1}`).slice(0, 28),
+      palette: base.palette,
+      look: base.look,
+      font: base.font,
+      accent: cleanHex(v.accent),
+      accent2: cleanHex(v.accent2),
+      copy: {
+        ...(v.brand ? { brand: String(v.brand) } : {}),
+        ...(v.heading ? { heading: String(v.heading) } : {}),
+        ...(v.subhead ? { subhead: String(v.subhead) } : {}),
+      },
+      vars: {
+        bg: cleanHex(v.bg) ?? base.vars.bg,
+        surface: cleanHex(v.surface) ?? base.vars.surface,
+        text: cleanHex(v.text) ?? base.vars.text,
+        muted: cleanHex(v.muted) ?? base.vars.muted,
+        border: cleanHex(v.border) ?? base.vars.border,
+        radius: v.radius || base.vars.radius,
+        btnRadius: v.btnRadius || v.radius || base.vars.btnRadius,
+        font: v.font || base.vars.font,
+        weight: v.weight || base.vars.weight,
+      },
+    };
+  };
+
+  const normalizeScheme = (s, idx) => {
+    const hex = cleanHex(s.accent ?? s.hex ?? s.colors?.[0]);
+    if (!hex) return null;
+    const hex2 = cleanHex(s.accent2 ?? s.colors?.[1]);
+    return {
+      name: String(s.name || s.label || `Scheme ${idx + 1}`).slice(0, 28),
+      hex,
+      hex2,
+      vars: {
+        ...(cleanHex(s.bg) ? { bg: cleanHex(s.bg) } : {}),
+        ...(cleanHex(s.surface) ? { surface: cleanHex(s.surface) } : {}),
+        ...(cleanHex(s.text) ? { text: cleanHex(s.text) } : {}),
+        ...(cleanHex(s.muted) ? { muted: cleanHex(s.muted) } : {}),
+        ...(cleanHex(s.border) ? { border: cleanHex(s.border) } : {}),
+      },
+    };
   };
 
   let toastTimer = 0;
@@ -237,7 +309,7 @@ export async function renderPlayground(opts = {}) {
   shell.append(sayWrap, previewWrap);
   root.replaceChildren(shell);
 
-  const isDirty = () => pg.mood !== pg.savedMood || pg.accent !== pg.savedAccent;
+  const isDirty = () => pg.mood !== pg.savedMood || pg.accent !== pg.savedAccent || Object.keys(pg.overrides).length > 0;
 
   const showToast = (text) => {
     clearTimeout(toastTimer);
@@ -328,8 +400,13 @@ export async function renderPlayground(opts = {}) {
       pg.baseTokens = { ...next.tokens };
       pg.mood = moodFromState(next);
       pg.accent = accentFromState(next);
+      pg.accent2 = COLOURS.find((c) => c.hex === pg.accent)?.hex2 ?? null;
       pg.savedMood = pg.mood;
       pg.savedAccent = pg.accent;
+      pg.variations = null;
+      pg.schemes = null;
+      pg.overrides = {};
+      pg.copy = {};
       pg.useLive = Boolean(next.previewUrl);
       pg.selectedPart = null;
       pg.applied = false;
@@ -389,7 +466,8 @@ export async function renderPlayground(opts = {}) {
   };
 
   const drawControls = () => {
-    const moodGroup = el("div", { class: "pg-moods", role: "radiogroup", "aria-label": "Mood" }, MOODS.map((m) =>
+    const moods = activeMoods();
+    const moodGroup = el("div", { class: "pg-moods", role: "radiogroup", "aria-label": pg.variations ? "Variations" : "Mood" }, moods.map((m) =>
       el("button", {
         type: "button",
         role: "radio",
@@ -397,6 +475,12 @@ export async function renderPlayground(opts = {}) {
         "aria-checked": String(pg.mood === m.id),
         onclick: () => {
           pg.mood = m.id;
+          pg.overrides = {};
+          if (m.accent) {
+            pg.accent = m.accent;
+            pg.accent2 = m.accent2 ?? null;
+          }
+          if (m.copy && Object.keys(m.copy).length > 0) pg.copy = { ...pg.copy, ...m.copy };
           pg.useLive = false;
           pg.applied = false;
           drawControls();
@@ -406,16 +490,20 @@ export async function renderPlayground(opts = {}) {
       }, m.label),
     ));
 
-    const dots = el("div", { class: "pg-dots", role: "radiogroup", "aria-label": "Colour" }, COLOURS.map((c) => {
+    const schemes = activeSchemes();
+    const dots = el("div", { class: "pg-dots", role: "radiogroup", "aria-label": "Colour scheme" }, schemes.map((c) => {
+      const active = pg.accent === c.hex && (pg.accent2 ?? null) === (c.hex2 ?? null);
       const dot = el("button", {
         type: "button",
         role: "radio",
         class: "pg-dot",
-        "aria-checked": String(pg.accent === c.hex),
+        "aria-checked": String(active),
         "aria-label": c.name,
         title: c.name,
         onclick: () => {
           pg.accent = c.hex;
+          pg.accent2 = c.hex2 ?? null;
+          if (c.vars && Object.keys(c.vars).length > 0) pg.overrides = { ...pg.overrides, ...c.vars };
           pg.useLive = false;
           pg.applied = false;
           drawControls();
@@ -423,9 +511,21 @@ export async function renderPlayground(opts = {}) {
           drawPreview();
         },
       });
-      dot.style.backgroundColor = c.hex;
+      dot.style.background = schemeFill(c.hex, c.hex2);
       return dot;
     }));
+
+    const resetBtn = (pg.variations || pg.schemes) ? button("Defaults", () => {
+      pg.variations = null;
+      pg.schemes = null;
+      pg.overrides = {};
+      pg.copy = {};
+      pg.mood = moodFromState(pg.state);
+      pg.accent = accentFromState(pg.state);
+      pg.accent2 = COLOURS.find((c) => c.hex === pg.accent)?.hex2 ?? null;
+      drawControls();
+      drawPreview();
+    }, { quiet: true, title: "Restore default moods and colours" }) : null;
 
     const dirty = isDirty();
     const applyBtn = button(pg.applied && !dirty ? "Applied" : "Apply", () => void applyChanges(), {
@@ -434,7 +534,7 @@ export async function renderPlayground(opts = {}) {
       title: opts.runId ? "Save this look on the build branch" : "Send this look to Build",
     });
 
-    chipsRow.replaceChildren(moodGroup, dots, el("span", { class: "grow" }), applyBtn);
+    chipsRow.replaceChildren(...[moodGroup, dots, resetBtn, el("span", { class: "grow" }), applyBtn].filter(Boolean));
   };
 
   const drawCorner = () => {
@@ -514,10 +614,13 @@ export async function renderPlayground(opts = {}) {
     });
 
     if (sec.kind === "hero") {
+      const brand = pg.copy.brand || pg.state.siteName;
+      const heading = pg.copy.heading || brand;
+      const lead = pg.copy.subhead || sec.summary || "Click any part of this page to describe what you want to change.";
       const copy = el("div", { class: "pg-hero-copy" },
-        el("span", { class: "pg-eyebrow", text: pg.state.siteName }),
-        el("h3", { class: "pg-h1", text: pg.state.siteName }),
-        el("p", { class: "pg-lead", text: sec.summary || "Click any part of this page to describe what you want to change." }),
+        el("span", { class: "pg-eyebrow", text: brand }),
+        el("h3", { class: "pg-h1", text: heading }),
+        el("p", { class: "pg-lead", text: lead }),
         el("div", { class: "pg-actions" },
           el("span", { class: "pg-cta-primary", text: "Get started" }),
           el("span", { class: "pg-cta-ghost", text: "Learn more" }),
@@ -564,25 +667,27 @@ export async function renderPlayground(opts = {}) {
       return;
     }
 
-    const mood = moodById(pg.mood);
+    const mood = currentMoodObj();
+    const merged = { ...mood.vars, ...pg.overrides };
     const specimen = el("div", { class: `pg-specimen${isPhone ? " mobile" : ""}` });
     const vars = {
-      "--pg-bg": mood.vars.bg,
-      "--pg-surface": mood.vars.surface,
-      "--pg-text": mood.vars.text,
-      "--pg-muted": mood.vars.muted,
-      "--pg-border": mood.vars.border,
+      "--pg-bg": merged.bg,
+      "--pg-surface": merged.surface,
+      "--pg-text": merged.text,
+      "--pg-muted": merged.muted,
+      "--pg-border": merged.border,
       "--pg-accent": pg.accent,
+      "--pg-accent-fill": schemeFill(pg.accent, pg.accent2),
       "--pg-on-accent": inkOn(pg.accent),
-      "--pg-radius": mood.vars.radius,
-      "--pg-btn-radius": mood.vars.btnRadius,
-      "--pg-font": mood.vars.font,
-      "--pg-heading-weight": mood.vars.weight,
+      "--pg-radius": merged.radius,
+      "--pg-btn-radius": merged.btnRadius,
+      "--pg-font": merged.font,
+      "--pg-heading-weight": merged.weight,
     };
     for (const [k, v] of Object.entries(vars)) specimen.style.setProperty(k, v);
 
     const nav = el("header", { class: "pg-nav" },
-      el("strong", { class: "pg-brand", text: pg.state.siteName }),
+      el("strong", { class: "pg-brand", text: pg.copy.brand || pg.state.siteName }),
       !isPhone && el("nav", { class: "pg-nav-links" },
         (pg.state.routes.length > 1 ? pg.state.routes.slice(0, 4) : ["/", "/about", "/contact"]).map((r) =>
           el("span", { text: r === "/" ? "Home" : r.slice(1) }),
@@ -599,9 +704,69 @@ export async function renderPlayground(opts = {}) {
     frameWrap.replaceChildren(specimen);
   };
 
+  const applyPatch = (patch) => {
+    if (!patch || typeof patch !== "object") return;
+    if (Array.isArray(patch.variations) && patch.variations.length > 0) {
+      pg.variations = patch.variations.slice(0, 5).map(normalizeVariation);
+      const first = pg.variations[0];
+      pg.mood = first.id;
+      pg.overrides = {};
+      if (first.accent) {
+        pg.accent = first.accent;
+        pg.accent2 = first.accent2 ?? null;
+      }
+      if (first.copy && Object.keys(first.copy).length > 0) pg.copy = { ...pg.copy, ...first.copy };
+    } else if (patch.mood && MOODS.some((m) => m.id === patch.mood)) {
+      pg.mood = patch.mood;
+    }
+    if (Array.isArray(patch.schemes) && patch.schemes.length > 0) {
+      const nextSchemes = patch.schemes.slice(0, 5).map(normalizeScheme).filter(Boolean);
+      if (nextSchemes.length > 0) {
+        pg.schemes = nextSchemes;
+        pg.accent = nextSchemes[0].hex;
+        pg.accent2 = nextSchemes[0].hex2 ?? null;
+        if (Object.keys(nextSchemes[0].vars).length > 0) pg.overrides = { ...pg.overrides, ...nextSchemes[0].vars };
+      }
+    }
+    const accent = cleanHex(patch.accent);
+    if (accent) {
+      pg.accent = accent;
+      pg.accent2 = cleanHex(patch.accent2);
+    } else if (cleanHex(patch.accent2)) {
+      pg.accent2 = cleanHex(patch.accent2);
+    }
+    for (const k of ["bg", "surface", "text", "muted", "border"]) {
+      const hex = cleanHex(patch[k]);
+      if (hex) pg.overrides[k] = hex;
+    }
+    for (const k of ["radius", "btnRadius", "font", "weight"]) {
+      if (typeof patch[k] === "string" && patch[k].trim()) pg.overrides[k] = patch[k].trim();
+    }
+    for (const k of ["brand", "heading", "subhead"]) {
+      if (typeof patch[k] === "string" && patch[k].trim()) pg.copy[k] = patch[k].trim();
+    }
+    pg.useLive = false;
+    pg.applied = false;
+    drawControls();
+    drawCorner();
+    drawPreview();
+    showToast(patch.note || "Updated from chat");
+  };
+
+  activeCanvasSink = (patch) => {
+    if (!root.isConnected) {
+      activeCanvasSink = null;
+      return;
+    }
+    applyPatch(patch);
+  };
+
   drawTargetBar();
-  drawControls();
-  drawCorner();
-  drawPreview();
+  if (opts.canvas) applyPatch(opts.canvas);
+  else {
+    drawControls();
+    drawCorner();
+    drawPreview();
+  }
   return [root];
 }

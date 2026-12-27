@@ -56,6 +56,7 @@ import { DesignDirections, directionKey, inspectDesignState, patchCssRootTokens,
 import { keepBranch } from "./keep.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
+import { fetchGitHubSkills } from "./github-skills.ts";
 import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, textReply } from "./http.ts";
 import { RELEASE_API, updateGitCheckout, updateView } from "./update.ts";
 import { chatFrom, chatsFromActivity, exporterOf, importSessions, sessionFiles } from "./import.ts";
@@ -143,11 +144,12 @@ export class App {
   /** the last model check: probing, done or error */
   #probing: Json | null = null;
   #updateCache: { at: number; ttl: number; result: Json } | null = null;
+  #missingTools: string[] | null = null;
 
   readonly #routes: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
     ["GET", /^\/$/, () => this.#index()],
     ["GET", /^\/theme\.css$/, () => textReply(lookCss(loadLook(this.#home)), TYPES["css"])],
-    ["GET", /^\/api\/state$/, async (r) => jsonReply(await this.#state(r.remote))],
+    ["GET", /^\/api\/state$/, async (r) => jsonReply(await this.#state(r.remote, r.query["fast"] === "1"))],
     ["GET", /^\/api\/update$/, async (r) => jsonReply(r.remote ? { current: VERSION, latest: null, available: false } : await this.#updateCheck(r.query["refresh"] === "1"))],
     ["POST", /^\/api\/update$/, async (r) => (r.remote ? errorReply(403, "updates are only available on this computer") : jsonReply(await this.#applyUpdate(bodyOf(r))))],
     ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
@@ -218,6 +220,7 @@ export class App {
       const detail = this.#skills.detail(name);
       return detail === null ? errorReply(404, "skill not found") : jsonReply({ ...detail });
     }],
+    ["POST", /^\/api\/connections\/skills\/github$/, async (r) => (r.remote ? errorReply(403, "importing skills is only available on this computer") : jsonReply(await this.#importGithubSkill(bodyOf(r))))],
     ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
     ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
     ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), changes: this.#notepad.changes(), trusted: this.#trust.list(this.#loaded?.config.profiles ?? new Map(), this.#defaultTrusted()), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
@@ -336,11 +339,12 @@ export class App {
     return known.includes(entry.etag) ? { status: 304, headers: common, body: "" } : { status: 200, headers: { ...common, "Content-Type": type }, body: entry.body };
   }
 
-  async #state(remote = false): Promise<Json> {
-    return { version: VERSION, ...(remote ? {} : { runtime: { node: process.version, platform: process.platform }, configPath: this.#file }), configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", chats: this.#chatList(remote), models: await this.#modelList(),
+  async #state(remote = false, fast = false): Promise<Json> {
+    this.#missingTools ??= ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null);
+    return { version: VERSION, ...(remote ? {} : { runtime: { node: process.version, platform: process.platform }, configPath: this.#file }), configured: this.#loaded !== null, suggests: this.#loaded?.config.chat.suggest === true && this.#loaded.suggestions.model(null) !== null, android: process.platform === "android", chats: this.#chatList(remote), models: await this.#modelList(fast),
       reasons: Object.fromEntries(REASON_TEXT), appearance: loadLook(this.#home), mode: this.#rawConfig() === null ? null : currentMode(this.#rawConfig() ?? {}), efforts: modeList(), probe: this.#probing, assistants: this.#connected(), assistantNames: [...this.#assistants.all.values()].map((a) => a.label), skills: this.#skills.list().map(({ name, description }) => ({ name, description })),
       mcp: [...(this.#loaded?.config.mcp.values() ?? [])].map(({ name, on, url, tools }) => ({ name, on, ...(remote ? {} : { url }), tools })),
-      missing: ["git", "npm"].filter((tool) => resolveExecutable(tool, { path: envLookup(this.#o.env, "PATH"), pathext: envLookup(this.#o.env, "PATHEXT") }) === null) };
+      missing: this.#missingTools };
   }
 
   // --- chats of other apps ---
@@ -376,9 +380,10 @@ export class App {
   }
 
   // Each model, with where it runs, whether a reminder may use it, and what thinking levels it accepts.
-  async #modelList(): Promise<Json[]> {
+  async #modelList(fast = false): Promise<Json[]> {
     const { config, conversation } = this.#loaded ?? {};
-    return (await conversation?.models() ?? []).map((m) => {
+    const list = fast ? (conversation?.cachedModels() ?? []) : (await conversation?.models() ?? []);
+    return list.map((m) => {
       const profile = config!.profiles.get(m.profile)!;
       const tool = toolOf(profile.baseUrl);
       const a = tool === null ? null : this.#assistants.get(tool);
@@ -1060,6 +1065,12 @@ export class App {
       server: server === undefined ? undefined : { name: String(server["name"]), value: isObject(server["value"]) ? server["value"] : null } });
     this.#load();
     return this.#connections();
+  }
+
+  async #importGithubSkill(data: Json): Promise<Json> {
+    this.#ready();
+    const res = await fetchGitHubSkills(String(data["url"] ?? ""), this.#http);
+    return res.kind === "skill" ? { kind: "skill", skill: res.skill } : { kind: "list", repo: res.repo, items: res.items };
   }
 
   async #testServer(name: string): Promise<Json> {

@@ -111,7 +111,7 @@ test("a reply looks things up and answers", withChat({ reply: (_, n) => {
   assert.deepEqual(events.find(([name]) => name === "read")?.[1], { tool: "read_file", target: "src/price.rb", ok: true });
   const [first, second] = streams() as [ChatBody, ChatBody];
   assert.equal(streams().length, 2);
-  assert.deepEqual((first["tools"] as { function: { name: string } }[]).map((d) => d.function.name).sort(), NAMES);
+  assert.deepEqual((first["tools"] as { function: { name: string } }[]).map((d) => d.function.name).sort(), [...NAMES, "update_design"].sort());
   assert.match(String(first.messages[0]?.content), /picked the project shop/);
   const [call, result] = second.messages.slice(-2);
   assert.deepEqual(call?.tool_calls, [{ id: "c9", type: "function", function: { name: "read_file", arguments: '{"path":"src/price.rb"}' } }]);

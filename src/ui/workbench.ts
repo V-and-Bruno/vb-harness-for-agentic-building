@@ -18,6 +18,7 @@ export const MAX_ASKS = 4;
 const MAX_MCP_CALLS = 12;
 const MAX_PAGE_ASKS = 8;
 const MAX_DESIGN_READS = 8;
+const MAX_DESIGN_UPDATES = 6;
 /** A model that got this many requests wrong is not asked for them again. */
 const MAX_PAGE_FAILS = 2;
 const ANSWER_CHARS = 24_000;
@@ -49,6 +50,8 @@ export interface WorkbenchOptions {
   figma?: { tools: FigmaTools; room: number } | undefined;
   /** the Taskmaster page, for reminders and for models the user trusts */
   page?: PageAccess | undefined;
+  /** whether the model can update the live Design canvas (never writes project files) */
+  designCanvas?: boolean | undefined;
 }
 
 /**
@@ -65,6 +68,7 @@ export class Workbench {
   #sawPage = false;
   #mcpCalls = 0;
   #designReads = 0;
+  #designUpdates = 0;
   #designRoom: number;
 
   constructor(options: WorkbenchOptions) {
@@ -75,6 +79,24 @@ export class Workbench {
     this.definitions = [
       ...(reading?.definitions ?? []),
       ...(options.figma === undefined ? [] : [tool(FIGMA_READ.name, FIGMA_READ.description, FIGMA_READ.properties, [])]),
+      ...(options.designCanvas === true ? [tool("update_design", "Update the live Design canvas beside the chat (in-memory preview only; changes no project files). You can set mood/colours/copy, provide 2 to 5 custom look variations, and provide 2 to 5 colour or gradient schemes.", {
+        mood: { type: "string", enum: ["cosy", "crisp", "night", "calm", "lively"], description: "Base mood preset" },
+        accent: { type: "string", description: "Primary accent hex colour, e.g. #2563eb" },
+        accent2: { type: "string", description: "Optional second hex colour for a mix gradient accent" },
+        bg: { type: "string", description: "Page background hex colour" },
+        surface: { type: "string", description: "Card surface hex colour" },
+        text: { type: "string", description: "Main text hex colour" },
+        muted: { type: "string", description: "Secondary text hex colour" },
+        border: { type: "string", description: "Border hex colour" },
+        radius: { type: "string", description: "Corner radius, e.g. 12px" },
+        font: { type: "string", description: "Font family, e.g. Georgia, serif" },
+        brand: { type: "string", description: "Site or brand name shown in the canvas" },
+        heading: { type: "string", description: "Hero headline shown in the canvas" },
+        subhead: { type: "string", description: "Hero subtitle shown in the canvas" },
+        note: { type: "string", description: "Short summary of this canvas update" },
+        variations: { type: "array", description: "2 to 5 custom look variations replacing the default mood chips; each has label and optional bg, surface, text, muted, border, accent, accent2, radius, font, brand, heading, subhead", items: { type: "object" } },
+        schemes: { type: "array", description: "2 to 5 custom colour/gradient schemes replacing the default colour dots; each has name, accent, and optional accent2, bg, surface, text, muted, border", items: { type: "object" } },
+      }, [])] : []),
       ...(page === undefined ? [] : [tool("ask_page_change", page.trusted ? "Make one change to the user's Taskmaster page." : "Ask the user to allow one change to their Taskmaster page. Nothing changes until they approve it.", {
         action: { type: "string", enum: ["done", "add", "change", "remove"], description: "done: tick off a task" }, old: { type: "string", description: "done: the words of the task. change, remove: the exact text on the page, there only once. add: empty" },
         text: { type: "string", description: "add, change: the text to write. done, remove: empty" }, under: { type: "string", description: "add: the heading to add it under, or empty for the end" }, why: { type: "string" } })]),
@@ -89,7 +111,7 @@ export class Workbench {
   /** Whether another call may be made in this reply. */
   get more(): boolean {
     const { reading, helpers, mcp, skills } = this.#o;
-    return (reading?.more ?? false) || this.#moreDesign || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
+    return (reading?.more ?? false) || this.#moreDesign || (this.#o.designCanvas === true && this.#designUpdates < MAX_DESIGN_UPDATES && this.steps.length < MAX_MCP_CALLS) || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
   }
 
   get #moreDesign(): boolean { return this.#o.figma !== undefined && this.#designReads < MAX_DESIGN_READS && this.#designRoom > 0; }
@@ -141,6 +163,7 @@ export class Workbench {
     if (name === "ask_page_change" && this.#o.page !== undefined) return args === null ? fence("error: the arguments must be one JSON object") : this.#askPage(args);
     if (name === "read_taskmaster" && this.#o.page?.read !== undefined) return this.#readPage();
     if (name === FIGMA_READ.name && this.#o.figma !== undefined) return this.#design(this.#o.figma.tools, args);
+    if (name === "update_design" && this.#o.designCanvas === true) return this.#updateDesignCanvas(args);
     if (name === "use_skill" && this.#o.skills.on.length > 0) return this.#skill(String(args?.["name"] ?? ""));
     for (const { client, tools } of this.#o.mcp) {
       const tool = tools.find((t) => mcpName(client.server.name, t.name) === name);
@@ -215,6 +238,18 @@ export class Workbench {
     return `Skill ${name}, chosen by the user:\n${text}`;
   }
 
+  #updateDesignCanvas(args: Json | null): string {
+    if (args === null) return this.#step({ tool: "update_design", target: "", ok: false }, "error: the arguments must be one JSON object");
+    if (this.#designUpdates >= MAX_DESIGN_UPDATES) return this.#step({ tool: "update_design", target: "", ok: false }, "error: no more Design canvas updates in this reply");
+    const patch = sanitizeDesignCanvasPatch(args);
+    if (patch === null) return this.#step({ tool: "update_design", target: "", ok: false }, "error: provide at least one valid colour, mood, variation, scheme, or copy field");
+    this.#designUpdates += 1;
+    const target = String(patch["note"] ?? patch["mood"] ?? (Array.isArray(patch["variations"]) ? `${patch["variations"].length} variations` : Array.isArray(patch["schemes"]) ? `${patch["schemes"].length} schemes` : patch["accent"] ?? "canvas")).slice(0, 120);
+    this.#o.events.event("design", patch);
+    this.#note({ tool: "update_design", target, ok: true });
+    return "Updated the live Design canvas. The user sees it beside the chat now; no project files were changed.";
+  }
+
   #step(step: ReadStep, text: string): string {
     this.#note(step);
     return fence(text);
@@ -234,4 +269,82 @@ function argsOf(raw: unknown): Json | null {
   } catch {
     return null;
   }
+}
+
+const CANVAS_HEX = /^#[0-9a-f]{6}$/i;
+const CANVAS_MOODS = new Set(["cosy", "crisp", "night", "calm", "lively"]);
+const CANVAS_RADIUS = /^\d{1,3}(?:px|rem|em)$/;
+const CANVAS_FONT = /^[A-Za-z0-9 ,'"-]{1,120}$/;
+const CANVAS_WEIGHT = /^(?:[1-9]00|650)$/;
+
+const hexOf = (v: unknown): string | undefined => (typeof v === "string" && CANVAS_HEX.test(v.trim()) ? v.trim().toLowerCase() : undefined);
+const cleanStr = (v: unknown, max: number): string | undefined => {
+  if (typeof v !== "string") return undefined;
+  const s = v.replace(/[\r\n]+/g, " ").trim().slice(0, max);
+  return s === "" ? undefined : s;
+};
+
+/** Strictly sanitize an agent's live Design canvas update (in-memory preview only). */
+export function sanitizeDesignCanvasPatch(raw: Json): Json | null {
+  const out: Json = {};
+  if (typeof raw["mood"] === "string" && CANVAS_MOODS.has(raw["mood"].trim().toLowerCase())) out["mood"] = raw["mood"].trim().toLowerCase();
+  for (const key of ["accent", "accent2", "bg", "surface", "text", "muted", "border"]) {
+    const hex = hexOf(raw[key]);
+    if (hex !== undefined) out[key] = hex;
+  }
+  if (typeof raw["radius"] === "string" && CANVAS_RADIUS.test(raw["radius"].trim())) out["radius"] = raw["radius"].trim();
+  if (typeof raw["btnRadius"] === "string" && CANVAS_RADIUS.test(raw["btnRadius"].trim())) out["btnRadius"] = raw["btnRadius"].trim();
+  if (typeof raw["font"] === "string" && CANVAS_FONT.test(raw["font"].trim())) out["font"] = raw["font"].trim();
+  if (typeof raw["weight"] === "string" && CANVAS_WEIGHT.test(raw["weight"].trim())) out["weight"] = raw["weight"].trim();
+  const brand = cleanStr(raw["brand"], 80);
+  const heading = cleanStr(raw["heading"], 140);
+  const subhead = cleanStr(raw["subhead"], 260);
+  const note = cleanStr(raw["note"], 120);
+  if (brand !== undefined) out["brand"] = brand;
+  if (heading !== undefined) out["heading"] = heading;
+  if (subhead !== undefined) out["subhead"] = subhead;
+  if (note !== undefined) out["note"] = note;
+
+  if (Array.isArray(raw["variations"])) {
+    const vars = raw["variations"].slice(0, 5).flatMap((v, idx): Json[] => {
+      if (!isObject(v)) return [];
+      const label = cleanStr(v["label"] ?? v["name"], 28);
+      if (label === undefined) return [];
+      const item: Json = { id: cleanStr(v["id"], 32) ?? `var-${idx + 1}`, label };
+      for (const k of ["accent", "accent2", "bg", "surface", "text", "muted", "border"]) {
+        const hex = hexOf(v[k]);
+        if (hex !== undefined) item[k] = hex;
+      }
+      if (typeof v["radius"] === "string" && CANVAS_RADIUS.test(v["radius"].trim())) item["radius"] = v["radius"].trim();
+      if (typeof v["btnRadius"] === "string" && CANVAS_RADIUS.test(v["btnRadius"].trim())) item["btnRadius"] = v["btnRadius"].trim();
+      if (typeof v["font"] === "string" && CANVAS_FONT.test(v["font"].trim())) item["font"] = v["font"].trim();
+      if (typeof v["weight"] === "string" && CANVAS_WEIGHT.test(v["weight"].trim())) item["weight"] = v["weight"].trim();
+      const b = cleanStr(v["brand"], 80);
+      const h = cleanStr(v["heading"], 140);
+      const s = cleanStr(v["subhead"], 260);
+      if (b !== undefined) item["brand"] = b;
+      if (h !== undefined) item["heading"] = h;
+      if (s !== undefined) item["subhead"] = s;
+      return [item];
+    });
+    if (vars.length > 0) out["variations"] = vars;
+  }
+
+  if (Array.isArray(raw["schemes"])) {
+    const schemes = raw["schemes"].slice(0, 5).flatMap((s, idx): Json[] => {
+      if (!isObject(s)) return [];
+      const accent = hexOf(s["accent"] ?? s["hex"] ?? (Array.isArray(s["colors"]) ? s["colors"][0] : undefined));
+      if (accent === undefined) return [];
+      const accent2 = hexOf(s["accent2"] ?? (Array.isArray(s["colors"]) ? s["colors"][1] : undefined));
+      const item: Json = { name: cleanStr(s["name"] ?? s["label"], 28) ?? `Scheme ${idx + 1}`, accent, ...(accent2 === undefined ? {} : { accent2 }) };
+      for (const k of ["bg", "surface", "text", "muted", "border"]) {
+        const hex = hexOf(s[k]);
+        if (hex !== undefined) item[k] = hex;
+      }
+      return [item];
+    });
+    if (schemes.length > 0) out["schemes"] = schemes;
+  }
+
+  return Object.keys(out).length === 0 ? null : out;
 }

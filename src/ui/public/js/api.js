@@ -55,9 +55,9 @@ export const app = { state: { chats: [], models: [], efforts: [], configured: fa
 export const assistantNames = (type = "disjunction") => new Intl.ListFormat("en-GB", { type }).format(app.state.assistantNames ?? []);
 export const go = (view, ...args) => app.views[view](...args);
 
-export async function loadState() {
-  app.state = await get("/api/state");
-  if (app.state.configured) app.projects = await get("/api/projects").catch(() => []);
+export async function loadState({ fast = false } = {}) {
+  app.state = await get(fast ? "/api/state?fast=1" : "/api/state");
+  if (!fast && app.state.configured) app.projects = await get("/api/projects").catch(() => []);
 }
 
 /** Wait until the check of a newly chosen model ended. */

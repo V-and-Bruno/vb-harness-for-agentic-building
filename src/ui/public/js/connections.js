@@ -176,8 +176,14 @@ function skillsPanel(c, save) {
     };
     nameIn.addEventListener("input", syncPreview);
     syncPreview();
+    const warning = initial?.sourceUrl
+      ? el("div", { class: "verdict warn" },
+        el("div", { class: "row" }, icon("alert"), el("strong", { text: "Review before saving" })),
+        el("p", { class: "note", text: `Downloaded from ${initial.sourceUrl}. Read the instructions below carefully before saving. Untrusted skills can tell a model to do things you did not ask for.` }))
+      : null;
     editorSlot.replaceChildren(el("section", { class: "item" },
-      el("strong", { text: editing ? `Edit /${initial.name}` : "New skill" }),
+      el("strong", { text: editing ? `Edit /${initial.name}` : initial?.sourceUrl ? "Review GitHub skill" : "New skill" }),
+      warning,
       el("label", { class: "stack" }, el("small", { text: "Name" }), nameIn, preview),
       el("label", { class: "stack" }, el("small", { text: "When to use it" }), descIn),
       el("label", { class: "stack" }, el("small", { text: "Instructions" }), bodyIn),
@@ -186,16 +192,64 @@ function skillsPanel(c, save) {
         button("Cancel", () => editorSlot.replaceChildren(), { quiet: true }))));
     (editing ? descIn : nameIn).focus();
   };
+  const openGitHubImport = () => {
+    const urlIn = el("input", { class: "input grow", placeholder: "owner/repo or https://github.com/owner/repo/blob/main/SKILL.md", spellcheck: "false", "aria-label": "GitHub skill URL or owner/repo" });
+    const status = el("div");
+    const fetchOne = async (targetUrl) => {
+      status.replaceChildren(working("Fetching from GitHub…"));
+      try {
+        const res = await post("/api/connections/skills/github", { url: targetUrl });
+        if (res.kind === "skill") {
+          openEditor(res.skill);
+          return;
+        }
+        status.replaceChildren(el("div", { class: "stack" },
+          el("p", { class: "note", text: `Found ${res.items.length} skills in ${res.repo}. Pick one to review before saving:` }),
+          el("div", { class: "item" }, res.items.map((item) =>
+            setting(`/${item.name}`, item.path, button("Review", () => fetchOne(item.url), { quiet: true }))))));
+      } catch (e) {
+        status.replaceChildren(problem(e.message));
+      }
+    };
+    const submit = () => {
+      const value = urlIn.value.trim();
+      if (!value) {
+        status.replaceChildren(problem("Paste a GitHub link or owner/repo first."));
+        return;
+      }
+      void fetchOne(value);
+    };
+    urlIn.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        submit();
+      }
+    });
+    editorSlot.replaceChildren(el("section", { class: "item" },
+      el("strong", { text: "Import from GitHub" }),
+      el("div", { class: "verdict warn" },
+        el("div", { class: "row" }, icon("alert"), el("strong", { text: "Only import skills from people you trust" })),
+        el("p", { class: "note", text: "You are downloading instructions from outside VB Harness. A malicious skill can tell a model to take actions or share information you did not intend. You will see the full text to review before anything is saved." })),
+      el("div", { class: "row" },
+        urlIn,
+        button("Fetch", submit, { primary: true }),
+        button("Cancel", () => editorSlot.replaceChildren(), { quiet: true })),
+      status));
+    urlIn.focus();
+  };
   const fileIn = el("input", { type: "file", accept: ".md,.txt,text/markdown,text/plain", hidden: true });
-  fileIn.addEventListener("change", async () => {
-    const file = fileIn.files?.[0];
-    fileIn.value = "";
+  const importFile = async (file) => {
     if (!file) return;
     try {
       openEditor(parseImportedSkill(await file.text(), file.name));
     } catch {
       editorSlot.replaceChildren(el("p", { class: "needs", text: "Could not read that file. Try a plain .md or .txt file." }));
     }
+  };
+  fileIn.addEventListener("change", () => {
+    const file = fileIn.files?.[0];
+    fileIn.value = "";
+    void importFile(file);
   });
   const sourceOf = (s) => (s.from === "skills" ? "saved in VB Harness" : s.from);
   const rowOf = (s) => {
@@ -211,16 +265,33 @@ function skillsPanel(c, save) {
       toggle(`Skill ${s.name}`, s.on, (on) => save({ skill: { name: s.name, on } })));
     return setting(`/${s.name}`, `${desc} (${sourceOf(s)})`, controls);
   };
-  return [
-    el("p", { text: "Instructions for one kind of work. A model reads one when your request fits it, or when you start a message with its name, such as /review." }),
+  const listWrap = c.skills.length > 0
+    ? el("section", { class: "item" }, c.skills.map(rowOf))
+    : el("p", { class: "note", text: "No skills yet. Click New skill to write one in plain words, import a .md file, or import from GitHub." });
+  const dropZone = el("div", { class: "stack" },
+    el("p", { text: "Instructions for one kind of work. A model reads one when your request fits it, or when you start a message with its name, such as /review. You can also drop a .md file anywhere here." }),
     el("div", { class: "row" },
       button("New skill", () => openEditor(), { primary: true }),
       button("Import a file", () => fileIn.click(), { quiet: true }),
+      button("Import from GitHub", openGitHubImport, { icon: "download", quiet: true }),
       fileIn),
     editorSlot,
-    c.skills.length > 0 ? el("section", { class: "item" }, c.skills.map(rowOf)) :
-      el("p", { class: "note", text: "No skills yet. Click New skill to write one in plain words, or import a .md file." }),
-  ];
+    listWrap);
+  dropZone.addEventListener("dragover", (ev) => {
+    if (ev.dataTransfer?.types?.includes("Files")) {
+      ev.preventDefault();
+      dropZone.classList.add("over");
+    }
+  });
+  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("over"));
+  dropZone.addEventListener("drop", (ev) => {
+    dropZone.classList.remove("over");
+    const file = ev.dataTransfer?.files?.[0];
+    if (!file) return;
+    ev.preventDefault();
+    void importFile(file);
+  });
+  return [dropZone];
 }
 
 const FIGMA_GUIDE = "https://github.com/V-and-Bruno/vb-harness-for-agentic-building/blob/main/docs/connect-figma.md";
