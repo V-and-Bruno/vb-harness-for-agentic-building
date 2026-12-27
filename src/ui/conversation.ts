@@ -399,21 +399,31 @@ export class Conversation {
       return other === undefined ? [] : [{ name, trusted: this.#o.trusts?.(other, other.model) === true, ask: (question) => this.#askHelper(other, question, assistant?.readFrom ?? null) }];
     });
     const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
+    let activeDesignId: string | null = null;
     const storeBridge = designStore === undefined ? undefined : {
       read: () => designStore.accessibleTo(chatId) as unknown as Json,
-      save: (patch: Json) => {
-        designStore.save({
+      save: (patch: Json): string => {
+        const prev = activeDesignId === null ? undefined : designStore.listFor(chatId).current.find((d) => d.id === activeDesignId);
+        const overrides: Record<string, string> = { ...(prev?.overrides ?? {}) };
+        for (const k of ["bg", "surface", "text", "muted", "border", "radius", "btnRadius", "font", "weight"]) {
+          if (typeof patch[k] === "string" && patch[k].trim() !== "") overrides[k] = patch[k].trim();
+        }
+        const saved = designStore.save({
+          ...(activeDesignId === null ? {} : { id: activeDesignId }),
           chatId,
-          title: patch["title"] ?? patch["heading"] ?? patch["brand"] ?? "Design",
-          mood: patch["mood"] ?? "crisp",
-          accent: patch["accent"] ?? "#2563eb",
-          accent2: patch["accent2"] ?? null,
-          copy: { ...(patch["brand"] ? { brand: patch["brand"] } : {}), ...(patch["heading"] ? { heading: patch["heading"] } : {}), ...(patch["subhead"] ? { subhead: patch["subhead"] } : {}) },
-          metrics: patch["metrics"] ?? [],
-          sections: patch["sections"] ?? [],
-          variations: patch["variations"] ?? null,
-          schemes: patch["schemes"] ?? null,
+          title: patch["title"] ?? prev?.title ?? patch["heading"] ?? patch["brand"] ?? "Design",
+          mood: patch["mood"] ?? prev?.mood ?? "crisp",
+          accent: patch["accent"] ?? prev?.accent ?? "#2563eb",
+          accent2: patch["accent2"] ?? prev?.accent2 ?? null,
+          overrides,
+          copy: { ...(prev?.copy ?? {}), ...(patch["brand"] ? { brand: patch["brand"] } : {}), ...(patch["heading"] ? { heading: patch["heading"] } : {}), ...(patch["subhead"] ? { subhead: patch["subhead"] } : {}) },
+          metrics: patch["metrics"] ?? prev?.metrics ?? [],
+          sections: patch["sections"] ?? prev?.sections ?? [],
+          variations: patch["variations"] ?? prev?.variations ?? null,
+          schemes: patch["schemes"] ?? prev?.schemes ?? null,
         });
+        activeDesignId = saved.id;
+        return saved.id;
       },
     };
     return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma, designCanvas: true, ...(storeBridge === undefined ? {} : { designStore: storeBridge }), diagramCanvas: true });

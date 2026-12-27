@@ -55,7 +55,7 @@ export interface WorkbenchOptions {
   /** whether the model can update the live Design canvas (never writes project files) */
   designCanvas?: boolean | undefined;
   /** optional callbacks to read/persist session designs (and user-permitted foreign designs) */
-  designStore?: { read(): Json; save(patch: Json): void } | undefined;
+  designStore?: { read(): Json; save(patch: Json): string | void } | undefined;
   /** whether the model can use Diagram Mode (diagram_manual + update_diagram; never writes project files) */
   diagramCanvas?: boolean | undefined;
 }
@@ -273,9 +273,10 @@ export class Workbench {
     const patch = sanitizeDesignCanvasPatch(args);
     if (patch === null) return this.#step({ tool: "update_design", target: "", ok: false }, "error: provide at least one valid colour, mood, variation, scheme, or copy field");
     this.#designUpdates += 1;
-    this.#o.designStore?.save(patch);
+    const savedId = this.#o.designStore?.save(patch);
+    const emittedPatch = typeof savedId === "string" && savedId !== "" ? { ...patch, id: savedId } : patch;
     const target = String(patch["title"] ?? patch["note"] ?? patch["mood"] ?? (Array.isArray(patch["variations"]) ? `${patch["variations"].length} variations` : Array.isArray(patch["schemes"]) ? `${patch["schemes"].length} schemes` : patch["accent"] ?? "canvas")).slice(0, 120);
-    this.#o.events.event("design", patch);
+    this.#o.events.event("design", emittedPatch);
     this.#note({ tool: "update_design", target, ok: true });
     return "Updated the live Design canvas. The user sees it beside the chat now; no project files were changed.";
   }

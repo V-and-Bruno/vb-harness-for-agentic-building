@@ -1145,7 +1145,7 @@ export async function renderPlayground(opts = {}) {
     if (f) pg.overrides.font = f;
     const w = cleanWeight(patch.weight);
     if (w) pg.overrides.weight = w;
-    for (const [k, max] of [["brand", 80], ["heading", 140], ["subhead", 260]]) {
+    for (const [k, max] of [["brand", 80], ["heading", 140], ["subhead", 320]]) {
       const s = cleanText(patch[k], max);
       if (s) pg.copy[k] = s;
     }
@@ -1155,6 +1155,8 @@ export async function renderPlayground(opts = {}) {
     if (metrics.length > 0) pg.metrics = metrics;
     const sections = cleanSections(patch.sections);
     if (sections.length > 0) pg.sections = sections;
+    const serverId = cleanText(patch.id, 60);
+    if (serverId) pg.designId = serverId;
     pg.showGallery = false;
     pg.useLive = false;
     pg.applied = false;
@@ -1163,7 +1165,15 @@ export async function renderPlayground(opts = {}) {
     drawCorner();
     drawPreview();
     showToast(cleanText(patch.note, 120) || "Updated from chat");
-    void persistDesign();
+    if (serverId) {
+      void get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`).then((fresh) => {
+        if (Array.isArray(fresh?.current)) saved.current = fresh.current;
+        if (Array.isArray(fresh?.others)) saved.others = fresh.others;
+        drawTargetBar();
+      }, () => {});
+    } else {
+      void persistDesign();
+    }
   };
 
   activeCanvasSink = (patch) => {

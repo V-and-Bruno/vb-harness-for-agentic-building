@@ -128,13 +128,14 @@ export class DesignStore {
     const variations = Array.isArray(raw["variations"]) ? raw["variations"].slice(0, 5).filter(isObject) : null;
     const schemes = Array.isArray(raw["schemes"]) ? raw["schemes"].slice(0, 5).filter(isObject) : null;
 
+    const data = this.#read();
+    const foreignCollision = data.designs.some((d) => d.id === id && d.chatId !== chatId);
+    const finalId = foreignCollision ? `des_${randomBytes(5).toString("hex")}` : id;
     const entry: SavedDesign = {
-      id, chatId, title, project, mood, accent, accent2, overrides, copy, metrics, sections, variations, schemes,
+      id: finalId, chatId, title, project, mood, accent, accent2, overrides, copy, metrics, sections, variations, schemes,
       updatedAt: new Date().toISOString(),
     };
-
-    const data = this.#read();
-    const rest = data.designs.filter((d) => d.id !== id);
+    const rest = data.designs.filter((d) => d.id !== finalId);
     const sameChat = rest.filter((d) => d.chatId === chatId).slice(0, MAX_PER_CHAT - 1);
     const otherChats = rest.filter((d) => d.chatId !== chatId);
     data.designs = [entry, ...sameChat, ...otherChats].slice(0, MAX_TOTAL);
