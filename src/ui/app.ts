@@ -53,6 +53,8 @@ import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice
 import { MODEL_ID, configForChoice, defaultThinkingFor, parseModelChoice } from "./model-choice.ts";
 import { Conversation, checkImages } from "./conversation.ts";
 import { DesignDirections, directionKey, inspectDesignState, patchCssRootTokens, patchScootJsonText, resolveSafeDesignPath, validateDesignTokens } from "./design.ts";
+import { parseDesignPdfInput, saveDesignPdf } from "./design-pdf.ts";
+import { DesignStore } from "./design-store.ts";
 import { keepBranch } from "./keep.ts";
 import { Reminding } from "./reminding.ts";
 import { Suggestions } from "./suggestions.ts";
@@ -139,6 +141,7 @@ export class App {
   readonly #previews = new Previews();
   readonly #publisher: Publisher;
   readonly #directions: DesignDirections;
+  readonly #designStore: DesignStore;
   readonly #static = new Map<string, { at: number; body: Buffer; etag: string }>();
   #loaded: Loaded | null = null;
   /** the last model check: probing, done or error */
@@ -204,6 +207,10 @@ export class App {
     ["POST", /^\/api\/design\/tokens$/, async (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : this.#designTokens(bodyOf(r)))],
     ["GET", /^\/api\/design\/directions$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designDirectionsGet(r.query)))],
     ["POST", /^\/api\/design\/directions$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designDirectionsSave(bodyOf(r))))],
+    ["POST", /^\/api\/design\/pdf$/, (r) => (r.remote ? errorReply(403, "design export is only available on this computer") : jsonReply(saveDesignPdf(parseDesignPdfInput(bodyOf(r)), this.#o.env)))],
+    ["GET", /^\/api\/design\/saved$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designSavedList(r.query)))],
+    ["POST", /^\/api\/design\/saved$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designSavedMutate(bodyOf(r))))],
+    ["POST", /^\/api\/design\/saved\/share$/, (r) => (r.remote ? errorReply(403, "design playground is only available on this computer") : jsonReply(this.#designSavedShare(bodyOf(r))))],
 
     ["GET", /^\/api\/providers$/, async () => jsonReply(await this.#providers())],
     ["POST", /^\/api\/providers\/custom$/, async (r) => jsonReply(await this.#custom(bodyOf(r)))],
@@ -281,6 +288,7 @@ export class App {
     this.#trust = new TrustList(this.#home);
     this.#publisher = new Publisher(options.publishRunner);
     this.#directions = new DesignDirections(this.#home);
+    this.#designStore = new DesignStore(this.#home);
     this.#chats = new Chats(join(this.#home, "chats"));
     const pipeline = (choice?: ModelChoice | null): Pipeline => options.pipelineFor(configForChoice(this.#ready().config, choice), this.#home, options.env);
     this.#builds = new Builds({ runsDir: join(this.#home, "runs"), pipeline, extras: (run) => this.#runExtras(run) });
@@ -1177,7 +1185,7 @@ export class App {
     const config = loadConfig(this.#file, env);
     const probe = new Probe({ http: this.#http, cacheDir: join(this.#home, ".cache"), env });
     const projects = new Projects({ home: this.#home, configPath: this.#file, config, env });
-    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), guard: (chat) => this.reminding.guard(chat), trusts: (profile, model) => { const auto = this.#autoTrusts(profile, model); return (this.#onlyAnswers(profile) || auto) && this.#trust.has(profile, model, auto); }, accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
+    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), designStore: this.#designStore, guard: (chat) => this.reminding.guard(chat), trusts: (profile, model) => { const auto = this.#autoTrusts(profile, model); return (this.#onlyAnswers(profile) || auto) && this.#trust.has(profile, model, auto); }, accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
       const { path } = projects.find(name);
       const git = new Git({ env: gateEnv(env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
       const root = realpath(path);
@@ -1208,6 +1216,30 @@ export class App {
   #ready(): Loaded {
     if (this.#loaded === null) throw new ConfigError(NO_MODEL);
     return this.#loaded;
+  }
+
+  #designSavedList(query: Record<string, string>): Json {
+    const chatId = (query["chat"] ?? "").trim() || "scratch";
+    const { current, others } = this.#designStore.listFor(chatId);
+    const titleOf = (id: string): string => (id === "scratch" ? "Scratchpad" : this.#chats.summaryOf(id)?.title ?? "Another chat");
+    return {
+      current: current.map((d) => ({ ...d, chatTitle: titleOf(d.chatId) })),
+      others: others.map((d) => ({ ...d, chatTitle: titleOf(d.chatId) })),
+    };
+  }
+
+  #designSavedMutate(data: Json): Json {
+    if (typeof data["deleteId"] === "string" && data["deleteId"].trim() !== "") {
+      return { deleted: this.#designStore.remove(data["deleteId"]) };
+    }
+    return { design: this.#designStore.save(data) as unknown as Json };
+  }
+
+  #designSavedShare(data: Json): Json {
+    const chatId = String(data["chatId"] ?? "").trim();
+    const designId = String(data["designId"] ?? "").trim();
+    const allow = data["allow"] === true;
+    return { permitted: this.#designStore.setPermission(chatId, designId, allow) };
   }
 }
 
