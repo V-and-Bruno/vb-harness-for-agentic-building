@@ -232,6 +232,8 @@ export class Assistants {
   /** @param o.dir where its empty working folder goes, under .cache */
   /** programs whose version was checked */
   readonly #current = new Set<string>();
+  /** assistants whose installed CLI rejected the thinking flag (e.g. older opencode without --variant) */
+  readonly #noThinking = new Set<string>();
 
   constructor(o: { env: exec.Env; dir: string; file?: string }) {
     this.all = readAssistants(o.file);
@@ -322,37 +324,49 @@ export class Assistants {
     const fill = (args: readonly string[], values: Record<string, string>): string[] => args.map((arg) => arg.replace(/\{(model|file|tools|thinking)\}/g, (all, key: string) => values[key] ?? all));
     const file = join(this.#dir, "mcp.json");
     if (mcp !== null) writeAtomic(file, JSON.stringify({ mcpServers: mcp.servers }));
-    const thinkingArgs = a.thinking !== null && o.thinking != null && a.thinking.levels.includes(o.thinking) ? fill(a.thinking.argv, { thinking: o.thinking }) : [];
-    const args = [...a.ask.argv, ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...thinkingArgs, ...(o.readFrom ? a.ask.read : a.ask.noRead),
-      ...(mcp === null ? [] : fill(a.ask.mcp, { file, tools: mcp.tools.join(",") })), ...a.ask.end];
+    const wantThinking = a.thinking !== null && !this.#noThinking.has(a.id) && o.thinking != null && a.thinking.levels.includes(o.thinking);
+    const buildArgs = (withThinking: boolean): string[] => {
+      const thinkingArgs = withThinking && a.thinking !== null && o.thinking != null ? fill(a.thinking.argv, { thinking: o.thinking }) : [];
+      return [...a.ask.argv, ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...thinkingArgs, ...(o.readFrom ? a.ask.read : a.ask.noRead),
+        ...(mcp === null ? [] : fill(a.ask.mcp, { file, tools: mcp.tools.join(",") })), ...a.ask.end];
+    };
     await this.#checkVersion(a);
     const folder = this.#workIn(a, o.readFrom ?? null);
-    let [text, failure] = ["", ""];
-    let used = null as TokenUse | null;
-    const take = (event: unknown): void => {
-      for (const rule of a.events) {
-        if (!matches(event, rule.is)) continue;
-        for (const item of rule.each === null ? [event] : listOf(at(event, rule.each)).filter((i) => matches(i, rule.eachIs))) {
-          const say = (path: string | null, before: boolean): string => {
-            const value = path === null ? undefined : at(item, path);
-            return typeof value !== "string" || value === "" ? "" : `${rule.block && before ? "\n\n" : ""}${value}`;
-          };
-          const [words, thought] = [say(rule.text, text !== ""), say(rule.thinking, true)];
-          if (words !== "") {
-            text += words;
-            o.onText?.(words);
+    const runOnce = async (withThinking: boolean) => {
+      let [text, failure] = ["", ""];
+      let used = null as TokenUse | null;
+      const take = (event: unknown): void => {
+        for (const rule of a.events) {
+          if (!matches(event, rule.is)) continue;
+          for (const item of rule.each === null ? [event] : listOf(at(event, rule.each)).filter((i) => matches(i, rule.eachIs))) {
+            const say = (path: string | null, before: boolean): string => {
+              const value = path === null ? undefined : at(item, path);
+              return typeof value !== "string" || value === "" ? "" : `${rule.block && before ? "\n\n" : ""}${value}`;
+            };
+            const [words, thought] = [say(rule.text, text !== ""), say(rule.thinking, true)];
+            if (words !== "") {
+              text += words;
+              o.onText?.(words);
+            }
+            if (thought !== "") o.onThinking?.(thought);
+            if (rule.read !== null) o.onRead?.(String(at(item, rule.read) ?? "").slice(0, 60), String(rule.target.map((p) => at(item, p)).find((v) => typeof v === "string") ?? "").slice(0, 120));
+            if (rule.error !== null) failure = String(at(item, rule.error) ?? (failure || "it reported an error"));
+            if (rule.usage !== null) used = sumUse([used, useOf(item, rule.usage)]);
+            if (rule.limits.length > 0) this.#keep(a.id, rule.limits.flatMap((w) => windowOf(event, w) ?? []));
           }
-          if (thought !== "") o.onThinking?.(thought);
-          if (rule.read !== null) o.onRead?.(String(at(item, rule.read) ?? "").slice(0, 60), String(rule.target.map((p) => at(item, p)).find((v) => typeof v === "string") ?? "").slice(0, 120));
-          if (rule.error !== null) failure = String(at(item, rule.error) ?? (failure || "it reported an error"));
-          if (rule.usage !== null) used = sumUse([used, useOf(item, rule.usage)]);
-          if (rule.limits.length > 0) this.#keep(a.id, rule.limits.flatMap((w) => windowOf(event, w) ?? []));
         }
-      }
+      };
+      const lines = new Lines(take);
+      const r = await this.#run(a, buildArgs(withThinking), { cwd: folder, timeoutSec: o.timeoutSec, input: o.prompt, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
+      lines.end();
+      return { r, text, failure, used };
     };
-    const lines = new Lines(take);
-    const r = await this.#run(a, args, { cwd: folder, timeoutSec: o.timeoutSec, input: o.prompt, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
-    lines.end();
+    let attempt = await runOnce(wantThinking);
+    if (wantThinking && !o.signal?.aborted && !attempt.r.success && attempt.text.trim() === "" && /unrecognized (?:flag|option)|unknown (?:flag|option)/i.test(attempt.failure || attempt.r.stderr)) {
+      this.#noThinking.add(a.id);
+      attempt = await runOnce(false);
+    }
+    const { r, text, failure, used } = attempt;
     if (o.signal?.aborted) return text;
     if (r.timedOut) throw new ModelUnavailableError(`${a.label} gave no answer in ${o.timeoutSec} s`);
     if (failure !== "" || (!r.success && text.trim() === "")) {

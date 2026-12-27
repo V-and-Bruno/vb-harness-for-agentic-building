@@ -5,6 +5,7 @@ import { REMOTE, app, banner, get, go, loadState, post, probed } from "./api.js"
 import { DEMO, isOver, latest, resultOf } from "./build.js";
 import { drawChat, drawHome, runDemo, streamOf } from "./chat.js";
 import { MOD, askDesign, buildFrom, chooseProject, loadAbilities, loadDraft, pickModel, project as selectedProject, setMode, sync, toggleMode, wireComposer } from "./composer.js";
+import { hasSavedDiagrams } from "./diagram.js";
 import { $, button, confirmed, dialog, el, icon, menu, remember, remembered } from "./dom.js";
 import { loadLimits } from "./limits.js";
 import { closePanel, isDesignOpen, isDiagramOpen, isEdited, isOpen, openDesignPanel, openDiagramPanel, openPanel } from "./panel.js";
@@ -124,6 +125,23 @@ function drawTop() {
   void drawContext();
 }
 
+/** Pick whether this chat's top-bar canvas button should be "diagram" or "design". */
+function canvasKindFor(chat) {
+  if (isDiagramOpen()) return "diagram";
+  if (isDesignOpen()) return "design";
+  if (!chat) return "design";
+  const msgs = chat.messages ?? [];
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    const m = msgs[i];
+    const readTools = (m.read ?? []).map((r) => r.tool);
+    const hasDiagram = readTools.includes("update_diagram") || readTools.includes("diagram_manual") || /```mermaid\b/i.test(m.content ?? "");
+    const hasDesign = readTools.includes("update_design") || readTools.includes("read_design") || /```design-canvas\b/i.test(m.content ?? "");
+    if (hasDiagram && !hasDesign) return "diagram";
+    if (hasDesign && !hasDiagram) return "design";
+  }
+  return hasSavedDiagrams(chat.id) ? "diagram" : "design";
+}
+
 function drawPanelButton(chat) {
   const card = chat && latest();
   const result = card && resultOf(card);
@@ -131,15 +149,16 @@ function drawPanelButton(chat) {
   if (!$("open-panel").hidden) {
     $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
   }
-  const canDesign = !REMOTE && app.state.configured && !settingsOpen && !padOpen;
-  $("open-diagram").hidden = !canDesign;
-  if (canDesign) {
+  const canCanvas = !REMOTE && app.state.configured && !settingsOpen && !padOpen;
+  const kind = canCanvas ? canvasKindFor(chat) : null;
+  $("open-diagram").hidden = kind !== "diagram";
+  if (kind === "diagram") {
     const activeDiagram = isDiagramOpen();
     $("open-diagram").setAttribute("aria-pressed", String(activeDiagram));
     $("open-diagram").replaceChildren(icon("branch"), activeDiagram ? "Close Diagram" : "Diagram");
   }
-  $("open-design").hidden = !canDesign;
-  if (canDesign) {
+  $("open-design").hidden = kind !== "design";
+  if (kind === "design") {
     const active = isDesignOpen();
     $("open-design").setAttribute("aria-pressed", String(active));
     $("open-design").replaceChildren(icon("palette"), active ? "Close Design" : "Design");
@@ -312,7 +331,7 @@ app.views = {
   },
   diagram: (opts = {}) => {
     const card = opts.card ?? (app.chat ? latest() : null);
-    return openDiagramPanel({ ...opts, card: card && isOver(card) ? card : null });
+    return openDiagramPanel({ ...opts, card: card && isOver(card) ? card : null, chatId: opts.chatId ?? app.chat?.id ?? null });
   },
   askDesign: (text, opts) => askDesign(text, opts),
   chats: drawChats, title: drawTop, sync: () => {
@@ -359,10 +378,13 @@ const activeProject = () => {
 };
 $("chat-menu").addEventListener("click", () => {
   const proj = !REMOTE ? activeProject() : null;
+  const shownCanvas = !REMOTE && app.state.configured ? canvasKindFor(app.chat) : null;
   menu($("chat-menu"), [
     { label: "Rename", icon: "edit", action: rename },
     { label: "Hand over to another model", icon: "people", action: () => pickModel($("chat-menu")) },
     { label: "Shorten older messages", icon: "shrink", action: shorten },
+    ...(shownCanvas === "design" ? [{ label: "Open Diagram", icon: "branch", action: () => void go("diagram") }] : []),
+    ...(shownCanvas === "diagram" ? [{ label: "Open Design", icon: "palette", action: () => void go("design") }] : []),
     ...(proj ? [{ label: fileManagerLabel(), icon: "folder", action: () => void post("/api/projects/open", { name: proj }).catch((e) => banner(e.message)) }] : []),
     { line: true },
     { label: "Empty", icon: "x", action: empty },

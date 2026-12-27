@@ -228,7 +228,7 @@ async function summary({ card }) {
 }
 
 async function diagram(here) {
-  return renderDiagram(here.designOpts ?? {});
+  return renderDiagram({ ...(here.designOpts ?? {}), chatId: here.designOpts?.chatId ?? null });
 }
 
 async function design(here, verdict, count) {
