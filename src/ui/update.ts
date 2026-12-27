@@ -32,11 +32,13 @@ function installerFor(release: Json, tag: string, platform: string, arch: string
     if (!isObject(a)) return [];
     const name = typeof a["name"] === "string" ? a["name"] : "";
     const url = typeof a["browser_download_url"] === "string" ? a["browser_download_url"] : "";
-    return name !== "" && url.startsWith(prefix) ? [{ name, url }] : [];
+    if (name === "" || name === "." || name === ".." || /[/\\?#]/.test(name)) return [];
+    return url === `${prefix}${encodeURIComponent(name)}` ? [{ name, url }] : [];
   });
   if (platform === "win32") return valid.find((a) => /\.exe$/i.test(a.name)) ?? null;
   if (platform === "darwin") {
-    return valid.find((a) => new RegExp(`-${arch}\\.dmg$`, "i").test(a.name))
+    const suffix = `-${arch.toLowerCase()}.dmg`;
+    return valid.find((a) => a.name.toLowerCase().endsWith(suffix))
       ?? valid.find((a) => /\.dmg$/i.test(a.name))
       ?? null;
   }

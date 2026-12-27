@@ -39,13 +39,13 @@ export class McpClient {
   /** @returns the tools the user's setting allows. @throws ModelUnavailableError when the server does not answer */
   async tools(): Promise<McpTool[]> {
     const all = await this.allTools();
-    return this.server.tools === "read" ? all.filter((t) => t.readOnly) : all;
+    return (this.server.tools === "read" ? all.filter((t) => t.readOnly) : all).slice(0, MAX_TOOLS);
   }
 
-  /** @returns every tool advertised by the server (before the read-only filter). @throws ModelUnavailableError */
+  /** @returns every tool advertised by the server (before the read-only filter and cap). @throws ModelUnavailableError */
   async allTools(): Promise<McpTool[]> {
     const init = await this.#request("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "vb-harness", version: "1" } });
-    if (typeof init["protocolVersion"] === "string" && init["protocolVersion"].trim() !== "") {
+    if (typeof init["protocolVersion"] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(init["protocolVersion"].trim())) {
       this.#protocol = init["protocolVersion"].trim();
     }
     this.#initialized = true;
@@ -55,7 +55,7 @@ export class McpClient {
       if (typeof t["name"] !== "string" || !TOOL_NAME.test(t["name"])) return [];
       const readOnly = isObject(t["annotations"]) && t["annotations"]["readOnlyHint"] === true;
       return [{ name: t["name"], description: String(t["description"] ?? "").slice(0, 1000), schema: isObject(t["inputSchema"]) ? t["inputSchema"] : { type: "object", properties: {} }, readOnly }];
-    }).slice(0, MAX_TOOLS);
+    });
   }
 
   /** @returns the text of the result. @throws ModelUnavailableError */

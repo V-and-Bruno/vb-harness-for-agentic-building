@@ -513,11 +513,11 @@ export async function send() {
     const live = streamOf(app.chat);
     if (live !== null) await stop(true);
     const text = input().value;
-    const command = /^\/(compact|clear|mcp)$/.exec(text.trim())?.[1];
+    const command = /^\/(compact|clear|mcp)$/i.exec(text.trim())?.[1]?.toLowerCase();
     if (command === "mcp") {
       input().value = "";
       remember(draftKey(), "");
-      pickMcp();
+      pickMcp($("add"), { focus: true });
       return;
     }
     if (command && app.chat) {
@@ -615,7 +615,7 @@ async function attach(files) {
   say(null);
 }
 
-function pickMcp(anchor = $("add")) {
+function pickMcp(anchor = $("add"), { focus = true } = {}) {
   const servers = app.state.mcp ?? [];
   const items = servers.length > 0
     ? [
@@ -638,7 +638,7 @@ function pickMcp(anchor = $("add")) {
         ? [{ label: "Connect Figma or another MCP server…", detail: "Open Settings → Skills and tools", icon: "plug", action: () => go("settings", "tools") }]
         : [{ label: "No tool servers configured", detail: "Add them on the computer running VB Harness", icon: "plug", action: () => {} }]),
     ];
-  menu(anchor, items);
+  menu(anchor, items, { focus });
 }
 
 function pickSkill() {
@@ -681,7 +681,7 @@ export function wireComposer() {
     remember(draftKey(), input().value);
     guess(about);
     say(null);
-    if (/^\/mcp$/i.test(input().value.trim())) pickMcp($("add"));
+    if (/^\/mcp$/i.test(input().value.trim()) && !document.querySelector(".menu")) pickMcp($("add"), { focus: false });
   });
   for (const off of ["blur", "pointerdown"]) input().addEventListener(off, dropGuess);
   input().addEventListener("keydown", (ev) => {
