@@ -396,7 +396,7 @@ export class Conversation {
       return other === undefined ? [] : [{ name, trusted: this.#o.trusts?.(other, other.model) === true, ask: (question) => this.#askHelper(other, question, assistant?.readFrom ?? null) }];
     });
     const on = skills?.list().filter((s) => config.skills.includes(s.name)) ?? [];
-    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma, designCanvas: true });
+    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma, designCanvas: true, diagramCanvas: true });
   }
 
   // Designs the user linked to in this chat, for a model that can call tools. A link in a reply, a file or a design counts for nothing.

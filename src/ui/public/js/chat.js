@@ -8,7 +8,7 @@ import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } fr
 import { $, alive, announce, button, copy, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
 import { markdown } from "./markdown.js";
-import { applyToDesign } from "./panel.js";
+import { applyToDesign, applyToDiagram } from "./panel.js";
 import { homeNote, homeProgress, loadProgress } from "./progress.js";
 import { makeWebsite } from "./projects.js";
 import { reuseMark } from "./reuse.js";
@@ -196,14 +196,28 @@ function extractDesignCanvas(text) {
   return found;
 }
 
+/** Extract the latest fenced ```mermaid block from a reply, if present. */
+function extractMermaidBlock(text) {
+  let found = null;
+  const re = /```mermaid\s*\n([\s\S]*?)```/gi;
+  let m;
+  while ((m = re.exec(String(text ?? ""))) !== null) {
+    const code = m[1].trim();
+    if (code) found = code;
+  }
+  return found;
+}
+
 const after = (text, isLast, use, buildable) => {
   const shown = cleanReply(text);
   if (!shown.trim()) return null;
   const canvas = !REMOTE && !app.chat?.reminder ? extractDesignCanvas(shown) : null;
+  const mermaidCode = !REMOTE && !app.chat?.reminder ? extractMermaidBlock(shown) : null;
   const directions = !REMOTE && !app.chat?.reminder && !canvas ? extractDesignDirections(shown) : [];
   return el("div", { class: "row after" },
     copyButton(shown),
     canvas && button("Show on Design canvas", () => void applyToDesign(canvas), { icon: "palette", quiet: true, title: "Apply this look to the live Design canvas" }),
+    mermaidCode && button("Open in Diagram", () => void applyToDiagram({ title: "Diagram", code: mermaidCode }), { icon: "branch", quiet: true, title: "Render this Mermaid diagram live in Diagram Mode" }),
     directions.length > 0 && button("Open in Design Playground", async () => {
       const proj = app.projects[0]?.name;
       const chatId = app.chat?.id ?? null;
@@ -234,7 +248,7 @@ function lookups(steps = []) {
   const label = el("span");
   let [n, project] = [0, true];
   const add = (s) => {
-    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", update_design: "Updated Design canvas:" }[s.tool] ?? "Looked at";
+    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", update_design: "Updated Design canvas:", diagram_manual: "Checked Diagram catalog:", update_diagram: "Updated Diagram:" }[s.tool] ?? "Looked at";
     list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma"].includes(s.tool) ? " (it did not work)" : " (not found)"}` }));
     project &&= !["skill", "mcp", "figma"].includes(s.tool);
     label.textContent = `${project ? "Looked at your project" : "Looked things up"} (${n += 1})`;
@@ -337,9 +351,14 @@ export function streamReply(id, chat, again) {
     asked.set(d, d.id);
   });
   let paintedCanvas = false;
+  let paintedDiagram = false;
   on("design", (d) => {
     paintedCanvas = true;
     if (!REMOTE) void applyToDesign(d);
+  });
+  on("diagram", (d) => {
+    paintedDiagram = true;
+    if (!REMOTE) void applyToDiagram(d);
   });
   on("notice", (d) => node.insertBefore(el("p", { class: "remark" }, d.text, " ", d.text.includes("Settings → Models") && !REMOTE && button("Open Settings", () => go("settings", "models"))), body));
   on("done", (d) => {
@@ -348,6 +367,10 @@ export function streamReply(id, chat, again) {
     if (!REMOTE && !paintedCanvas && !app.chat?.reminder) {
       const canvas = extractDesignCanvas(text);
       if (canvas) void applyToDesign(canvas);
+    }
+    if (!REMOTE && !paintedDiagram && !app.chat?.reminder) {
+      const code = extractMermaidBlock(text);
+      if (code) void applyToDiagram({ title: "Diagram", code });
     }
     const buildable = d.finish === "stopped" ? false : d.buildable;
     node.append(...pageRows(steps), ...[after(text, true, d.usage, buildable)].filter(Boolean));

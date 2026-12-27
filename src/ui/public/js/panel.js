@@ -7,19 +7,22 @@ import { fileDiff } from "./diff.js";
 import { $, announce, button, confirmed, copyButton, dialog, el, icon, problem, redraw, remember, remembered, working } from "./dom.js";
 import { highlight, langOf } from "./highlight.js";
 import { markdown } from "./markdown.js";
+import { applyDiagramCanvas, renderDiagram } from "./diagram.js";
 import { applyDesignCanvas, renderPlayground } from "./playground.js";
 
 // The panel beside the chat: whether the result is good, what changed, the files, and the live Design Playground. An edit is
 // saved as a commit on the build's own branch; the user's project stays as it is until they merge the branch.
 
-const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"], ["design", "Design"]];
+const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"], ["design", "Design"], ["diagram", "Diagram"]];
 const MIN_WIDTH = 360;
 let open = null; // {card, tab, file, changes, designOpts}
 let editor = null; // {path, version, saved, text(), saving: a promise while a save runs}
 let pendingCanvas = null;
+let pendingDiagram = null;
 
 export const isOpen = (card) => open !== null && open.card === card;
 export const isDesignOpen = () => open !== null && open.tab === "design";
+export const isDiagramOpen = () => open !== null && open.tab === "diagram";
 export const isEdited = () => editor !== null && editor.text() !== editor.saved;
 async function mayLeave() {
   await editor?.saving;
@@ -29,23 +32,23 @@ async function mayLeave() {
 /** @param file the file to show: scrolled to in Changes, opened in Files */
 export async function openPanel(card, tab, file = null, designOpts = null) {
   if (!await mayLeave()) return;
-  if (REMOTE && tab === "design") return;
+  if (REMOTE && (tab === "design" || tab === "diagram")) return;
   editor = null;
   const here = open = { card, tab, file, changes: null, designOpts };
   const body = el("div", { class: "body plain" }, working("Loading"));
   const verdict = el("div");
   const count = el("span", { class: "count" });
   const visibleTabs = card === null
-    ? [["design", "Design"]]
+    ? (tab === "diagram" ? [["diagram", "Diagram"]] : [["design", "Design"]])
     : (REMOTE ? [["summary", "Summary"]] : TABS);
-  const titleText = tab === "design" ? "Design" : (card?.project || "Code");
+  const titleText = tab === "design" ? "Design" : tab === "diagram" ? "Diagram" : (card?.project || "Code");
   const hideBtn = el("button", { type: "button", class: "icon-btn", title: "Hide panel", "aria-label": "Hide panel", onclick: closePanel }, icon("panelHide"));
   const topBar = el("div", { class: "bar-top" }, hideBtn, el("span", { class: "panel-title path", text: titleText }));
   const tabsRow = visibleTabs.length > 1
     ? el("div", { class: "panel-tabs" }, el("div", { class: "tabs", role: "tablist" }, visibleTabs.map(([id, name]) =>
-      el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id, null, id === "design" ? designOpts : null) }, name, id === "changes" && count))))
+      el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id, null, id === "design" || id === "diagram" ? designOpts : null) }, name, id === "changes" && count))))
     : null;
-  $("panel").classList.toggle("is-design", tab === "design");
+  $("panel").classList.toggle("is-design", tab === "design" || tab === "diagram");
   $("panel").replaceChildren(...[grip(), topBar, tabsRow, verdict, body].filter(Boolean));
   $("panel").hidden = false;
   document.body.classList.add("with-panel");
@@ -55,11 +58,11 @@ export async function openPanel(card, tab, file = null, designOpts = null) {
       here.changes = await get(`/api/runs/${card.runId}/changes`);
       if (open !== here) return;
       count.textContent = here.changes.files.length;
-      if (tab !== "design") drawVerdict(verdict, here);
+      if (tab !== "design" && tab !== "diagram") drawVerdict(verdict, here);
     }
-    const shown = (await { summary, changes, files, design }[tab](here, verdict, count)).filter(Boolean);
+    const shown = (await { summary, changes, files, design, diagram }[tab](here, verdict, count)).filter(Boolean);
     if (open !== here) return;
-    body.className = `body${tab === "changes" ? "" : tab === "files" || tab === "design" ? " fill" : " plain"}`;
+    body.className = `body${tab === "changes" ? "" : tab === "files" || tab === "design" || tab === "diagram" ? " fill" : " plain"}`;
     body.replaceChildren(...shown);
     if (tab === "files") await showFile(here, file);
     else if (file) body.querySelector(`[data-path="${CSS.escape(file)}"]`)?.scrollIntoView();
@@ -89,6 +92,30 @@ export async function applyToDesign(patch) {
     const next = pendingCanvas;
     pendingCanvas = null;
     applyDesignCanvas(next);
+  }
+}
+
+/** Open Diagram Mode in the right-hand panel. */
+export async function openDiagramPanel(opts = {}) {
+  if (REMOTE) return;
+  const card = opts.card ?? null;
+  await openPanel(card, "diagram", null, opts);
+}
+
+/** Paint a live Mermaid diagram update into Diagram Mode, opening the panel if needed. */
+export async function applyToDiagram(patch) {
+  if (REMOTE || !patch) return;
+  if (isDiagramOpen()) {
+    if (applyDiagramCanvas(patch)) return;
+    pendingDiagram = pendingDiagram ? { ...pendingDiagram, ...patch } : patch;
+    return;
+  }
+  pendingDiagram = null;
+  await openDiagramPanel({ diagram: patch });
+  if (pendingDiagram && isDiagramOpen()) {
+    const next = pendingDiagram;
+    pendingDiagram = null;
+    applyDiagramCanvas(next);
   }
 }
 
@@ -198,6 +225,10 @@ function keep(card, branch, onKept) {
 async function summary({ card }) {
   const text = await get(`/api/runs/${card.runId}/report`);
   return [el("div", { class: "prose" }, markdown(text)), el("div", { class: "row" }, copyButton(text, "Copy the summary"))];
+}
+
+async function diagram(here) {
+  return renderDiagram(here.designOpts ?? {});
 }
 
 async function design(here, verdict, count) {

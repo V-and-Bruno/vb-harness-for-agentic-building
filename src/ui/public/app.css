@@ -972,6 +972,16 @@ button.cover:hover { border-color: var(--accent); }
 .pg-footer-box { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; font-size: 12.5px; }
 .code.design-block { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 
+/* Diagram Mode (Mermaid live canvas) */
+.dg-root { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; }
+.dg-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: none; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.dg-bar .btn { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
+.dg-editor { display: grid; gap: 6px; flex: none; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.dg-code { width: 100%; min-height: 120px; font: 12.5px/1.5 var(--mono); resize: vertical; }
+.dg-stage { position: relative; flex: 1; min-height: 0; overflow: auto; background: color-mix(in srgb, var(--surface) 75%, var(--bg)); }
+.dg-canvas { display: flex; justify-content: center; align-items: flex-start; min-width: 100%; min-height: 100%; padding: 20px 20px 64px; }
+.dg-canvas svg { display: block; max-width: none; border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 12px 30px rgb(0 0 0 / 0.18); }
+
 /* VB Scoot "Put it online" dialog */
 .pub h3 { font-size: 16px; margin: 0; }
 .pub p { margin: 0; }

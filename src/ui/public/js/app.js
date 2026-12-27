@@ -7,7 +7,7 @@ import { drawChat, drawHome, runDemo, streamOf } from "./chat.js";
 import { MOD, askDesign, buildFrom, chooseProject, loadAbilities, loadDraft, pickModel, project as selectedProject, setMode, sync, toggleMode, wireComposer } from "./composer.js";
 import { $, button, confirmed, dialog, el, icon, menu, remember, remembered } from "./dom.js";
 import { loadLimits } from "./limits.js";
-import { closePanel, isDesignOpen, isEdited, isOpen, openDesignPanel, openPanel } from "./panel.js";
+import { closePanel, isDesignOpen, isDiagramOpen, isEdited, isOpen, openDesignPanel, openDiagramPanel, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
 import { addProject } from "./projects.js";
 import { loadReminders } from "./reminders.js";
@@ -132,6 +132,12 @@ function drawPanelButton(chat) {
     $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
   }
   const canDesign = !REMOTE && app.state.configured && !settingsOpen && !padOpen;
+  $("open-diagram").hidden = !canDesign;
+  if (canDesign) {
+    const activeDiagram = isDiagramOpen();
+    $("open-diagram").setAttribute("aria-pressed", String(activeDiagram));
+    $("open-diagram").replaceChildren(icon("branch"), activeDiagram ? "Close Diagram" : "Diagram");
+  }
   $("open-design").hidden = !canDesign;
   if (canDesign) {
     const active = isDesignOpen();
@@ -304,6 +310,10 @@ app.views = {
     const activeProj = opts.project ?? selectedProject()?.name ?? card?.project ?? null;
     return openDesignPanel({ ...opts, card: card && isOver(card) ? card : null, project: activeProj, chatId: opts.chatId ?? app.chat?.id ?? null });
   },
+  diagram: (opts = {}) => {
+    const card = opts.card ?? (app.chat ? latest() : null);
+    return openDiagramPanel({ ...opts, card: card && isOver(card) ? card : null });
+  },
   askDesign: (text, opts) => askDesign(text, opts),
   chats: drawChats, title: drawTop, sync: () => {
     sync();
@@ -334,10 +344,31 @@ $("open-settings").addEventListener("click", () => openSettings());
 $("level").addEventListener("click", () => openSettings("progress"));
 for (const b of document.querySelectorAll(".side-toggle")) b.addEventListener("click", toggleSide);
 $("context").addEventListener("click", shorten);
+$("open-diagram").addEventListener("click", () => (isDiagramOpen() ? closePanel() : go("diagram")));
 $("open-design").addEventListener("click", () => (isDesignOpen() ? closePanel() : go("design")));
 $("open-panel").addEventListener("click", () => openPanel(latest(), REMOTE ? "summary" : "changes"));
 $("view").addEventListener("scroll", () => document.querySelector(".main").classList.toggle("scrolled", $("view").scrollTop > 4), { passive: true });
-$("chat-menu").addEventListener("click", () => menu($("chat-menu"), [{ label: "Rename", icon: "edit", action: rename }, { label: "Hand over to another model", icon: "people", action: () => pickModel($("chat-menu")) }, { label: "Shorten older messages", icon: "shrink", action: shorten }, { line: true }, { label: "Empty", icon: "x", action: empty }, { label: "Delete", icon: "trash", danger: true, action: remove }]));
+const fileManagerLabel = () => {
+  const p = app.state.runtime?.platform;
+  return p === "win32" ? "Open in File Explorer" : p === "darwin" ? "Open in Finder" : "Open in Files";
+};
+const activeProject = () => {
+  const fromBuild = app.chat?.messages.findLast((m) => m.role === "build")?.project;
+  const name = (fromBuild && fromBuild !== DEMO ? fromBuild : null) ?? selectedProject()?.name ?? null;
+  return name && name !== DEMO ? name : null;
+};
+$("chat-menu").addEventListener("click", () => {
+  const proj = !REMOTE ? activeProject() : null;
+  menu($("chat-menu"), [
+    { label: "Rename", icon: "edit", action: rename },
+    { label: "Hand over to another model", icon: "people", action: () => pickModel($("chat-menu")) },
+    { label: "Shorten older messages", icon: "shrink", action: shorten },
+    ...(proj ? [{ label: fileManagerLabel(), icon: "folder", action: () => void post("/api/projects/open", { name: proj }).catch((e) => banner(e.message)) }] : []),
+    { line: true },
+    { label: "Empty", icon: "x", action: empty },
+    { label: "Delete", icon: "trash", danger: true, action: remove },
+  ]);
+});
 document.addEventListener("keydown", shortcut);
 document.querySelector(".main").addEventListener("pointerdown", (ev) => { if (!ev.target.closest(".side-toggle")) document.body.classList.remove("side-open"); });
 setInterval(() => {
