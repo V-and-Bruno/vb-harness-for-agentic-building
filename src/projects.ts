@@ -106,7 +106,7 @@ export async function openProjectFolder(dir: string, env: exec.Env): Promise<voi
       : ["xdg-open", target];
   try {
     const res = await runFixed(argv, dir, env, 15);
-    if (process.platform !== "win32" && !res.success) throw new ConfigError(`could not open folder: ${(res.stderr || res.stdout).trim() || `exit ${res.code}`}`);
+    if (process.platform !== "win32" && !res.success) throw new ConfigError(`could not open folder: ${(res.stderr || res.stdout).trim() || `exit ${res.exitCode}`}`);
   } catch (error) {
     if (error instanceof CommandNotFoundError) throw new ConfigError("no file manager command found on this computer");
     throw error;
