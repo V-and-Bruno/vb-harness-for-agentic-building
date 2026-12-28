@@ -181,3 +181,11 @@ test("the agent asks, and gets the user's answer in the middle of its task", () 
     assert.ok(f.llm.chats.some((b) => b.messages.some((m) => m.role === "tool" && textOf(m).includes("The user answered: Double."))));
   });
 });
+
+test("repeated edit_file misses on one file warn after 3 and stop after 6 even with different search strings", () =>
+  withSession({}, (i) => tool("edit_file", { path: "a.txt", search: `missing-${i}`, replace: "x" }), async ({ session, bodies }) => {
+    const r = await session.run("Edit a.txt.", 20);
+    assert.deepEqual([r.stopped, r.finished, session.steps], ["stuck", null, 6]);
+    const thirdTool = bodies()[3]?.messages.filter((m) => m.role === "tool").at(-1);
+    assert.match(textOf(thirdTool), /edit_file failed on a\.txt 3 times in a row/);
+  }));

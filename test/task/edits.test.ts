@@ -131,3 +131,12 @@ test("the schema offers each operation only its own keys", () => {
   assert.deepEqual(items.anyOf.map((s) => s.required), [["op", "path", "content"], ["op", "path", "search", "replace"], ["op", "path"]]);
   for (const s of items.anyOf) assert.deepEqual([Object.keys(s.properties), s.additionalProperties], [s.required, false]);
 });
+
+test("missed replace gives exact hints for read_file line-number prefixes and whitespace mismatches", () => withEdits(({ apply }) => {
+  const [prefixed] = apply([replace("src/card.ts", "    2  return 1;", "  return 2;")]).rejections;
+  assert.equal(prefixed?.reason, "edit.search_not_found");
+  assert.match(prefixed?.message ?? "", /Hint: remove the leading line numbers and spaces copied from read_file\./);
+  const [ws] = apply([replace("src/card.ts", "    return 1;", "  return 2;")]).rejections;
+  assert.equal(ws?.reason, "edit.search_not_found");
+  assert.match(ws?.message ?? "", /Whitespace differs at lines 2-2\. Exact text:\n  return 1;/);
+}));
