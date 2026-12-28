@@ -133,10 +133,16 @@ test("the schema offers each operation only its own keys", () => {
 });
 
 test("missed replace gives exact hints for read_file line-number prefixes and whitespace mismatches", () => withEdits(({ apply }) => {
-  const [prefixed] = apply([replace("src/card.ts", "    2  return 1;", "  return 2;")]).rejections;
+  const [prefixed] = apply([replace("src/card.ts", "    2|  return 1;", "  return 2;")]).rejections;
   assert.equal(prefixed?.reason, "edit.search_not_found");
-  assert.match(prefixed?.message ?? "", /Hint: remove the leading line numbers and spaces copied from read_file\./);
+  assert.match(prefixed?.message ?? "", /Hint: remove the leading line numbers and separator copied from read_file\./);
   const [ws] = apply([replace("src/card.ts", "    return 1;", "  return 2;")]).rejections;
   assert.equal(ws?.reason, "edit.search_not_found");
   assert.match(ws?.message ?? "", /Whitespace differs at lines 2-2\. Exact text:\n  return 1;/);
+}));
+
+test("multi-line replace adjusts a unique uniform leading-space shift while preserving relative indent", () => withEdits(({ apply, read }) => {
+  const res = apply([replace("src/card.ts", "  export function card() {\n    return 1;\n  }", "  export function card() {\n    return 42;\n  }")]);
+  assert.deepEqual(res.rejections, []);
+  assert.equal(read("src/card.ts"), "export function card() {\n  return 42;\n}\n");
 }));
