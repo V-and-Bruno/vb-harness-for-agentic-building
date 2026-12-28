@@ -20,7 +20,7 @@ export type Identity = Record<"harnessVersion" | "prompts" | "config", string>;
 /** Fields whose change stops a resume, with the words used for them. */
 const STRICT = [["harnessVersion", "the harness version"], ["prompts", "the prompt files"]] as const;
 /** Command-line overrides and unrelated fields: changing one is not a change of the run's config. */
-const NOT_CONFIG = new Set(["review", "requireGreenBaseline", "mode", "projects", "dryRun"]);
+const NOT_CONFIG = new Set(["review", "requireGreenBaseline", "mode", "projects", "dryRun", "recordTranscripts"]);
 
 /** @returns the identity of this harness with this config (short digests) */
 export function currentIdentity(config: Config): Identity {

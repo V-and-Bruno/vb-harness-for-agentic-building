@@ -26,7 +26,7 @@ const withTools = (body: (t: { root: string; tmp: string; tools: FetchTools }) =
 test("read_file is numbered, fenced and remembered", () => withTools(({ root, tools }) => {
   const out = tools.call("read_file", { path: "src/lib/price.ts", start_line: 3, end_line: 4 });
   assert.match(out, FENCED);
-  assert.ok(out.includes("src/lib/price.ts lines 3-4 of 6:\n    3  export function price(n: number): number {"));
+  assert.ok(out.includes("src/lib/price.ts lines 3-4 of 6:\n    3|export function price(n: number): number {"));
   const seen = [...tools.seen.values()].join();
   assert.ok(seen.includes("return n * (1 + rate);") && !seen.includes("import { rate }"), "only the fetched lines count as seen");
   writeFiles(root, { "huge.txt": "x".repeat(2 * 1024 * 1024 + 1) });

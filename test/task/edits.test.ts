@@ -131,3 +131,25 @@ test("the schema offers each operation only its own keys", () => {
   assert.deepEqual(items.anyOf.map((s) => s.required), [["op", "path", "content"], ["op", "path", "search", "replace"], ["op", "path"]]);
   for (const s of items.anyOf) assert.deepEqual([Object.keys(s.properties), s.additionalProperties], [s.required, false]);
 });
+
+test("missed replace gives exact hints for read_file line-number prefixes and whitespace mismatches", () => withEdits(({ apply }) => {
+  const [prefixed] = apply([replace("src/card.ts", "    2|  return 1;", "  return 2;")]).rejections;
+  assert.equal(prefixed?.reason, "edit.search_not_found");
+  assert.match(prefixed?.message ?? "", /Hint: remove the leading line numbers and separator copied from read_file\./);
+  const [ws] = apply([replace("src/card.ts", "    return 1;", "  return 2;")]).rejections;
+  assert.equal(ws?.reason, "edit.search_not_found");
+  assert.match(ws?.message ?? "", /Whitespace differs at lines 2-2\. Exact text:\n  return 1;/);
+}));
+
+test("multi-line replace adjusts a unique uniform leading-space shift while preserving relative indent", () => withEdits(({ root, apply, read }) => {
+  const res = apply([replace("src/card.ts", "  export function card() {\n    return 1;\n  }", "  export function card() {\n    return 42;\n  }")]);
+  assert.deepEqual(res.rejections, []);
+  assert.equal(read("src/card.ts"), "export function card() {\n  return 42;\n}\n");
+  // Ambiguous (two different shifted matches, no exact match) must stay rejected
+  writeFiles(root, { "src/dup.ts": "  function f() {\n    return 1;\n  }\n    function f() {\n      return 1;\n    }\n" });
+  const [amb] = apply([replace("src/dup.ts", "function f() {\n  return 1;\n}", "function f() {\n  return 2;\n}")], { modify: ["src/dup.ts"] }).rejections;
+  assert.equal(amb?.reason, "edit.search_not_found");
+  // Replacement with leading tab must not be mixed with space shift
+  const [tab] = apply([replace("src/card.ts", "  export function card() {\n    return 42;\n  }", "  export function card() {\n\treturn 99;\n  }")]).rejections;
+  assert.equal(tab?.reason, "edit.search_not_found");
+}));

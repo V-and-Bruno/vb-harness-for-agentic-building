@@ -350,12 +350,30 @@ export class Client {
     const ms = this.#since(started);
     const finish = wire.firstChoice(res?.json)?.["finish_reason"];
     const error = res !== null && !isOk(res) ? redact(errorText(res)).replace(/\s+/g, " ").slice(0, 300) : null;
+    const usage = res === null ? null : usageOf(body, res);
     this.#o.records?.write({
       role: call.role, label: call.label, profile: call.profile.name, model: call.caps.modelId,
       prompt_hash: createHash("sha256").update(JSON.stringify(body["messages"])).digest("hex"),
-      usage: res === null ? null : usageOf(body, res), ms, finish_reason: typeof finish === "string" ? finish : null, outcome,
+      usage, ms, finish_reason: typeof finish === "string" ? finish : null, outcome,
       error_class: errorClass, status: res?.status ?? null, error,
     });
+    if (this.#o.records?.transcriptsEnabled) {
+      const choice = res === null ? null : wire.firstChoice(res.json);
+      const msg = choice !== null && isObject(choice["message"]) ? choice["message"] : null;
+      this.#o.records.writeTranscript({
+        role: call.role,
+        label: call.label,
+        model: call.caps.modelId,
+        outcome,
+        finish_reason: typeof finish === "string" ? finish : null,
+        ms,
+        usage,
+        messages: body["messages"] ?? null,
+        tools: body["tools"] ?? null,
+        reply: typeof msg?.["content"] === "string" ? msg["content"] : null,
+        tool_calls: Array.isArray(msg?.["tool_calls"]) ? msg["tool_calls"] : null,
+      });
+    }
     this.#log(`model.${call.label}`, outcome, taskOf(call), `role=${call.role} profile=${call.profile.name} model=${call.caps.modelId} ` +
       `status=${res?.status ?? "-"} ms=${ms}${error === null ? "" : ` error=${error.slice(0, 120)}`}`);
   }

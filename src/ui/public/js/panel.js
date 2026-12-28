@@ -49,6 +49,7 @@ export async function openPanel(card, tab, file = null, designOpts = null) {
       el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id, null, id === "design" || id === "diagram" ? designOpts : null) }, name, id === "changes" && count))))
     : null;
   $("panel").classList.toggle("is-design", tab === "design" || tab === "diagram");
+  $("panel").setAttribute("aria-label", titleText);
   $("panel").replaceChildren(...[grip(), topBar, tabsRow, verdict, body].filter(Boolean));
   $("panel").hidden = false;
   document.body.classList.add("with-panel");

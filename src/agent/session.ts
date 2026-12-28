@@ -10,6 +10,7 @@ import type { Role } from "../model/profiles.ts";
 import { MESSAGE_OVERHEAD, estimate, estimateMessages } from "../model/tokens.ts";
 import type { ChatMessage } from "../model/wire.ts";
 import { type Json, isObject } from "../parse.ts";
+import { normalizedOrNull } from "../repo/paths.ts";
 import type { Note } from "../state/notes.ts";
 import { TAG, fence } from "../untrusted.ts";
 import { CHECK_TOOLS, type Toolbox, isWriteTool } from "./toolbox.ts";
@@ -79,6 +80,7 @@ export class Session {
   #turns = 0;
   // Noticing repeats: how often each (call, result, file state) and each earlier file state came back.
   readonly #repeats = new Map<string, number>();
+  readonly #editMisses = new Map<string, number>();
   readonly #states = new Map<string, number>();
   #lastState: string | null = null;
   #stuck = false;
@@ -105,6 +107,7 @@ export class Session {
     let text = "";
     this.#stuck = false;
     this.#repeats.clear(); // the harness sent it back: doing the same check again is reasonable
+    this.#editMisses.clear();
     toolbox.finished = null;
     for (let next = prompt; ;) {
       // Out of steps: no further call is made, as unfinished work is not finished by asking once more.
@@ -291,6 +294,25 @@ export class Session {
       return n;
     };
     const state = this.#fileState();
+    const rawPath = typeof args["path"] === "string" ? args["path"] : "";
+    const pathKey = rawPath === "" ? "" : (normalizedOrNull(rawPath) ?? rawPath);
+    // Check tools print timings (e.g. duration_ms), so key repeats by outcome instead of raw text.
+    const body = CHECK_TOOLS.includes(name)
+      ? outcome
+      : (result.startsWith(`<${TAG}`) ? result.split("\n").slice(1, -1).join("\n") : result); // the fence id differs each time
+    let note = "";
+    if (name === "edit_file" && !ok && pathKey !== "" && outcome.includes("matched 0 times")) {
+      const misses = (this.#editMisses.get(pathKey) ?? 0) + 1;
+      this.#editMisses.set(pathKey, misses);
+      if (misses >= REPEAT_TOLD && misses < REPEAT_STOPPED) {
+        note = `\n\nedit_file failed on that file ${misses} times in a row. Do not copy line numbers from read_file (it prefixes each line with "  123|"); ` +
+          "copy leading spaces and quotes verbatim, or rewrite the whole file with write_file if it is under 64 KB.";
+      } else if (misses >= REPEAT_STOPPED) {
+        this.#stuck = true;
+      }
+    } else if (isWriteTool(name) && ok && pathKey !== "") {
+      this.#editMisses.delete(pathKey);
+    }
     if (isWriteTool(name) && ok && !outcome.endsWith(": no change") && state !== this.#lastState) {
       this.#lastState = state;
       const before = this.#states.get(state);
@@ -301,10 +323,10 @@ export class Session {
       const times = count(this.#states, state);
       return times < REPEAT_TOLD ? result : `${result}\n\nYour edits have returned the files to an earlier state ${times} times. Stop oscillating and try a different approach.`;
     }
-    const body = result.startsWith(`<${TAG}`) ? result.split("\n").slice(1, -1).join("\n") : result; // the fence id differs each time
     const times = count(this.#repeats, JSON.stringify([name, args, body, state]));
-    return times < REPEAT_TOLD ? result : `${result}\n\nYou have made this exact call ${times} times with the same result and no change in between. It will not work ` +
+    const repeatNote = times < REPEAT_TOLD ? "" : "\n\nYou have made this exact call " + `${times} times with the same result and no change in between. It will not work ` +
       "the next time either. Do something different: read the last error closely, look at the surrounding lines, or try another approach.";
+    return `${result}${note}${repeatNote}`;
   }
 
   // A digest of the touched files' contents.

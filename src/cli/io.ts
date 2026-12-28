@@ -89,5 +89,5 @@ export function pipelineFor(config: Config, home: string, env: Env, echo: ((line
   const probe = new Probe({ http, cacheDir: join(home, ".cache"), env });
   const log = new Log(join(home, "logs"), { echo });
   return new Pipeline({ config, home, env, clientFor: (store) =>
-    new Client({ config, http, env, probe: (profile) => probe.call(profile), log, records: new Records(store.recordsDir), runId: store.runId }) });
+    new Client({ config, http, env, probe: (profile) => probe.call(profile), log, records: new Records(store.recordsDir, { transcripts: config.recordTranscripts }), runId: store.runId }) });
 }

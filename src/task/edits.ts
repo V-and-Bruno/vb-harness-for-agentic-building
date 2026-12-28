@@ -165,9 +165,17 @@ function stage(edit: Edit, f: Staged, allowed: Allowed): Refusal {
     return null;
   }
   // search must match exactly once; only line endings are normalized.
+  // If a multi-line search misses only by a uniform leading-space shift (unique match), shift both search and replace by that delta.
   const [text, search] = [unix(f.after), unix(edit.search)];
   const found = occurrences(text, search);
-  if (found.length === 0) return { reason: "edit.search_not_found", message: `search text matched 0 times in ${f.rel}. Closest lines:\n${closestLines(text, search)}` };
+  if (found.length === 0) {
+    const shifted = reindentMatch(text, search, unix(edit.replace));
+    if (shifted !== null) {
+      f.after = withEol(shifted, f.eol);
+      return null;
+    }
+    return { reason: "edit.search_not_found", message: `search text matched 0 times in ${f.rel}. Closest lines:\n${closestLines(text, search)}${missHint(text, search)}` };
+  }
   if (found.length > 1) return { reason: "edit.search_ambiguous", message: `search text matched ${found.length} times in ${f.rel}; include more surrounding lines so it matches once` };
   const at = found[0] ?? 0;
   f.after = withEol(text.slice(0, at) + unix(edit.replace) + text.slice(at + search.length), f.eol);
@@ -193,6 +201,76 @@ function stageCreate(content: string, f: Staged, { own, modify, rewriteMaxBytes 
 
 const unix = (text: string): string => text.replaceAll("\r\n", "\n");
 const withEol = (text: string, eol: string): string => (eol === "\n" ? text : text.replaceAll("\n", eol));
+
+// If every non-blank line of a multi-line search matches a unique block shifted by one constant space count, apply that shift.
+function reindentMatch(text: string, search: string, replace: string): string | null {
+  const sLines = search.split("\n");
+  const nonBlank = sLines.filter((l) => l.trim() !== "");
+  if (nonBlank.length < 2) return null;
+  const fileLines = text.split("\n");
+  const lead = (s: string): number => s.match(/^ */)?.[0].length ?? 0;
+  let match: { at: number; delta: number } | null = null;
+  for (let i = 0; i <= fileLines.length - sLines.length; i += 1) {
+    let delta: number | null = null;
+    let ok = true;
+    for (let j = 0; j < sLines.length; j += 1) {
+      const fl = fileLines[i + j] ?? "";
+      const sl = sLines[j] ?? "";
+      if (sl.trim() === "" && fl.trim() === "") continue;
+      if (sl.trimStart() !== fl.trimStart() || fl.includes("\t") || sl.includes("\t")) {
+        ok = false;
+        break;
+      }
+      const d = lead(fl) - lead(sl);
+      if (delta === null) delta = d;
+      else if (d !== delta) { ok = false; break; }
+    }
+    if (!ok || delta === null) continue;
+    if (match !== null) return null; // ambiguous (including exact + shifted matches)
+    match = { at: i, delta };
+  }
+  if (match === null || match.delta === 0) return null;
+  const { at, delta } = match;
+  const rLines = replace.split("\n");
+  const shiftedReplace = rLines.map((l) => {
+    if (l.trim() === "") return l;
+    if (l.includes("\t")) return null;
+    if (delta > 0) return `${" ".repeat(delta)}${l}`;
+    if (lead(l) < -delta) return null;
+    return l.slice(-delta);
+  });
+  if (shiftedReplace.some((l) => l === null)) return null;
+  const before = fileLines.slice(0, at);
+  const after = fileLines.slice(at + sLines.length);
+  return [...before, ...(shiftedReplace as string[]), ...after].join("\n");
+}
+
+// Extra hint when a search misses only because of read_file line-number prefixes or leading/trailing whitespace.
+function missHint(text: string, search: string): string {
+  const sLines = search.split("\n");
+  if (sLines.some((l) => /^\s*\d+(?:\||\s{2})/.test(l))) {
+    const stripped = sLines.map((l) => l.replace(/^\s*\d+(?:\||\s{2})/, "")).join("\n");
+    if (stripped !== "" && occurrences(text, stripped).length > 0) {
+      return "\nHint: remove the leading line numbers and separator copied from read_file.";
+    }
+  }
+  const trimmedLines = sLines.map((l) => l.trim());
+  while (trimmedLines.length > 0 && trimmedLines[0] === "") trimmedLines.shift();
+  while (trimmedLines.length > 0 && trimmedLines.at(-1) === "") trimmedLines.pop();
+  const wanted = trimmedLines;
+  if (wanted.length === 0 || wanted.every((l) => l === "")) return "";
+  const fileLines = text.split("\n");
+  const hits: number[] = [];
+  for (let i = 0; i <= fileLines.length - wanted.length; i += 1) {
+    if (wanted.every((w, j) => (fileLines[i + j] ?? "").trim() === w)) hits.push(i);
+  }
+  if (hits.length === 1) {
+    const at = hits[0] ?? 0;
+    const exact = fileLines.slice(at, at + wanted.length).join("\n");
+    return `\nWhitespace differs at lines ${at + 1}-${at + wanted.length}. Exact text:\n${exact}`;
+  }
+  return "";
+}
 
 function occurrences(text: string, search: string): number[] {
   const out: number[] = [];

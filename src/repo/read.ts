@@ -18,7 +18,7 @@ export function numberedRange(lines: readonly string[], from: number, to: number
   for (let n = from; n <= Math.min(to, lines.length); n += 1) {
     const line = Buffer.from((lines[n - 1] ?? "").replace(/\r$/, ""));
     const shown = line.length > LINE_BYTES ? `${line.subarray(0, LINE_BYTES).toString("utf8").replace(/\uFFFD+$/, "")}... (line truncated at ${LINE_BYTES} bytes)` : line.toString("utf8");
-    const row = `${String(n).padStart(5)}  ${shown}`;
+    const row = `${String(n).padStart(5)}|${shown}`;
     bytes += Buffer.byteLength(row) + 1;
     if (rows.length > 0 && bytes > READ_OUTPUT_BYTES) break;
     rows.push(row);

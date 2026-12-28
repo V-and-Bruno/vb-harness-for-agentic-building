@@ -341,11 +341,11 @@ function serversPanel(c, save) {
     setting("Figma Desktop", "Connect Figma's local MCP server (Read only by default; switch to Everything to let models edit Figma).",
       el("div", { class: "row" },
         button("Connect Figma Desktop", () => save({ server: { name: "figma", value: { url: "http://127.0.0.1:3845/mcp", tools: "read", on: true } } }), { primary: true }),
-        el("a", { class: "btn quiet", href: FIGMA_GUIDE, target: "_blank", rel: "noopener noreferrer", text: "Figma guide" }),
       )));
   return [
     el("p", { text: "Give models extra tools, such as Figma or your ticket tracker. Start in Read only mode; switch to Everything only when you want models to make changes." }),
     quickFigma,
+    el("a", { class: "btn quiet", href: FIGMA_GUIDE, target: "_blank", rel: "noopener noreferrer", text: "Figma guide" }),
     ...c.servers.map((s) => server(s, save)),
     addServer(save),
   ].filter(Boolean);
