@@ -7,6 +7,8 @@ import { announce, button, confirmed, dropdown, el, icon, problem, working } fro
 // Design Mode (08 — "Describe it"): one calm prompt box with mood words, colour dots, and Apply,
 // over a live preview where clicking any section targets just that part. Pure DOM + CSSOM only (I15).
 
+const designDrafts = new Map();
+
 const MOODS = [
   {
     id: "cosy",
@@ -242,6 +244,7 @@ export async function renderPlayground(opts = {}) {
   }
 
   const chatId = opts.chatId || app.chat?.id || "scratch";
+  const draftKey = `${chatId}::${opts.runId ?? ""}`;
   const saved = { current: [], others: [] };
   try {
     const list = await get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`);
@@ -275,6 +278,51 @@ export async function renderPlayground(opts = {}) {
     useLive: Boolean(state.previewUrl),
     selectedPart: null, // { id, title }
     applied: false,
+  };
+
+  const savedDraft = !opts.canvas ? designDrafts.get(draftKey) : null;
+  if (savedDraft) {
+    pg.state = savedDraft.state;
+    pg.baseTokens = { ...savedDraft.baseTokens };
+    pg.mood = savedDraft.mood;
+    pg.accent = savedDraft.accent;
+    pg.accent2 = savedDraft.accent2;
+    pg.savedMood = savedDraft.savedMood;
+    pg.savedAccent = savedDraft.savedAccent;
+    pg.variations = savedDraft.variations;
+    pg.schemes = savedDraft.schemes;
+    pg.overrides = { ...savedDraft.overrides };
+    pg.copy = { ...savedDraft.copy };
+    pg.designId = savedDraft.designId;
+    pg.title = savedDraft.title;
+    pg.metrics = savedDraft.metrics;
+    pg.sections = savedDraft.sections;
+    pg.device = savedDraft.device;
+    pg.useLive = savedDraft.useLive;
+    pg.applied = savedDraft.applied;
+  }
+
+  const saveDraft = () => {
+    designDrafts.set(draftKey, {
+      state: pg.state,
+      baseTokens: { ...pg.baseTokens },
+      mood: pg.mood,
+      accent: pg.accent,
+      accent2: pg.accent2,
+      savedMood: pg.savedMood,
+      savedAccent: pg.savedAccent,
+      variations: pg.variations,
+      schemes: pg.schemes,
+      overrides: { ...pg.overrides },
+      copy: { ...pg.copy },
+      designId: pg.designId,
+      title: pg.title,
+      metrics: pg.metrics,
+      sections: pg.sections,
+      device: pg.device,
+      useLive: pg.useLive,
+      applied: pg.applied,
+    });
   };
 
   const activeMoods = () => (Array.isArray(pg.variations) && pg.variations.length > 0 ? pg.variations : MOODS);
@@ -477,6 +525,7 @@ export async function renderPlayground(opts = {}) {
   };
 
   const redrawAll = () => {
+    saveDraft();
     drawTargetBar();
     drawControls();
     drawCorner();
@@ -608,8 +657,10 @@ export async function renderPlayground(opts = {}) {
 
   const drawTargetBar = () => {
     targetRow.hidden = false;
-    const choices = [[null, "Blank canvas"], ...app.projects.map((p) => [p.name, p.name])];
     const current = pg.state.project ?? null;
+    const projectChoices = app.projects.map((p) => [p.name, p.name]);
+    if (current && !app.projects.some((p) => p.name === current)) projectChoices.unshift([current, current]);
+    const choices = [[null, "Blank canvas"], ...projectChoices];
     const designCount = saved.current.length;
     const designsLabel = pg.showGallery ? "Close designs" : designCount > 0 ? `Designs (${designCount})` : "Designs";
     const designsBtn = button(designsLabel, () => {
@@ -706,6 +757,7 @@ export async function renderPlayground(opts = {}) {
           if (m.copy && Object.keys(m.copy).length > 0) pg.copy = { ...pg.copy, ...m.copy };
           pg.useLive = false;
           pg.applied = false;
+          saveDraft();
           drawControls();
           drawCorner();
           drawPreview();
@@ -729,6 +781,7 @@ export async function renderPlayground(opts = {}) {
           if (c.vars && Object.keys(c.vars).length > 0) pg.overrides = { ...pg.overrides, ...c.vars };
           pg.useLive = false;
           pg.applied = false;
+          saveDraft();
           drawControls();
           drawCorner();
           drawPreview();
@@ -1207,6 +1260,7 @@ export async function renderPlayground(opts = {}) {
     pg.showGallery = false;
     pg.useLive = false;
     pg.applied = false;
+    saveDraft();
     drawTargetBar();
     drawControls();
     drawCorner();

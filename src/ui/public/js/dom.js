@@ -221,6 +221,25 @@ export function tabbed(label, parts) {
 
 /** One of a few choices, as cards with an explanation. options: [value, name, text, icon] */
 export function choices(label, options, current, choose) {
-  return el("div", { class: "choices", role: "radiogroup", "aria-label": label }, options.map(([value, name, text, sign, mark]) =>
-    el("button", { type: "button", role: "radio", "aria-checked": String(value === current), onclick: () => choose(value) }, sign && icon(sign), el("strong", {}, name, mark && el("span", { class: "tag", text: mark })), el("span", { text }))));
+  const group = el("div", { class: "choices", role: "radiogroup", "aria-label": label });
+  const activeIdx = Math.max(0, options.findIndex(([value]) => value === current));
+  const buttons = options.map(([value, name, text, sign, mark], i) =>
+    el("button", { type: "button", role: "radio", "aria-checked": String(value === current), tabindex: i === activeIdx ? "0" : "-1", onclick: () => choose(value) }, sign && icon(sign), el("strong", {}, name, mark && el("span", { class: "tag", text: mark })), el("span", { text })));
+  group.addEventListener("keydown", (ev) => {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const i = buttons.indexOf(document.activeElement);
+    if (i < 0) return;
+    let next = -1;
+    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") next = (i + 1) % buttons.length;
+    else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") next = (i - 1 + buttons.length) % buttons.length;
+    else if (ev.key === "Home") next = 0;
+    else if (ev.key === "End") next = buttons.length - 1;
+    if (next < 0) return;
+    ev.preventDefault();
+    for (let j = 0; j < buttons.length; j += 1) buttons[j].tabIndex = j === next ? 0 : -1;
+    buttons[next].focus();
+    choose(options[next][0]);
+  });
+  group.append(...buttons);
+  return group;
 }
