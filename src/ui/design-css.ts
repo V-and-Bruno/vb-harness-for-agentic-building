@@ -190,9 +190,9 @@ export function patchCssRootTokens(existingCss: string, updates: Record<string, 
     let nextBody = body;
     for (const [name, value] of [...remaining.entries()]) {
       const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const re = new RegExp(`(${escaped}\\s*:\\s*)([^;{}]+)(;)`);
+      const re = new RegExp(`(^|[;{\\s])(${escaped}\\s*:\\s*)([^;{}]+)(;|(?=\s*$))`);
       if (re.test(nextBody)) {
-        nextBody = nextBody.replace(re, (_match, before: string, _old: string, after: string) => `${before}${value}${after}`);
+        nextBody = nextBody.replace(re, (_match, prefix: string, before: string, _old: string, after: string) => `${prefix}${before}${value}${after}`);
         remaining.delete(name);
       }
     }
