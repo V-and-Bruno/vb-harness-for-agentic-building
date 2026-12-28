@@ -84,7 +84,8 @@ export class Planner {
       tests: withTests.some((g) => !unavailable.has(g)), maxCreateLines: this.#maxCreateLines(),
     });
     const base = await this.#firstPrompt(system, r);
-    const budget = await this.#implementerRoom();
+    // In agent mode, tasks read targeted ranges via read_file instead of stuffing whole files into one prompt.
+    const budget = this.#config.mode === "agent" ? null : await this.#implementerRoom();
     let user = base;
     for (let rounds = 0; ; rounds += 1) {
       const last = rounds >= maxReplanRounds;
