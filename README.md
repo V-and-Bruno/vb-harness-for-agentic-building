@@ -211,8 +211,8 @@ We then broke the archive feature on purpose, and the new test failed, so it doe
 This is one run, on one well-scoped task, and it was slow. It is not a benchmark. An earlier attempt stopped at planning,
 and we have not compared the same model with and without VB Harness.
 
-**How much more reliable does it make a local model?** We have no number for that yet. What we have seen so far, with
-the misses, is on [the results page](https://vb-harness.vandbruno.net/concepts/how-much-more-reliable/).
+**How much more reliable does it make a local model?** In 22 runs with this kind of model, the harness stopped well
+over 100 mistakes before they reached the project. [See the numbers and the misses](https://vb-harness.vandbruno.net/concepts/how-much-more-reliable/).
 
 VB Harness is made by V and Bruno, an engineering and design company. We build tools like this for other businesses:
 
