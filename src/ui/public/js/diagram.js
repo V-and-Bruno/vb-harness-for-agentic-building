@@ -264,6 +264,7 @@ export function renderDiagram(opts = {}) {
     const full = renderMermaidSvg(state.code, { theme: state.theme, dark: isDarkUi(), transparent: false });
     if (!full.svg) {
       announce("Add a valid diagram before downloading SVG.");
+      showToast("Add a valid diagram before downloading SVG.");
       return;
     }
     const xml = new XMLSerializer().serializeToString(full.svg);

@@ -134,7 +134,7 @@ export class Pipeline {
       if (request !== null) store.writeRequest(request);
       if (!hasPlan) return this.#planAndRun(session, request ?? "", []);
       const plan = parsePlan(o.plan, setup.worktree.root);
-      return this.#planned(session, plan, this.#checkGiven(setup, plan, request, await this.#editBudget(session.client)));
+      return this.#planned(session, plan, this.#checkGiven(setup, plan, request, await this.#editBudget(session.client, session.config)));
     });
   }
 
@@ -179,7 +179,7 @@ export class Pipeline {
       const plan = parsePlan(readJson(store.planPath), setup.worktree.root);
       if (status !== "planned" && status !== "plan_rejected") return this.#execute(session, plan, true);
       store.updateRun({ planOnly: false });
-      return this.#planned(session, plan, this.#checkGiven(setup, plan, store.readRequest(), await this.#editBudget(client)));
+      return this.#planned(session, plan, this.#checkGiven(setup, plan, store.readRequest(), await this.#editBudget(client, session.config)));
     });
   }
 
@@ -283,9 +283,10 @@ export class Pipeline {
     return result(store, String(store.readRun()["status"]), outcome.exitCode, { outcome, planPath: store.planPath });
   }
 
-  /** @returns the implementer's room for a task, for the size check of a plan */
-  #editBudget(client: Client): Promise<number> {
-    const rules = renderPrompt("edit_rules", { files: "", tests: [], readonlyTests: [], deletes: "", rewriteBytes: this.config.limits.wholeFileRewriteMaxBytes });
+  /** @returns the implementer's room for a task, or null in agent mode where files are read in ranges */
+  #editBudget(client: Client, config = this.config): Promise<number | null> {
+    if (config.mode === "agent") return Promise.resolve(null);
+    const rules = renderPrompt("edit_rules", { files: "", tests: [], readonlyTests: [], deletes: "", rewriteBytes: config.limits.wholeFileRewriteMaxBytes });
     return roomFor(client, "implementer", renderPrompt("implement_system", { rules }), EDIT_SET_SCHEMA);
   }
 
