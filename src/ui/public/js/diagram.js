@@ -238,6 +238,7 @@ export function renderDiagram(opts = {}) {
       state.panY = 32;
       state.zoom = 1;
       applyTransform();
+      drawBar();
       return;
     }
     const res = renderMermaidSvg(state.code, { theme: state.theme, dark: isDarkUi(), transparent: true });
@@ -248,6 +249,7 @@ export function renderDiagram(opts = {}) {
       state.panY = 24;
       state.zoom = 1;
       applyTransform();
+      drawBar();
       return;
     }
     state.svg = res.svg;

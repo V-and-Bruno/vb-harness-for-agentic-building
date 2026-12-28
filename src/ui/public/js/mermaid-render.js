@@ -354,7 +354,7 @@ function drawFlowchart(data, pal, transparent = false) {
 
 // --- Sequence Diagram ---
 
-function drawSequence(lines, pal) {
+function drawSequence(lines, pal, transparent = false) {
   const participants = [];
   const pMap = new Map();
   const events = [];
@@ -401,7 +401,7 @@ function drawSequence(lines, pal) {
 
   const svg = svgEl("svg", { xmlns: NS, viewBox: `0 0 ${totalW} ${totalH}`, width: totalW, height: totalH, role: "img", "aria-label": "Sequence diagram" });
   addMarkers(svg, pal);
-  svg.append(svgEl("rect", { x: 0, y: 0, width: totalW, height: totalH, rx: 12, fill: pal.bg }));
+  if (!transparent) svg.append(svgEl("rect", { x: 0, y: 0, width: totalW, height: totalH, rx: 12, fill: pal.bg }));
 
   const xOf = (id) => {
     const i = participants.findIndex((p) => p.id === id);
@@ -444,7 +444,7 @@ function drawSequence(lines, pal) {
 
 // --- State Diagram (reuses flowchart layout cleanly) ---
 
-function drawState(lines, pal) {
+function drawState(lines, pal, transparent = false) {
   const flowLines = ["flowchart TD"];
   let endIdx = 0;
   for (const raw of lines.slice(1)) {
@@ -457,12 +457,12 @@ function drawState(lines, pal) {
     const label = m[3]?.trim() ?? "";
     flowLines.push(label ? `${from} -->|${label}| ${to}` : `${from} --> ${to}`);
   }
-  return drawFlowchart(parseFlowchart(flowLines), pal);
+  return drawFlowchart(parseFlowchart(flowLines), pal, transparent);
 }
 
 // --- ER Diagram (reuses flowchart layout with entity cards) ---
 
-function drawEr(lines, pal) {
+function drawEr(lines, pal, transparent = false) {
   const flowLines = ["flowchart LR"];
   for (const raw of lines.slice(1)) {
     const line = raw.trim();
@@ -471,17 +471,19 @@ function drawEr(lines, pal) {
     if (!m) continue;
     flowLines.push(`${m[1]}[["${m[1]}"]] -->|${m[4].trim()}| ${m[3]}[["${m[3]}"]]`);
   }
-  return drawFlowchart(parseFlowchart(flowLines), pal);
+  return drawFlowchart(parseFlowchart(flowLines), pal, transparent);
 }
 
 // --- Mindmap ---
 
-function drawMindmap(lines, pal) {
+function drawMindmap(lines, pal, transparent = false) {
   const items = [];
   for (const raw of lines.slice(1)) {
     if (!raw.trim() || raw.trim().startsWith("%%")) continue;
     const indent = raw.search(/\S/);
-    const label = raw.trim().replace(/^\(\((.*)\)\)$|^\((.*)\)$|^\[(.*)\]$/, "$1$2$3").trim();
+    const trimmed = raw.trim();
+    const m = /^(?:[A-Za-z_][\w-]*\s*)?(?:\(\((.*)\)\)|\(\[(.*)\]\)|\[(.*)\]|\((.*)\))$/.exec(trimmed);
+    const label = (m ? (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "") : trimmed).trim();
     items.push({ indent, label, id: `m${items.length}` });
   }
   if (items.length === 0) return { error: "No mindmap nodes found." };
@@ -494,12 +496,12 @@ function drawMindmap(lines, pal) {
     else flowLines.push(`${stack.at(-1).id} --> ${it.id}${shape}`);
     stack.push(it);
   }
-  return drawFlowchart(parseFlowchart(flowLines), pal);
+  return drawFlowchart(parseFlowchart(flowLines), pal, transparent);
 }
 
 // --- Timeline ---
 
-function drawTimeline(lines, pal) {
+function drawTimeline(lines, pal, transparent = false) {
   let title = "";
   const items = [];
   for (const raw of lines.slice(1)) {
@@ -520,7 +522,7 @@ function drawTimeline(lines, pal) {
   const totalW = pad * 2 + items.length * cardW + Math.max(0, items.length - 1) * gap;
   const totalH = top + 124;
   const svg = svgEl("svg", { xmlns: NS, viewBox: `0 0 ${totalW} ${totalH}`, width: totalW, height: totalH, role: "img", "aria-label": "Timeline diagram" });
-  svg.append(svgEl("rect", { x: 0, y: 0, width: totalW, height: totalH, rx: 12, fill: pal.bg }));
+  if (!transparent) svg.append(svgEl("rect", { x: 0, y: 0, width: totalW, height: totalH, rx: 12, fill: pal.bg }));
   if (title) {
     svg.append(svgEl("text", { x: pad, y: 36, "font-family": FONT, "font-size": 16, "font-weight": 800, fill: pal.text }, title));
   }
@@ -548,10 +550,10 @@ export function renderMermaidSvg(code, { theme = "auto", dark = true, transparen
   const pal = paletteFor(theme, dark);
 
   if (/^(?:flowchart|graph)\b/i.test(first)) return drawFlowchart(parseFlowchart(lines), pal, transparent);
-  if (/^sequenceDiagram\b/i.test(first)) return drawSequence(lines, pal);
-  if (/^stateDiagram(?:-v2)?\b/i.test(first)) return drawState(lines, pal);
-  if (/^erDiagram\b/i.test(first)) return drawEr(lines, pal);
-  if (/^mindmap\b/i.test(first)) return drawMindmap(rawLines.filter((l) => l.trim() !== ""), pal);
-  if (/^timeline\b/i.test(first)) return drawTimeline(lines, pal);
+  if (/^sequenceDiagram\b/i.test(first)) return drawSequence(lines, pal, transparent);
+  if (/^stateDiagram(?:-v2)?\b/i.test(first)) return drawState(lines, pal, transparent);
+  if (/^erDiagram\b/i.test(first)) return drawEr(lines, pal, transparent);
+  if (/^mindmap\b/i.test(first)) return drawMindmap(rawLines.filter((l) => l.trim() !== ""), pal, transparent);
+  if (/^timeline\b/i.test(first)) return drawTimeline(lines, pal, transparent);
   return { error: `Unsupported diagram header "${first.slice(0, 48)}". Try flowchart LR, sequenceDiagram, stateDiagram-v2, erDiagram, mindmap, or timeline.` };
 }
