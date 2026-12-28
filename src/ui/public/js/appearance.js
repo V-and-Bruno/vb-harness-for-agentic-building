@@ -7,7 +7,7 @@ import { $, choices, el, icon } from "./dom.js";
 // Settings, Look: light or dark, and the colours. A change shows at once through the CSSOM, and is then saved; the server
 // turns what was saved into /theme.css.
 
-const COLORS = [["bg", "Background"], ["surface", "Sides and boxes"], ["text", "Text"], ["accent", "Buttons"], ["success", "Done"], ["warn", "Needs you"], ["danger", "Problem"]];
+const COLORS = [["bg", "Background"], ["surface", "Sides and boxes"], ["text", "Text"], ["accent", "Accent"], ["success", "Done"], ["warn", "Needs you"], ["danger", "Problem"]];
 /** The first of each is what app.css has. */
 export const PRESETS = {
   dark: [
