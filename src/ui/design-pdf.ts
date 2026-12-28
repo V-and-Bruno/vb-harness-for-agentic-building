@@ -151,7 +151,7 @@ export function parseDesignPdfInput(raw: Json): DesignPdfInput {
       ? "document"
       : "page";
 
-  if (sections.length === 0 && !subhead && !heading) {
+  if (sections.length === 0 && !subhead) {
     throw new ParseError("Nothing to export yet. Add a title, summary, or sections first.");
   }
   return { title, brand, heading, subhead, accent, bg, surface, border, text, muted, layout, navLinks, metrics, sections };
