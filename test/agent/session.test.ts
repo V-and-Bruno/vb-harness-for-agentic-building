@@ -187,5 +187,5 @@ test("repeated edit_file misses on one file warn after 3 and stop after 6 even w
     const r = await session.run("Edit a.txt.", 20);
     assert.deepEqual([r.stopped, r.finished, session.steps], ["stuck", null, 6]);
     const thirdTool = bodies()[3]?.messages.filter((m) => m.role === "tool").at(-1);
-    assert.match(textOf(thirdTool), /edit_file failed on a\.txt 3 times in a row/);
+    assert.match(textOf(thirdTool), /edit_file failed on that file 3 times in a row/);
   }));

@@ -2,7 +2,8 @@
 // Copyright 2026 V and Bruno LLC
 
 import * as fs from "node:fs";
-import { isDir, join, writeJson } from "../fsx.ts";
+import { dirname, isDir, join, writeJson } from "../fsx.ts";
+import { redact } from "../log.ts";
 
 /** What is kept about one model attempt: metadata only, never API keys or headers (I12). */
 export interface RecordFields {
@@ -20,6 +21,15 @@ export interface RecordFields {
   error?: string | null;
 }
 
+function redactDeep(value: unknown): unknown {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map(redactDeep);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactDeep(v)]));
+  }
+  return value;
+}
+
 /** Writes runs/<runId>/records/<n>-<role>-<label>.json, one file per model attempt (DESIGN.md 10.1). */
 export class Records {
   readonly #dir: string;
@@ -34,6 +44,11 @@ export class Records {
     this.#count = Math.max(0, ...numbers);
   }
 
+  /** Whether opt-in transcript recording is enabled for this run. */
+  get transcriptsEnabled(): boolean {
+    return this.#transcriptPath !== null;
+  }
+
   /** @returns the path of the record written */
   write(fields: RecordFields): string {
     this.#count += 1;
@@ -45,8 +60,8 @@ export class Records {
   /** Opt-in: append one redacted model turn to transcripts.jsonl for local fine-tuning datasets. Never logs headers/keys (I12). */
   writeTranscript(entry: Record<string, unknown>): void {
     if (this.#transcriptPath === null) return;
-    fs.mkdirSync(join(this.#transcriptPath, ".."), { recursive: true });
-    fs.appendFileSync(this.#transcriptPath, `${JSON.stringify(entry)}\n`, "utf8");
+    fs.mkdirSync(dirname(this.#transcriptPath), { recursive: true });
+    fs.appendFileSync(this.#transcriptPath, `${JSON.stringify(redactDeep(entry))}\n`, "utf8");
   }
 }
 

@@ -15,4 +15,5 @@ test("serversPanel keeps the Figma guide link visible even after Figma MCP is ad
   const endIdx = fnBody.indexOf("].filter(Boolean);", returnIdx);
   const returnBlock = endIdx >= 0 ? fnBody.slice(returnIdx, endIdx) : fnBody.slice(returnIdx);
   assert.match(returnBlock, /FIGMA_GUIDE/, "expected FIGMA_GUIDE link in serversPanel return array outside !hasFigma guard");
+  assert.equal((fnBody.match(/FIGMA_GUIDE/g) ?? []).length, 1, "expected exactly one FIGMA_GUIDE link in serversPanel");
 });

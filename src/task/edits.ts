@@ -225,15 +225,16 @@ function reindentMatch(text: string, search: string, replace: string): string | 
       if (delta === null) delta = d;
       else if (d !== delta) { ok = false; break; }
     }
-    if (!ok || delta === null || delta === 0) continue;
-    if (match !== null) return null; // ambiguous
+    if (!ok || delta === null) continue;
+    if (match !== null) return null; // ambiguous (including exact + shifted matches)
     match = { at: i, delta };
   }
-  if (match === null) return null;
+  if (match === null || match.delta === 0) return null;
   const { at, delta } = match;
   const rLines = replace.split("\n");
   const shiftedReplace = rLines.map((l) => {
     if (l.trim() === "") return l;
+    if (l.includes("\t")) return null;
     if (delta > 0) return `${" ".repeat(delta)}${l}`;
     if (lead(l) < -delta) return null;
     return l.slice(-delta);
@@ -253,7 +254,10 @@ function missHint(text: string, search: string): string {
       return "\nHint: remove the leading line numbers and separator copied from read_file.";
     }
   }
-  const wanted = sLines.map((l) => l.trim()).filter((l, i, arr) => l !== "" || (i > 0 && i < arr.length - 1));
+  const trimmedLines = sLines.map((l) => l.trim());
+  while (trimmedLines.length > 0 && trimmedLines[0] === "") trimmedLines.shift();
+  while (trimmedLines.length > 0 && trimmedLines.at(-1) === "") trimmedLines.pop();
+  const wanted = trimmedLines;
   if (wanted.length === 0 || wanted.every((l) => l === "")) return "";
   const fileLines = text.split("\n");
   const hits: number[] = [];

@@ -141,8 +141,15 @@ test("missed replace gives exact hints for read_file line-number prefixes and wh
   assert.match(ws?.message ?? "", /Whitespace differs at lines 2-2\. Exact text:\n  return 1;/);
 }));
 
-test("multi-line replace adjusts a unique uniform leading-space shift while preserving relative indent", () => withEdits(({ apply, read }) => {
+test("multi-line replace adjusts a unique uniform leading-space shift while preserving relative indent", () => withEdits(({ root, apply, read }) => {
   const res = apply([replace("src/card.ts", "  export function card() {\n    return 1;\n  }", "  export function card() {\n    return 42;\n  }")]);
   assert.deepEqual(res.rejections, []);
   assert.equal(read("src/card.ts"), "export function card() {\n  return 42;\n}\n");
+  // Ambiguous (two different shifted matches, no exact match) must stay rejected
+  writeFiles(root, { "src/dup.ts": "  function f() {\n    return 1;\n  }\n    function f() {\n      return 1;\n    }\n" });
+  const [amb] = apply([replace("src/dup.ts", "function f() {\n  return 1;\n}", "function f() {\n  return 2;\n}")], { modify: ["src/dup.ts"] }).rejections;
+  assert.equal(amb?.reason, "edit.search_not_found");
+  // Replacement with leading tab must not be mixed with space shift
+  const [tab] = apply([replace("src/card.ts", "  export function card() {\n    return 42;\n  }", "  export function card() {\n\treturn 99;\n  }")]).rejections;
+  assert.equal(tab?.reason, "edit.search_not_found");
 }));

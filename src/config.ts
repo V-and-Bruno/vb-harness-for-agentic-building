@@ -49,7 +49,7 @@ export interface Config {
   gateEnvAllow: readonly string[];
   dryRun: boolean;
   /** when true, append redacted model prompt/response transcripts to runs/<id>/transcripts.jsonl for local dataset building */
-  recordTranscripts?: boolean;
+  recordTranscripts: boolean;
   /** folders linked in the app: name -> absolute path; they live only in the local config.json */
   projects: ReadonlyMap<string, string>;
   /**
