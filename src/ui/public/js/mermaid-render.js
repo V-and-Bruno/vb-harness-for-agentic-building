@@ -381,7 +381,7 @@ function drawSequence(lines, pal) {
       events.push({ kind: "note", targets: nm[1].split(",").map((s) => s.trim()), text: nm[2].trim() });
       continue;
     }
-    const mm = /^([A-Za-z_][\w-]*)\s*(-->>|->>|-->|->)\s*([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line);
+    const mm = /^([A-Za-z_][\w-]*?)\s*(-->>|->>|-->|->)\s*([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line);
     if (mm) {
       ensure(mm[1]);
       ensure(mm[3]);
