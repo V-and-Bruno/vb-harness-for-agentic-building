@@ -68,6 +68,8 @@ async function save(look) {
   preview(null);
 }
 
+let colorsOpen = false;
+
 export async function appearanceTab(again) {
   const look = await get("/api/appearance");
   const shown = look.mode === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : look.mode;
@@ -95,7 +97,7 @@ export async function appearanceTab(again) {
       const colors = asColors(list);
       return el("button", { type: "button", class: "look", "aria-pressed": String(COLORS.every(([key]) => colors[key] === now[key])), onclick: () => set(colors) }, picture(colors), el("span", { text: name }));
     })),
-    el("details", { class: "item" }, el("summary", {}, icon("right"), "Choose each colour"), COLORS.map(([key, name]) => el("label", { class: "row" }, el("input", { type: "color", value: now[key], oninput: (ev) => {
+    el("details", { class: "item", open: colorsOpen ? true : null, ontoggle: (ev) => { colorsOpen = ev.target.open; } }, el("summary", {}, icon("right"), "Choose each colour"), COLORS.map(([key, name]) => el("label", { class: "row" }, el("input", { type: "color", value: now[key], oninput: (ev) => {
       now[key] = ev.target.value;
       preview(now);
       rate();

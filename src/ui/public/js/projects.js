@@ -103,11 +103,15 @@ const create = (box, templates = TEMPLATES, suggested = "") => {
   const name = el("input", { class: "input", value: suggested, placeholder: "Name, for example my-site", spellcheck: "false", "aria-label": "Name" });
   let template = all && app.state.missing?.includes("npm") ? "blank" : templates[0][0]; // the blank one needs no npm
   const pick = el("div");
-  const draw = () => pick.replaceChildren(choices("Template", templates, template, (t) => {
-    template = t;
-    form.reset();
-    draw();
-  }));
+  const draw = (refocus = false) => {
+    const group = choices("Template", templates, template, (t) => {
+      template = t;
+      form.reset();
+      draw(true);
+    });
+    pick.replaceChildren(group);
+    if (refocus) group.querySelector('[role="radio"][aria-checked="true"]')?.focus();
+  };
   const form = confirmForm(box, "create", "Create project", () => ({ name: name.value.trim(), template }), [name]);
   draw();
   return { fields: [name, pick, form.says], submit: form.submit };

@@ -592,7 +592,7 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 pre.notes { max-height: 260px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: 6px; background: var(--hover); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 800px) { .taskmaster { padding-inline: 12px; } }
 @container page (max-width: 720px) { .tools .btn span { display: none; } .tools .btn { padding-inline: 8px; } }
-@container page (max-width: 430px) { .tools { flex-wrap: nowrap; } .tools .icon-btn { width: 28px; } .tools .gap { margin: 0 2px; } .tools .note { display: none; } }
+@container page (max-width: 430px) { .tools { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; } .tools .btn, .tools .gap { flex: none; } .tools .icon-btn { width: 28px; } .tools .gap { margin: 0 2px; } .tools .note { display: none; } }
 
 /* Dialogs, menus, and the command box */
 dialog { width: min(540px, calc(100vw - 24px)); max-height: calc(100vh - 40px); padding: 18px 20px 18px; border: 0; border-radius: 10px; background: var(--pop); color: var(--text); box-shadow: var(--shadow); }
@@ -650,7 +650,7 @@ dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding
   .starters button::before { inset: 0 9px; }
   .bar .switch { margin-inline: 6px 4px; }
   .switch button { padding: 0 10px; }
-  .home { padding-top: 34px; } /* below the button that opens the side */
+  .home { padding-top: 52px; } /* below the button that opens the side */
   .home h2 { font-size: 28px; }
   .setting { flex-wrap: wrap; }
   .row-btn kbd { display: none; }

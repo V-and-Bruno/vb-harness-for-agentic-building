@@ -214,10 +214,18 @@ function skillsPanel(c, save) {
   const openGitHubImport = () => {
     const urlIn = el("input", { class: "input grow", placeholder: "owner/repo or https://github.com/owner/repo/blob/main/SKILL.md", spellcheck: "false", "aria-label": "GitHub skill URL or owner/repo" });
     const status = el("div");
+    let fetchSeq = 0;
+    let fetching = false;
+    const fetchBtn = button("Fetch", () => submit(), { primary: true });
     const fetchOne = async (targetUrl) => {
+      const seq = ++fetchSeq;
+      fetching = true;
+      fetchBtn.disabled = true;
+      urlIn.disabled = true;
       status.replaceChildren(working("Fetching from GitHub…"));
       try {
         const res = await post("/api/connections/skills/github", { url: targetUrl });
+        if (seq !== fetchSeq || !status.isConnected) return;
         if (res.kind === "skill") {
           openEditor(res.skill);
           return;
@@ -227,16 +235,23 @@ function skillsPanel(c, save) {
           el("div", { class: "item" }, res.items.map((item) =>
             setting(`/${item.name}`, item.path, button("Review", () => fetchOne(item.url), { quiet: true }))))));
       } catch (e) {
-        status.replaceChildren(problem(e.message));
+        if (seq === fetchSeq && status.isConnected) status.replaceChildren(problem(e.message));
+      } finally {
+        if (seq === fetchSeq) {
+          fetching = false;
+          fetchBtn.disabled = false;
+          urlIn.disabled = false;
+        }
       }
     };
     const submit = () => {
+      if (fetching) return;
       const value = urlIn.value.trim();
       if (!value) {
         status.replaceChildren(problem("Paste a GitHub link or owner/repo first."));
         return;
       }
-      void fetchOne(value);
+      return fetchOne(value);
     };
     urlIn.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") {
@@ -251,8 +266,11 @@ function skillsPanel(c, save) {
         el("p", { class: "note", text: "You are downloading instructions from outside VB Harness. A malicious skill can tell a model to take actions or share information you did not intend. You will see the full text to review before anything is saved." })),
       el("div", { class: "row" },
         urlIn,
-        button("Fetch", submit, { primary: true }),
-        button("Cancel", closeDrawer, { quiet: true })),
+        fetchBtn,
+        button("Cancel", () => {
+          fetchSeq += 1;
+          closeDrawer();
+        }, { quiet: true })),
       status));
     urlIn.focus();
   };
@@ -302,7 +320,9 @@ function skillsPanel(c, save) {
       dropZone.classList.add("over");
     }
   });
-  dropZone.addEventListener("dragleave", () => dropZone.classList.remove("over"));
+  dropZone.addEventListener("dragleave", (ev) => {
+    if (!(ev.relatedTarget instanceof Node) || !dropZone.contains(ev.relatedTarget)) dropZone.classList.remove("over");
+  });
   dropZone.addEventListener("drop", (ev) => {
     dropZone.classList.remove("over");
     const file = ev.dataTransfer?.files?.[0];
@@ -357,22 +377,67 @@ function server(s, save) {
     }), button("Remove", async () => { if (await confirmed(`Remove ${name}?`, "Only the entry here is removed.", "Remove", true)) await save({ server: { name, value: null } }); }, { quiet: true })), out);
 }
 
+function splitArgv(input) {
+  const args = [];
+  let cur = "";
+  let quote = null;
+  let inToken = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        args.push(cur);
+        cur = "";
+        inToken = false;
+      }
+    } else {
+      cur += ch;
+      inToken = true;
+    }
+  }
+  if (quote) return null;
+  if (inToken) args.push(cur);
+  return args;
+}
+
 function addServer(save) {
   const field = (label, placeholder) => el("input", { class: "input grow", placeholder, spellcheck: "false", "aria-label": label });
   const [name, where, key] = [field("Name", "Name, such as tickets"), field("Address or program", "https://example.com/mcp"), field("Name of the key's variable", "Name of the key's variable (optional)")];
+  const note = el("div");
   let kind = "url";
   const pick = el("div");
-  const draw = () => {
+  const draw = (refocus = false) => {
     where.placeholder = kind === "url" ? "https://example.com/mcp" : "npx -y some-mcp-server";
-    pick.replaceChildren(choices("Kind", [["url", "An address", "Works with every model."], ["argv", "A program", "Works with assistants that support it."]], kind, (k) => {
+    const group = choices("Kind", [["url", "An address", "Works with every model."], ["argv", "A program", "Works with assistants that support it."]], kind, (k) => {
       kind = k;
-      draw();
-    }));
+      draw(true);
+    });
+    pick.replaceChildren(group);
+    if (refocus) group.querySelector('[role="radio"][aria-checked="true"]')?.focus();
   };
   draw();
   return el("details", { class: "item" }, el("summary", {}, icon("right"), "Add a tool server"), pick, el("div", { class: "row" }, name, where), el("div", { class: "row" }, key, button("Add", async () => {
+    const serverName = name.value.trim();
     const text = where.value.trim();
+    if (!serverName || !text) {
+      note.replaceChildren(problem("Enter both a name and an address or program."));
+      return;
+    }
+    const argv = kind === "argv" ? splitArgv(text) : null;
+    if (kind === "argv" && (!argv || argv.length === 0)) {
+      note.replaceChildren(problem("Check the quotes in your program command."));
+      return;
+    }
+    note.replaceChildren();
     if (kind === "argv" && !await confirmed("Let assistants start this program?", `${text}\n\nIt runs with your rights and every tool of it may be used. Add only programs you trust.`, "Add it", true)) return;
-    await save({ server: { name: name.value.trim(), value: { ...(kind === "url" ? { url: text, tools: "read" } : { argv: text.split(/\s+/), tools: "all" }), ...(key.value.trim() ? { keyEnv: key.value.trim() } : {}) } } });
-  }, { primary: true })), el("p", { class: "note", text: "Never paste a key here: put it in an environment variable and give that variable's name." }));
+    await save({ server: { name: serverName, value: { ...(kind === "url" ? { url: text, tools: "read" } : { argv, tools: "all" }), ...(key.value.trim() ? { keyEnv: key.value.trim() } : {}) } } });
+  }, { primary: true })), note, el("p", { class: "note", text: "Never paste a key here: put it in an environment variable and give that variable's name." }));
 }

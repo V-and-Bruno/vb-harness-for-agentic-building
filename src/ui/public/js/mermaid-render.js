@@ -225,7 +225,8 @@ function drawFlowchart(data, pal, transparent = false) {
   const byLayer = Array.from({ length: maxLayer + 1 }, () => []);
   for (const n of sized.values()) byLayer[n.layer].push(n);
 
-  const gapMain = horiz ? 124 : 78;
+  const maxLabelW = edges.reduce((m, e) => (!e.label ? m : Math.max(m, e.label.length * 6.8 + 16)), 0);
+  const gapMain = horiz ? Math.max(124, Math.ceil(maxLabelW + 28)) : 78;
   const gapCross = horiz ? 44 : 46;
   const pad = 44;
 
@@ -254,10 +255,12 @@ function drawFlowchart(data, pal, transparent = false) {
   }
 
   const totalW = (horiz ? mainPos - gapMain + pad : maxCross + pad * 2);
-  const totalH = (horiz ? maxCross + pad * 2 : mainPos - gapMain + pad);
-  const svg = svgEl("svg", { xmlns: NS, viewBox: `0 0 ${Math.ceil(totalW)} ${Math.ceil(totalH)}`, width: Math.ceil(totalW), height: Math.ceil(totalH), role: "img", "aria-label": "Flowchart diagram" });
+  let totalH = (horiz ? maxCross + pad * 2 : mainPos - gapMain + pad);
+  let outW = totalW;
+  const svg = svgEl("svg", { xmlns: NS, viewBox: `0 0 ${Math.ceil(outW)} ${Math.ceil(totalH)}`, width: Math.ceil(outW), height: Math.ceil(totalH), role: "img", "aria-label": "Flowchart diagram" });
   addMarkers(svg, pal);
-  if (!transparent) svg.append(svgEl("rect", { x: 0, y: 0, width: totalW, height: totalH, rx: 12, fill: pal.bg }));
+  const bgRect = !transparent ? svgEl("rect", { x: 0, y: 0, width: outW, height: totalH, rx: 12, fill: pal.bg }) : null;
+  if (bgRect) svg.append(bgRect);
 
   // Subgraph boxes
   for (const g of groups) {
@@ -271,33 +274,65 @@ function drawFlowchart(data, pal, transparent = false) {
     svg.append(svgEl("text", { x: minX + 12, y: minY + 18, "font-family": FONT, "font-size": 11.5, "font-weight": 700, fill: pal.muted }, g.title));
   }
 
-  // Edges (lines first; labels go on top after nodes so they are never covered)
+  // Edges (lines first; curve skip-layer edges around intermediate layers so boxes are never crossed)
   const labelLayer = svgEl("g");
+  const midY = pad + maxCross / 2;
+  let extraTop = 0;
   for (const e of edges) {
     const a = sized.get(e.from);
     const b = sized.get(e.to);
     if (!a || !b) continue;
     let x1, y1, x2, y2, d, lx, ly;
+    const skips = Math.abs(b.layer - a.layer) > 1;
     if (horiz) {
       const forward = a.x <= b.x;
       x1 = forward ? a.x + a.w : a.x;
       y1 = a.y + a.h / 2;
       x2 = forward ? b.x : b.x + b.w;
       y2 = b.y + b.h / 2;
-      const dx = Math.max(36, Math.abs(x2 - x1) * 0.45) * (forward ? 1 : -1);
-      d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-      lx = (x1 + x2) / 2;
-      ly = (y1 + y2) / 2 - 10;
+      if (skips) {
+        const minL = Math.min(a.layer, b.layer);
+        const maxL = Math.max(a.layer, b.layer);
+        const between = [...sized.values()].filter((n) => n.layer > minL && n.layer < maxL);
+        const goBelow = ((y1 + y2) / 2) >= midY;
+        const edgeY = goBelow
+          ? Math.max(y1, y2, ...between.map((n) => n.y + n.h)) + 34
+          : Math.min(y1, y2, ...between.map((n) => n.y)) - 34;
+        const arcY = (edgeY - 0.125 * (y1 + y2)) / 0.75;
+        d = `M ${x1} ${y1} C ${x1 + (forward ? 28 : -28)} ${arcY}, ${x2 - (forward ? 28 : -28)} ${arcY}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2;
+        ly = edgeY;
+        if (edgeY + 26 > totalH) totalH = edgeY + 26;
+        if (edgeY - 26 < -extraTop) extraTop = 26 - edgeY;
+      } else {
+        const dx = Math.max(36, Math.abs(x2 - x1) * 0.45) * (forward ? 1 : -1);
+        d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2;
+        ly = (y1 + y2) / 2 - 10;
+      }
     } else {
       const forward = a.y <= b.y;
       x1 = a.x + a.w / 2;
       y1 = forward ? a.y + a.h : a.y;
       x2 = b.x + b.w / 2;
       y2 = forward ? b.y : b.y + b.h;
-      const dy = Math.max(30, Math.abs(y2 - y1) * 0.45) * (forward ? 1 : -1);
-      d = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
-      lx = (x1 + x2) / 2;
-      ly = (y1 + y2) / 2;
+      if (skips) {
+        const minL = Math.min(a.layer, b.layer);
+        const maxL = Math.max(a.layer, b.layer);
+        const between = [...sized.values()].filter((n) => n.layer > minL && n.layer < maxL);
+        const edgeX = Math.max(x1, x2, ...between.map((n) => n.x + n.w)) + 44;
+        const arcX = (edgeX - 0.125 * (x1 + x2)) / 0.75;
+        d = `M ${x1} ${y1} C ${arcX} ${y1 + (forward ? 24 : -24)}, ${arcX} ${y2 - (forward ? 24 : -24)}, ${x2} ${y2}`;
+        lx = edgeX;
+        ly = (y1 + y2) / 2;
+        const labelPad = e.label ? (e.label.length * 6.8 + 16) / 2 + 12 : 44;
+        if (Math.max(edgeX + 24, lx + labelPad) > outW) outW = Math.max(edgeX + 24, lx + labelPad);
+      } else {
+        const dy = Math.max(30, Math.abs(y2 - y1) * 0.45) * (forward ? 1 : -1);
+        d = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2;
+        ly = (y1 + y2) / 2;
+      }
     }
     const dashed = e.arrow === "-.->";
     const thick = e.arrow === "==>";
@@ -347,6 +382,19 @@ function drawFlowchart(data, pal, transparent = false) {
     }
     appendTextLines(g, n.lines, cx, n.shape === "database" ? cy + 4 : cy, { "font-size": 13, "font-weight": 600, fill: pal.text });
     svg.append(g);
+  }
+  if (extraTop > 0 || outW !== totalW || totalH !== (horiz ? maxCross + pad * 2 : mainPos - gapMain + pad)) {
+    const vbY = -Math.ceil(extraTop);
+    const vbH = Math.ceil(totalH + extraTop);
+    const vbW = Math.ceil(outW);
+    svg.setAttribute("viewBox", `0 ${vbY} ${vbW} ${vbH}`);
+    svg.setAttribute("width", String(vbW));
+    svg.setAttribute("height", String(vbH));
+    if (bgRect) {
+      bgRect.setAttribute("y", String(vbY));
+      bgRect.setAttribute("width", String(vbW));
+      bgRect.setAttribute("height", String(vbH));
+    }
   }
   svg.append(labelLayer);
   return { svg };
@@ -462,6 +510,12 @@ function drawState(lines, pal, transparent = false) {
 
 // --- ER Diagram (reuses flowchart layout with entity cards) ---
 
+function erCard(op) {
+  const [l, r] = op.split("--");
+  const side = (s) => (s.includes("{") || s.includes("}") ? (s.includes("o") ? "0..*" : "1..*") : s.includes("o") ? "0..1" : "1");
+  return `${side(l)}:${side(r)}`;
+}
+
 function drawEr(lines, pal, transparent = false) {
   const flowLines = ["flowchart LR"];
   for (const raw of lines.slice(1)) {
@@ -469,7 +523,7 @@ function drawEr(lines, pal, transparent = false) {
     if (!line || line.startsWith("%%")) continue;
     const m = /^([A-Za-z_][\w-]*)\s+([|o}{]+--[|o}{]+)\s+([A-Za-z_][\w-]*)\s*:\s*(.+)$/.exec(line);
     if (!m) continue;
-    flowLines.push(`${m[1]}[["${m[1]}"]] -->|${m[4].trim()}| ${m[3]}[["${m[3]}"]]`);
+    flowLines.push(`${m[1]}[["${m[1]}"]] -->|${m[4].trim()} (${erCard(m[2])})| ${m[3]}[["${m[3]}"]]`);
   }
   return drawFlowchart(parseFlowchart(flowLines), pal, transparent);
 }
