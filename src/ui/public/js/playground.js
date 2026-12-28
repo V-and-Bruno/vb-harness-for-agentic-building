@@ -244,7 +244,8 @@ export async function renderPlayground(opts = {}) {
   }
 
   const chatId = opts.chatId || app.chat?.id || "scratch";
-  const draftKey = `${chatId}::${opts.runId ?? ""}::${opts.project ?? ""}`;
+  const draftKeyOf = (project) => `${chatId}::${opts.runId ?? ""}::${project ?? ""}`;
+  const initialDraftKey = draftKeyOf(opts.project ?? state.project);
   const saved = { current: [], others: [] };
   try {
     const list = await get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`);
@@ -280,7 +281,7 @@ export async function renderPlayground(opts = {}) {
     applied: false,
   };
 
-  const savedDraft = !opts.canvas ? designDrafts.get(draftKey) : null;
+  const savedDraft = !opts.canvas ? designDrafts.get(initialDraftKey) : null;
   if (savedDraft) {
     pg.state = { ...pg.state, ...savedDraft.state, previewUrl: pg.state.previewUrl };
     pg.baseTokens = { ...savedDraft.baseTokens };
@@ -303,7 +304,7 @@ export async function renderPlayground(opts = {}) {
   }
 
   const saveDraft = () => {
-    designDrafts.set(draftKey, {
+    designDrafts.set(draftKeyOf(pg.state.project), {
       state: pg.state,
       baseTokens: { ...pg.baseTokens },
       mood: pg.mood,
@@ -960,6 +961,7 @@ export async function renderPlayground(opts = {}) {
           if (cur?.ready) {
             pg.state.previewUrl = cur.url;
             pg.useLive = true;
+            saveDraft();
             drawPreview();
             drawCorner();
             return;
@@ -969,6 +971,7 @@ export async function renderPlayground(opts = {}) {
         if (view.ready) {
           pg.state.previewUrl = view.url;
           pg.useLive = true;
+          saveDraft();
           drawPreview();
           drawCorner();
           return;

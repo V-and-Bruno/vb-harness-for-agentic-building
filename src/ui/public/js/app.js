@@ -248,7 +248,8 @@ const failed = (e) => dialog("That did not work", el("p", { text: e.message }));
 
 async function shorten() {
   if (!app.chat || streamOf(app.chat)) return;
-  const turns = (app.chat.messages ?? []).slice(app.chat.summary?.through ?? 0).filter((m) => m.role === "user" || m.role === "assistant");
+  const from = app.chat.summary?.upTo ?? -1;
+  const turns = (app.chat.messages ?? []).filter((m, i) => i > from && (m.role === "user" || m.role === "assistant"));
   if (turns.length === 0) {
     failed({ message: "There are no new messages to shorten yet." });
     return;
