@@ -163,14 +163,23 @@ function parseImportedSkill(raw, filename) {
 function skillsPanel(c, save) {
   const editorInner = el("div", { class: "skill-drawer-inner" });
   const editorSlot = el("div", { class: "skill-drawer" }, editorInner);
+  let closeTimer = null;
   const showDrawer = (node) => {
+    if (closeTimer !== null) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
     editorInner.replaceChildren(node);
     editorSlot.classList.remove("open");
     requestAnimationFrame(() => editorSlot.classList.add("open"));
   };
   const closeDrawer = () => {
     editorSlot.classList.remove("open");
-    setTimeout(() => { if (!editorSlot.classList.contains("open")) editorInner.replaceChildren(); }, 220);
+    if (closeTimer !== null) clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      closeTimer = null;
+      if (!editorSlot.classList.contains("open")) editorInner.replaceChildren();
+    }, 220);
   };
   const openEditor = (initial = null) => {
     const editing = Boolean(initial?.editing);

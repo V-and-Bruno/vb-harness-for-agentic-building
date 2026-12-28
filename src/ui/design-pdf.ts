@@ -152,7 +152,7 @@ export function parseDesignPdfInput(raw: Json): DesignPdfInput {
       : "page";
 
   if (sections.length === 0 && !subhead) {
-    throw new ParseError("Nothing to export yet. Add a title, summary, or sections first.");
+    throw new ParseError("Nothing to export yet. Add a summary or sections first.");
   }
   return { title, brand, heading, subhead, accent, bg, surface, border, text, muted, layout, navLinks, metrics, sections };
 }
@@ -312,7 +312,9 @@ export function buildDesignPdf(input: DesignPdfInput): Buffer {
         ensureSpace(44);
         drawLine(MARGIN, y - 4, PAGE_W - MARGIN, borderRgb, 0.9);
         drawText(input.brand.slice(0, 40), MARGIN, y - 22, 10, true, mutedRgb);
-        drawText(links.slice(0, 3).join("   "), PAGE_W - MARGIN - 140, y - 22, 9.5, false, mutedRgb);
+        const footerLinks = links.slice(0, 3).map((l) => l.slice(0, 18)).join("   ");
+        const footerLinksW = approxTextW(footerLinks, 9.5, false);
+        drawText(footerLinks, Math.max(MARGIN + 160, PAGE_W - MARGIN - footerLinksW), y - 22, 9.5, false, mutedRgb);
         y -= 36;
       } else {
         const subLines = wrapText(sec.summary, 74);

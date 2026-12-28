@@ -486,10 +486,8 @@ export async function renderPlayground(opts = {}) {
   const refreshSaved = async () => {
     try {
       const res = await get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`);
-      saved = {
-        current: Array.isArray(res?.current) ? res.current : [],
-        others: Array.isArray(res?.others) ? res.others : [],
-      };
+      saved.current = Array.isArray(res?.current) ? res.current : [];
+      saved.others = Array.isArray(res?.others) ? res.others : [];
     } catch { /* keep existing */ }
   };
 
@@ -502,9 +500,11 @@ export async function renderPlayground(opts = {}) {
       void post("/api/design/saved/share", { chatId, designId: d.id, allow: true })
         .then(() => {
           d.permitted = true;
-          showToast("Opened design — the model in this chat can now see it");
+          showToast("Opened design: the model in this chat can now see it");
         })
-        .catch(() => {});
+        .catch(() => {
+          showToast("Opened design, but could not share it with this chat");
+        });
     }
   };
 

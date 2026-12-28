@@ -120,7 +120,7 @@ export function renderDiagram(opts = {}) {
 
   let active = initial && typeof initial.code === "string"
     ? upsertDiagram(initial)
-    : (saved.find((d) => !d.hidden) ?? saved[0] ?? null);
+    : (saved.find((d) => !d.hidden) ?? null);
 
   const state = {
     id: active?.id ?? null,

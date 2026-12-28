@@ -482,7 +482,7 @@ function drawMindmap(lines, pal, transparent = false) {
     if (!raw.trim() || raw.trim().startsWith("%%")) continue;
     const indent = raw.search(/\S/);
     const trimmed = raw.trim();
-    const m = /^(?:[A-Za-z_][\w-]*\s*)?(?:\(\((.*)\)\)|\(\[(.*)\]\)|\[(.*)\]|\((.*)\))$/.exec(trimmed);
+    const m = /^(?:[A-Za-z_][\w-]*)?(?:\(\((.*)\)\)|\(\[(.*)\]\)|\[(.*)\]|\((.*)\))$/.exec(trimmed);
     const label = (m ? (m[1] ?? m[2] ?? m[3] ?? m[4] ?? "") : trimmed).trim();
     items.push({ indent, label, id: `m${items.length}` });
   }
