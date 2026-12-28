@@ -23,10 +23,12 @@ export interface RecordFields {
 /** Writes runs/<runId>/records/<n>-<role>-<label>.json, one file per model attempt (DESIGN.md 10.1). */
 export class Records {
   readonly #dir: string;
+  readonly #transcriptPath: string | null;
   #count: number;
 
-  constructor(dir: string) {
+  constructor(dir: string, options: { transcripts?: boolean } = {}) {
     this.#dir = dir;
+    this.#transcriptPath = options.transcripts ? join(dir, "..", "transcripts.jsonl") : null;
     // Continue numbering past existing records, so a resumed run never overwrites earlier attempts.
     const numbers = isDir(dir) ? fs.readdirSync(dir).map((f) => Number(/^(\d+)-.*\.json$/.exec(f)?.[1] ?? 0)) : [];
     this.#count = Math.max(0, ...numbers);
@@ -38,6 +40,13 @@ export class Records {
     const path = join(this.#dir, `${String(this.#count).padStart(4, "0")}-${slug(fields.role)}-${slug(fields.label)}.json`);
     writeJson(path, fields);
     return path;
+  }
+
+  /** Opt-in: append one redacted model turn to transcripts.jsonl for local fine-tuning datasets. Never logs headers/keys (I12). */
+  writeTranscript(entry: Record<string, unknown>): void {
+    if (this.#transcriptPath === null) return;
+    fs.mkdirSync(join(this.#transcriptPath, ".."), { recursive: true });
+    fs.appendFileSync(this.#transcriptPath, `${JSON.stringify(entry)}\n`, "utf8");
   }
 }
 

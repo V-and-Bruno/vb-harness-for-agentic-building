@@ -34,7 +34,7 @@ export const RUN_MODES = ["pipeline", "agent"] as const;
 export type ReviewMode = (typeof REVIEW_MODES)[number];
 export type RunMode = (typeof RUN_MODES)[number];
 
-const TOP_KEYS = ["profiles", "roles", "stack", "stacks", "gateEnvAllow", "dryRun", "projects", "review",
+const TOP_KEYS = ["profiles", "roles", "stack", "stacks", "gateEnvAllow", "dryRun", "recordTranscripts", "projects", "review",
   "requireGreenBaseline", "mode", "agent", "figmaTokenEnv", "commit", "chat", "helpers", "skills", "mcp", "rewards", ...Object.keys(LIMIT_DEFAULTS)];
 export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -48,6 +48,8 @@ export interface Config {
   stacks: ReadonlyMap<string, Stack>;
   gateEnvAllow: readonly string[];
   dryRun: boolean;
+  /** when true, append redacted model prompt/response transcripts to runs/<id>/transcripts.jsonl for local dataset building */
+  recordTranscripts?: boolean;
   /** folders linked in the app: name -> absolute path; they live only in the local config.json */
   projects: ReadonlyMap<string, string>;
   /**
@@ -124,6 +126,7 @@ export function parseConfig(raw: unknown, env: EnvLike = {}): Config {
     stacks: withScoot(parse.mapOf(get("stacks", {}), "stacks", parseStack)),
     gateEnvAllow: [...parse.strings(get("gateEnvAllow", []), "gateEnvAllow")],
     dryRun: parse.bool(get("dryRun", false), "dryRun"),
+    recordTranscripts: parse.bool(get("recordTranscripts", false), "recordTranscripts"),
     projects: parseProjects(get("projects", [])),
     review: parse.oneOf(get("review", "full"), "review", REVIEW_MODES),
     requireGreenBaseline: parse.bool(get("requireGreenBaseline", false), "requireGreenBaseline"),
