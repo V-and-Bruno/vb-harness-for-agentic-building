@@ -82,7 +82,7 @@ export const working = (text) => el("p", { class: "working" }, el("span", { clas
 export const alive = (text) => el("span", { class: "alive", text });
 export const problem = (text) => el("p", { class: "problem", role: "alert", text });
 
-/** A menu below or above an element. items: {label, detail, icon, action, checked, danger} or {heading, extra} */
+/** A menu below or above an element. items: {label, detail, icon, action, checked, danger, disabled} or {heading, extra} */
 export function menu(anchor, items, { right = false, focus = true } = {}) {
   const open = document.querySelector(".menu");
   if (open) {
@@ -91,7 +91,8 @@ export function menu(anchor, items, { right = false, focus = true } = {}) {
   }
   const clearFocus = (ev) => { if (ev.pointerType === "mouse" && box.contains(document.activeElement)) document.activeElement.blur(); };
   const box = el("div", { class: "menu", role: "menu", onpointermove: clearFocus }, items.filter(Boolean).map((i) => i.heading ? el("div", { class: "heading" }, i.heading, i.extra) : i.line ? el("hr") :
-    el("button", { type: "button", role: i.checked === undefined ? "menuitem" : "menuitemradio", "aria-checked": i.checked === undefined ? null : String(i.checked), class: i.danger ? "danger" : null, onclick: () => {
+    el("button", { type: "button", role: i.checked === undefined ? "menuitem" : "menuitemradio", "aria-checked": i.checked === undefined ? null : String(i.checked), class: i.danger ? "danger" : null, disabled: i.disabled ? true : null, onclick: () => {
+      if (i.disabled || !i.action) return;
       close();
       i.action();
     } }, i.icon && icon(i.icon), el("span", { class: "grow" }, el("span", { class: "path", text: i.label }), i.detail && el("small", { text: i.detail })), i.checked && icon("check"))));
@@ -105,7 +106,7 @@ export function menu(anchor, items, { right = false, focus = true } = {}) {
   anchor.setAttribute("aria-expanded", "true");
   const outside = (ev) => { if (!box.contains(ev.target) && !anchor.contains(ev.target)) close(); };
   const key = (ev) => {
-    const all = [...box.querySelectorAll("button")];
+    const all = [...box.querySelectorAll("button:not(:disabled)")];
     const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
     if (step) {
       ev.preventDefault();
@@ -125,7 +126,7 @@ export function menu(anchor, items, { right = false, focus = true } = {}) {
   box.style.top = `${at.bottom + box.offsetHeight + 8 > innerHeight ? Math.max(8, at.top - box.offsetHeight - 6) : at.bottom + 6}px`;
   document.addEventListener("pointerdown", outside, true);
   document.addEventListener("keydown", key, true);
-  if (focus) (box.querySelector('[aria-checked="true"]') ?? box.querySelector("button"))?.focus({ focusVisible: false });
+  if (focus) (box.querySelector('[aria-checked="true"]:not(:disabled)') ?? box.querySelector("button:not(:disabled)"))?.focus({ focusVisible: false });
 }
 
 /** Bring the window to the front, after a click on a notification. */

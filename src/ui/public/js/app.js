@@ -197,18 +197,34 @@ function stateOf(chat) {
 
 /** Chats in the sidebar; the rest are a search away. */
 const SHOWN = 60;
+let showArchived = false;
 async function drawChats() {
   app.state.chats = await get("/api/chats").catch(() => app.state.chats);
   const active = (c) => BUSY.includes(c.runStatus) || c.runStatus === "waiting";
-  const { chats } = app.state;
+  const all = app.state.chats;
+  const visible = all.filter((c) => !c.archived);
+  const archived = all.filter((c) => c.archived);
   let group = null;
-  const sorted = [...chats.filter(active), ...chats.filter((c) => !active(c))];
+  const sorted = [...visible.filter(active), ...visible.filter((c) => !active(c))];
+  const rowOf = (c) => el("button", { type: "button", class: "row-btn chat-row", title: c.title, "aria-current": c.id === app.chat?.id ? "true" : null, onclick: () => openChat(c.id) }, c.reminder && icon("bell"), el("span", { class: "path", text: c.title }), stateOf(c));
+  const archivedSection = archived.length > 0 ? [
+    el("button", {
+      type: "button",
+      class: "row-btn archived-toggle",
+      "aria-expanded": String(showArchived),
+      onclick: () => {
+        showArchived = !showArchived;
+        void drawChats();
+      },
+    }, icon(showArchived ? "down" : "right"), el("span", { class: "path", text: "Archived" }), el("span", { class: "age", text: String(archived.length) })),
+    ...(showArchived ? archived.slice(0, SHOWN).map(rowOf) : []),
+  ] : [];
   $("chat-list").replaceChildren(...sorted.slice(0, SHOWN).flatMap((c) => {
     const nextGroup = active(c) ? "In progress" : ageOf(c.updated);
     const heading = group === nextGroup ? [] : [el("div", { class: "heading", text: nextGroup })];
     group = nextGroup;
-    return [...heading, el("button", { type: "button", class: "row-btn chat-row", title: c.title, "aria-current": c.id === app.chat?.id ? "true" : null, onclick: () => openChat(c.id) }, c.reminder && icon("bell"), el("span", { class: "path", text: c.title }), stateOf(c))];
-  }), ...(sorted.length > SHOWN ? [el("button", { type: "button", class: "row-btn", onclick: finder }, icon("search"), el("span", { class: "path", text: `Search all ${sorted.length.toLocaleString()} chats` }))] : []));
+    return [...heading, rowOf(c)];
+  }), ...(sorted.length > SHOWN ? [el("button", { type: "button", class: "row-btn", onclick: finder }, icon("search"), el("span", { class: "path", text: `Search all ${sorted.length.toLocaleString()} chats` }))] : []), ...archivedSection);
 }
 
 function rename() {
@@ -244,6 +260,21 @@ async function empty() {
   try {
     await post(`/api/chats/${app.chat.id}/clear`);
     await openChat(app.chat.id);
+  } catch (e) {
+    failed(e);
+  }
+}
+
+async function toggleArchive() {
+  const next = !app.chat?.archived;
+  try {
+    app.chat = await post(`/api/chats/${app.chat.id}/archive`, { archived: next });
+    if (next) {
+      await openHome();
+    } else {
+      drawTop();
+      await drawChats();
+    }
   } catch (e) {
     failed(e);
   }
@@ -387,6 +418,7 @@ $("chat-menu").addEventListener("click", () => {
     ...(shownCanvas === "diagram" ? [{ label: "Open Design", icon: "palette", action: () => void go("design") }] : []),
     ...(proj ? [{ label: fileManagerLabel(), icon: "folder", action: () => void post("/api/projects/open", { name: proj }).catch((e) => banner(e.message)) }] : []),
     { line: true },
+    { label: app.chat?.archived ? "Unarchive" : "Archive", icon: "folder", action: toggleArchive },
     { label: "Empty", icon: "x", action: empty },
     { label: "Delete", icon: "trash", danger: true, action: remove },
   ]);
