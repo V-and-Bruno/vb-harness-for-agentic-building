@@ -9,9 +9,10 @@ test("serversPanel keeps the Figma guide link visible even after Figma MCP is ad
   const src = fs.readFileSync(new URL("../../src/ui/public/js/connections.js", import.meta.url), "utf8");
   const idx = src.indexOf("function serversPanel(");
   assert.ok(idx >= 0, "expected serversPanel function");
-  const fnBody = src.slice(idx, idx + 900);
+  const fnBody = src.slice(idx, idx + 1400);
   const returnIdx = fnBody.indexOf("return [");
   assert.ok(returnIdx >= 0, "expected return array in serversPanel");
-  const returnBlock = fnBody.slice(returnIdx);
+  const endIdx = fnBody.indexOf("].filter(Boolean);", returnIdx);
+  const returnBlock = endIdx >= 0 ? fnBody.slice(returnIdx, endIdx) : fnBody.slice(returnIdx);
   assert.match(returnBlock, /FIGMA_GUIDE/, "expected FIGMA_GUIDE link in serversPanel return array outside !hasFigma guard");
 });

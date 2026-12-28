@@ -346,6 +346,7 @@ function serversPanel(c, save) {
   return [
     el("p", { text: "Give models extra tools, such as Figma or your ticket tracker. Start in Read only mode; switch to Everything only when you want models to make changes." }),
     quickFigma,
+    el("a", { class: "btn quiet", href: FIGMA_GUIDE, target: "_blank", rel: "noopener noreferrer", text: "Figma guide" }),
     ...c.servers.map((s) => server(s, save)),
     addServer(save),
   ].filter(Boolean);
