@@ -225,7 +225,8 @@ function drawFlowchart(data, pal, transparent = false) {
   const byLayer = Array.from({ length: maxLayer + 1 }, () => []);
   for (const n of sized.values()) byLayer[n.layer].push(n);
 
-  const gapMain = horiz ? 124 : 78;
+  const maxLabelW = edges.reduce((m, e) => (!e.label ? m : Math.max(m, e.label.length * 6.8 + 16)), 0);
+  const gapMain = horiz ? Math.max(124, Math.ceil(maxLabelW + 28)) : 78;
   const gapCross = horiz ? 44 : 46;
   const pad = 44;
 
@@ -294,14 +295,15 @@ function drawFlowchart(data, pal, transparent = false) {
         const maxL = Math.max(a.layer, b.layer);
         const between = [...sized.values()].filter((n) => n.layer > minL && n.layer < maxL);
         const goBelow = ((y1 + y2) / 2) >= midY;
-        const arcY = goBelow
+        const edgeY = goBelow
           ? Math.max(y1, y2, ...between.map((n) => n.y + n.h)) + 34
           : Math.min(y1, y2, ...between.map((n) => n.y)) - 34;
+        const arcY = (edgeY - 0.125 * (y1 + y2)) / 0.75;
         d = `M ${x1} ${y1} C ${x1 + (forward ? 28 : -28)} ${arcY}, ${x2 - (forward ? 28 : -28)} ${arcY}, ${x2} ${y2}`;
         lx = (x1 + x2) / 2;
-        ly = 0.125 * (y1 + y2) + 0.75 * arcY;
-        if (arcY + 26 > totalH) totalH = arcY + 26;
-        if (arcY - 26 < -extraTop) extraTop = 26 - arcY;
+        ly = edgeY;
+        if (edgeY + 26 > totalH) totalH = edgeY + 26;
+        if (edgeY - 26 < -extraTop) extraTop = 26 - edgeY;
       } else {
         const dx = Math.max(36, Math.abs(x2 - x1) * 0.45) * (forward ? 1 : -1);
         d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
@@ -318,11 +320,13 @@ function drawFlowchart(data, pal, transparent = false) {
         const minL = Math.min(a.layer, b.layer);
         const maxL = Math.max(a.layer, b.layer);
         const between = [...sized.values()].filter((n) => n.layer > minL && n.layer < maxL);
-        const arcX = Math.max(x1, x2, ...between.map((n) => n.x + n.w)) + 44;
+        const edgeX = Math.max(x1, x2, ...between.map((n) => n.x + n.w)) + 44;
+        const arcX = (edgeX - 0.125 * (x1 + x2)) / 0.75;
         d = `M ${x1} ${y1} C ${arcX} ${y1 + (forward ? 24 : -24)}, ${arcX} ${y2 - (forward ? 24 : -24)}, ${x2} ${y2}`;
-        lx = 0.125 * (x1 + x2) + 0.75 * arcX;
+        lx = edgeX;
         ly = (y1 + y2) / 2;
-        if (arcX + 44 > outW) outW = arcX + 44;
+        const labelPad = e.label ? (e.label.length * 6.8 + 16) / 2 + 12 : 44;
+        if (Math.max(edgeX + 24, lx + labelPad) > outW) outW = Math.max(edgeX + 24, lx + labelPad);
       } else {
         const dy = Math.max(30, Math.abs(y2 - y1) * 0.45) * (forward ? 1 : -1);
         d = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;

@@ -76,6 +76,54 @@ test("ER diagram preserves cardinality labels and curves skip-layer edges outsid
     const refY = Number(labelRects[0].getAttribute("y"));
     const orderY = Number(orderText.getAttribute("y"));
     assert.ok(Math.abs(refY - orderY) >= 40, `expected referenced_by label (${refY}) clear of ORDER (${orderY})`);
+    // Check horizontal clearance on adjacent cardinality label ("contains (1:1..*)")
+    const containsText = collectTags(res.svg, "text").find((t) => t.textContent.includes("contains"));
+    assert.ok(containsText, "expected contains label");
+    const containsRect = collectTags(res.svg, "rect").find((r) => Math.abs(Number(r.getAttribute("x")) + Number(r.getAttribute("width")) / 2 - Number(containsText.getAttribute("x"))) < 1);
+    assert.ok(containsRect, "expected label backing rect for contains");
+    const labelLeft = Number(containsRect.getAttribute("x"));
+    const labelRight = labelLeft + Number(containsRect.getAttribute("width"));
+    const nodeRects = collectTags(res.svg, "rect").filter((r) => Number(r.getAttribute("rx")) === 6 || (Number(r.getAttribute("height")) >= 30 && Number(r.getAttribute("x")) > 0));
+    const overlapping = nodeRects.filter((r) => {
+      const nx = Number(r.getAttribute("x"));
+      const nw = Number(r.getAttribute("width"));
+      return nx < labelRight && nx + nw > labelLeft && Number(r.getAttribute("height")) >= 30;
+    });
+    assert.equal(overlapping.length, 0, `expected contains label [${labelLeft}, ${labelRight}] clear of entity boxes`);
+  }));
+
+test("TD flowchart skip-layer Bezier midpoint clears rightmost box in multi-node middle layer", () =>
+  withFakeSvgDoc(async () => {
+    // @ts-expect-error browser ES module has no .d.ts declaration file
+    const mod = await import("../../src/ui/public/js/mermaid-render.js") as {
+      renderMermaidSvg: (code: string, opts?: Record<string, unknown>) => { svg?: FakeSvg; error?: string };
+    };
+    const code = [
+      "flowchart TD",
+      "  A --> B",
+      "  A --> C",
+      "  A --> D",
+      "  A --> E",
+      "  B --> F",
+      "  C --> F",
+      "  D --> F",
+      "  E --> F",
+      "  A --> F",
+    ].join("\n");
+    const res = mod.renderMermaidSvg(code);
+    assert.equal(res.error, undefined);
+    assert.ok(res.svg instanceof FakeSvg);
+    const skipPath = collectTags(res.svg, "path").find((p) => {
+      const m = /^M\s+([\d.-]+)\s+([\d.-]+)\s+C\s+([\d.-]+)\s+[\d.-]+,\s+([\d.-]+)\s+[\d.-]+,\s+([\d.-]+)\s+([\d.-]+)$/.exec(p.getAttribute("d") ?? "");
+      return m && Math.abs(Number(m[6]) - Number(m[2])) > 160;
+    });
+    assert.ok(skipPath, "expected skip-layer cubic Bezier path");
+    const m = /^M\s+([\d.-]+)\s+[\d.-]+\s+C\s+([\d.-]+)\s+[\d.-]+,\s+([\d.-]+)\s+[\d.-]+,\s+([\d.-]+)\s+[\d.-]+$/.exec(skipPath.getAttribute("d") ?? "")!;
+    const midX = 0.125 * Number(m[1]) + 0.375 * Number(m[2]) + 0.375 * Number(m[3]) + 0.125 * Number(m[4]);
+    const midLayerMaxRight = Math.max(...collectTags(res.svg, "rect")
+      .filter((r) => Number(r.getAttribute("x")) > 0 && Number(r.getAttribute("height")) >= 30 && Number(r.getAttribute("height")) < 120)
+      .map((r) => Number(r.getAttribute("x")) + Number(r.getAttribute("width"))));
+    assert.ok(midX > midLayerMaxRight + 10, `expected skip midpoint x=${midX} right of middle layer max=${midLayerMaxRight}`);
   }));
 
 test("Mindmap preserves plain labels with spaces before parentheses", () =>

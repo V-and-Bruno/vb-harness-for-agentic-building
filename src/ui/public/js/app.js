@@ -106,6 +106,7 @@ async function openTaskmaster() {
   document.body.classList.remove("at-home");
   $("composer").hidden = true;
   app.chat = null;
+  if (location.hash.startsWith("#chat=")) history.replaceState(null, "", location.pathname + location.search);
   drawTop();
   await Promise.all([drawTaskmaster(), drawChats()]);
 }
@@ -247,8 +248,9 @@ const failed = (e) => dialog("That did not work", el("p", { text: e.message }));
 
 async function shorten() {
   if (!app.chat || streamOf(app.chat)) return;
-  if ((app.chat.messages?.length ?? 0) < 2) {
-    failed({ message: "There are not enough messages to shorten yet." });
+  const turns = (app.chat.messages ?? []).slice(app.chat.summary?.through ?? 0).filter((m) => m.role === "user" || m.role === "assistant");
+  if (turns.length === 0) {
+    failed({ message: "There are no new messages to shorten yet." });
     return;
   }
   $("context").textContent = "Shortening…";
@@ -264,10 +266,11 @@ async function shorten() {
 
 async function empty() {
   if (!app.chat) return;
+  const id = app.chat.id;
   if (!await confirmed("Empty this chat?", "All its messages are deleted. This cannot be undone.", "Empty", true)) return;
   try {
-    await post(`/api/chats/${app.chat.id}/clear`);
-    await openChat(app.chat.id);
+    await post(`/api/chats/${id}/clear`);
+    await openChat(id);
   } catch (e) {
     failed(e);
   }
@@ -291,9 +294,10 @@ async function toggleArchive() {
 
 async function remove() {
   if (!app.chat) return;
+  const id = app.chat.id;
   if (!await confirmed("Delete this chat?", "Its messages are deleted. Code that a build made stays on its branch. This cannot be undone.", "Delete", true)) return;
   try {
-    await post(`/api/chats/${app.chat.id}/delete`);
+    await post(`/api/chats/${id}/delete`);
     await openHome();
   } catch (e) {
     failed(e);

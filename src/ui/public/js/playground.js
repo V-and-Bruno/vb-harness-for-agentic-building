@@ -244,7 +244,7 @@ export async function renderPlayground(opts = {}) {
   }
 
   const chatId = opts.chatId || app.chat?.id || "scratch";
-  const draftKey = `${chatId}::${opts.runId ?? ""}`;
+  const draftKey = `${chatId}::${opts.runId ?? ""}::${opts.project ?? ""}`;
   const saved = { current: [], others: [] };
   try {
     const list = await get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`);
@@ -282,7 +282,7 @@ export async function renderPlayground(opts = {}) {
 
   const savedDraft = !opts.canvas ? designDrafts.get(draftKey) : null;
   if (savedDraft) {
-    pg.state = savedDraft.state;
+    pg.state = { ...pg.state, ...savedDraft.state, previewUrl: pg.state.previewUrl };
     pg.baseTokens = { ...savedDraft.baseTokens };
     pg.mood = savedDraft.mood;
     pg.accent = savedDraft.accent;
@@ -427,7 +427,7 @@ export async function renderPlayground(opts = {}) {
     pg.showGallery = false;
   };
 
-  if (!opts.canvas && !opts.runId && saved.current.length > 0) applySavedToPg(saved.current[0], true);
+  if (!savedDraft && !opts.canvas && !opts.runId && saved.current.length > 0) applySavedToPg(saved.current[0], true);
 
   let toastTimer = 0;
   let saving = Promise.resolve();
@@ -476,6 +476,7 @@ export async function renderPlayground(opts = {}) {
         const d = res?.design;
         if (epoch === designEpoch && d && typeof d === "object" && typeof d.id === "string" && d.id) {
           pg.designId = d.id;
+          saveDraft();
           const prev = saved.current.find((x) => x.id === d.id);
           const chatTitle = prev?.chatTitle ?? (chatId === "scratch" ? "Scratchpad" : app.chat?.title ?? "This chat");
           const entry = { ...d, chatTitle };
@@ -596,10 +597,11 @@ export async function renderPlayground(opts = {}) {
         pg.useLive = false;
         pg.applied = false;
         promptInput.value = "";
+        saveDraft();
         drawControls();
         drawCorner();
         drawPreview();
-        showToast("Updated the preview — click Apply to save it");
+        showToast("Updated the preview: click Apply to save it");
         return;
       }
     }
@@ -724,6 +726,7 @@ export async function renderPlayground(opts = {}) {
         pg.savedMood = pg.mood;
         pg.savedAccent = pg.accent;
         pg.applied = true;
+        saveDraft();
         drawControls();
         announce("Design applied.");
         showToast("Applied to your build");
@@ -799,6 +802,7 @@ export async function renderPlayground(opts = {}) {
       pg.mood = moodFromState(pg.state);
       pg.accent = accentFromState(pg.state);
       pg.accent2 = COLOURS.find((c) => c.hex === pg.accent)?.hex2 ?? null;
+      saveDraft();
       drawControls();
       drawPreview();
     }, { quiet: true, title: "Restore default moods and colours" }) : null;
@@ -924,6 +928,7 @@ export async function renderPlayground(opts = {}) {
     const nextDev = pg.device === "phone" ? "computer" : "phone";
     const devBtn = button(nextDev === "phone" ? "Phone" : "Computer", () => {
       pg.device = nextDev;
+      saveDraft();
       drawPreview();
       drawCorner();
     }, { icon: nextDev, quiet: true, title: `See it on a ${nextDev}` });
@@ -932,6 +937,7 @@ export async function renderPlayground(opts = {}) {
     const liveBtn = pg.state.previewUrl
       ? button(pg.useLive ? "Sketch" : "Live site", () => {
         pg.useLive = !pg.useLive;
+        saveDraft();
         drawPreview();
         drawCorner();
       }, { icon: "eye", quiet: true })

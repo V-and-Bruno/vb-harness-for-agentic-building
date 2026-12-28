@@ -215,9 +215,11 @@ function skillsPanel(c, save) {
     const urlIn = el("input", { class: "input grow", placeholder: "owner/repo or https://github.com/owner/repo/blob/main/SKILL.md", spellcheck: "false", "aria-label": "GitHub skill URL or owner/repo" });
     const status = el("div");
     let fetchSeq = 0;
+    let fetching = false;
     const fetchBtn = button("Fetch", () => submit(), { primary: true });
     const fetchOne = async (targetUrl) => {
       const seq = ++fetchSeq;
+      fetching = true;
       fetchBtn.disabled = true;
       urlIn.disabled = true;
       status.replaceChildren(working("Fetching from GitHub…"));
@@ -236,19 +238,20 @@ function skillsPanel(c, save) {
         if (seq === fetchSeq && status.isConnected) status.replaceChildren(problem(e.message));
       } finally {
         if (seq === fetchSeq) {
+          fetching = false;
           fetchBtn.disabled = false;
           urlIn.disabled = false;
         }
       }
     };
     const submit = () => {
-      if (fetchBtn.disabled) return;
+      if (fetching) return;
       const value = urlIn.value.trim();
       if (!value) {
         status.replaceChildren(problem("Paste a GitHub link or owner/repo first."));
         return;
       }
-      void fetchOne(value);
+      return fetchOne(value);
     };
     urlIn.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") {
@@ -318,7 +321,7 @@ function skillsPanel(c, save) {
     }
   });
   dropZone.addEventListener("dragleave", (ev) => {
-    if (!dropZone.contains(ev.relatedTarget)) dropZone.classList.remove("over");
+    if (!(ev.relatedTarget instanceof Node) || !dropZone.contains(ev.relatedTarget)) dropZone.classList.remove("over");
   });
   dropZone.addEventListener("drop", (ev) => {
     dropZone.classList.remove("over");
@@ -411,12 +414,14 @@ function addServer(save) {
   const note = el("div");
   let kind = "url";
   const pick = el("div");
-  const draw = () => {
+  const draw = (refocus = false) => {
     where.placeholder = kind === "url" ? "https://example.com/mcp" : "npx -y some-mcp-server";
-    pick.replaceChildren(choices("Kind", [["url", "An address", "Works with every model."], ["argv", "A program", "Works with assistants that support it."]], kind, (k) => {
+    const group = choices("Kind", [["url", "An address", "Works with every model."], ["argv", "A program", "Works with assistants that support it."]], kind, (k) => {
       kind = k;
-      draw();
-    }));
+      draw(true);
+    });
+    pick.replaceChildren(group);
+    if (refocus) group.querySelector('[role="radio"][aria-checked="true"]')?.focus();
   };
   draw();
   return el("details", { class: "item" }, el("summary", {}, icon("right"), "Add a tool server"), pick, el("div", { class: "row" }, name, where), el("div", { class: "row" }, key, button("Add", async () => {

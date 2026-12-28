@@ -389,7 +389,7 @@ export function pickModel(anchor = $("model")) {
         ev.preventDefault();
         const nextIdx = (ti + (ev.key === "ArrowRight" ? 1 : -1) + tabBtns.length) % tabBtns.length;
         tabId = groups[nextIdx].id;
-        render(tabId);
+        render(tabId, true);
         place();
         return;
       }
@@ -414,7 +414,7 @@ export function pickModel(anchor = $("model")) {
     }
   };
 
-  const render = (focusTabId = null) => {
+  const render = (focusTabId = null, focusVisible = false, focusSelector = null) => {
     const group = groups.find((g) => g.id === tabId) ?? groups[0];
     const activeGroup = groupOf(activeModel);
     const levels = activeModel?.thinkingLevels ?? [];
@@ -433,7 +433,7 @@ export function pickModel(anchor = $("model")) {
             "data-tab": g.id,
             "aria-checked": String(g.id === group.id),
             title: near ? `${five}% of the 5-hour limit is used` : "",
-            onclick: () => { tabId = g.id; render(g.id); place(); },
+            onclick: () => { tabId = g.id; render(g.id, false); place(); },
           },
             g.name,
             near && el("i", { class: "mp-low", "aria-hidden": "true" }),
@@ -453,10 +453,10 @@ export function pickModel(anchor = $("model")) {
         onclick: async () => {
           activeModel = m;
           hoverLevel = null;
-          render();
+          render(null, false, '.mp-row[aria-checked="true"]');
           await handOver(m);
           activeModel = model() ?? m;
-          render();
+          render(null, false, '.mp-row[aria-checked="true"]');
         },
       },
         el("span", { class: "path mp-nm", text: rowLabel(m, group) }),
@@ -506,7 +506,7 @@ export function pickModel(anchor = $("model")) {
           hoverLevel = null;
           await handOver(activeModel, lv);
           activeModel = model() ?? activeModel;
-          render();
+          render(null, false, `.mp-cells button[data-lv="${CSS.escape(lv)}"]`);
         },
       }, el("i", { "aria-hidden": "true" }), el("span", { text: THINKING_LABEL[lv] }));
       cellsWrap.append(cell);
@@ -524,7 +524,8 @@ export function pickModel(anchor = $("model")) {
     );
 
     box.replaceChildren(head, el("div", { class: "mp-body" }, rows, under), foot, ...(links ? [links] : []));
-    if (focusTabId) box.querySelector(`.mp-tab[data-tab="${CSS.escape(focusTabId)}"]`)?.focus({ focusVisible: true });
+    if (focusTabId) box.querySelector(`.mp-tab[data-tab="${CSS.escape(focusTabId)}"]`)?.focus({ focusVisible });
+    else if (focusSelector) box.querySelector(focusSelector)?.focus({ focusVisible: false });
   };
 
   render();
@@ -552,7 +553,7 @@ export async function send() {
       input().value = "";
       remember(draftKey(), "");
       const openMenu = document.querySelector(".menu");
-      if (openMenu && openMenu.anchor === $("add")) {
+      if (openMenu && openMenu.dataset.mcp === "1") {
         openMenu.querySelector("button:not(:disabled)")?.focus({ focusVisible: true });
       } else {
         pickMcp($("add"), { focus: true });
@@ -678,6 +679,7 @@ function pickMcp(anchor = $("add"), { focus = true } = {}) {
         : [{ label: "No tool servers configured", detail: "Add them on the computer running VB Harness", icon: "plug", action: () => {} }]),
     ];
   menu(anchor, items, { focus });
+  document.querySelector(".menu")?.setAttribute("data-mcp", "1");
 }
 
 function pickSkill() {
