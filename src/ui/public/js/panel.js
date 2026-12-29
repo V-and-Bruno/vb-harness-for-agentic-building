@@ -195,16 +195,14 @@ function drawVerdict(node, here) {
 }
 
 // Bring the checked branch into the user's project with one click, keeping the terminal command tucked away as a fallback.
-function keep(card, branch, onKept) {
+export function keep(card, branch, onKept) {
   const command = `git merge ${branch}`;
-  const status = el("div");
+  const status = el("div", {}, el("p", { text: `Put these changes into ${card.project}? Nothing goes online.` }));
   const manual = el("details", { class: "note" },
     el("summary", { text: "Or run it in a terminal" }),
     el("div", { class: "row command" }, el("code", { class: "grow", text: command }), copyButton(command)),
   );
   const body = el("div", { class: "stack" },
-    el("p", { text: `Add these checked changes to ${card.project}? Nothing is uploaded or pushed.` }),
-    el("p", { class: "note", text: "Don't want them? Just click Cancel — your project is still untouched." }),
     status,
     manual,
   );
@@ -216,6 +214,7 @@ function keep(card, branch, onKept) {
       card.run = { ...card.run, kept: true };
       announce(`Changes kept in ${card.project}.`);
       status.replaceChildren(el("p", { class: "good", text: r.alreadyKept ? `${card.project} already has these changes.` : `Saved to ${card.project}.` }));
+      manual.remove();
       box.actions.replaceChildren(button("Done", () => box.close(), { primary: true }));
       onKept?.();
     } catch (e) {

@@ -128,13 +128,13 @@ test("I4: publish only runs vbs deploy --json locally, never from LAN or a model
 });
 
 test("I4: assistants are started with fixed arguments that only let them read", () => {
-  const raw = JSON.parse(read("assistants.json")) as Record<string, { install?: string; ask?: Record<string, string[]>; thinking?: { argv?: string[] }; listModels?: { argv?: string[] }; limits?: { argv: string[] }; status?: { argv: string[] } }>;
+  const raw = JSON.parse(read("assistants.json")) as Record<string, { install?: string; ask?: Record<string, string[]>; thinking?: { argv?: string[]; or?: string }; listModels?: { argv?: string[]; or?: string[] }; limits?: { argv: string[] }; status?: { argv: string[] } }>;
   const tools = Object.entries(raw).filter(([id]) => !id.startsWith("_"));
   assert.notEqual(tools.length, 0);
   const pkg = /^(?:@[a-z0-9][\w.-]{0,100}\/)?[a-z0-9][\w.-]{0,100}$/;
   for (const [id, tool] of tools) {
     if (tool.install !== undefined) assert.match(tool.install, pkg, `${id}.install`);
-    const all = [...Object.values(tool.ask ?? {}), tool.thinking?.argv ?? [], tool.listModels?.argv ?? [], tool.limits?.argv ?? [], tool.status?.argv ?? []].flat().map((arg: unknown) => (typeof arg === "string" ? arg : JSON.stringify(arg)));
+    const all = [...Object.values(tool.ask ?? {}), tool.thinking?.argv ?? [], [tool.thinking?.or ?? ""], tool.listModels?.argv ?? [], tool.listModels?.or ?? [], tool.limits?.argv ?? [], tool.status?.argv ?? []].flat().map((arg: unknown) => (typeof arg === "string" ? arg : JSON.stringify(arg)));
     for (const arg of all) assert.doesNotMatch(arg, /yolo|bypass|danger|full-auto|auto_edit|acceptEdits|workspace-write|\b(?:Bash|Edit|Write)\b/i, `${id}: ${arg}`);
   }
   assert.doesNotMatch(read("src/providers/assistants.ts"), /exec\.start\(/, "none is left running");
@@ -250,6 +250,22 @@ test("I10: setup fixes install without scripts", () => {
   const lines = read("src/project-setup.ts").split("\n").filter((l) => /\["(?:npm|pnpm|yarn|bun)", "(?:install|ci|add)"/.test(l));
   assert.notEqual(lines.length, 0);
   for (const l of lines) assert.ok(l.includes("--ignore-scripts"), l.trim());
+});
+
+// --- I16: Agent reaches only folders the user opened, and changes them only with a list the user approved ---
+
+test("I16: one file changes the user's folders, and it knows no model", () => {
+  const WRITES = /\b(?:writeFile|appendFile|rename|unlink|rm|rmdir|mkdir|copyFile|cp|link|symlink|truncate|chmod|utimes|createWriteStream|open)(?:Sync)?\(/;
+  const agent = ["src/ui/folders.ts", "src/ui/folder-bench.ts", "src/ui/changes.ts"];
+  for (const f of agent) assert.doesNotMatch(read(f).replace(/\/\/.*$/gm, ""), new RegExp(`fs\\.(?:promises\\.)?${WRITES.source}|writeAtomic|writeJson`), f);
+  const carrier = read("src/ui/carrier.ts");
+  assert.match(carrier, new RegExp(`fs\\.(?:promises\\.)?${WRITES.source}`), "the scan finds writes");
+  const imports = [...carrier.matchAll(/from "(\.[^"]+)"/g)].map((m) => m[1]!);
+  assert.deepEqual(imports.sort(), ["../errors.ts", "../fsx.ts", "../parse.ts", "./changes.ts", "./folders.ts"]);
+  // Carried out from the page alone, on this computer: a reply can only keep a list.
+  assert.doesNotMatch(read("src/ui/conversation.ts") + read("src/ui/folder-bench.ts"), /\.(?:carryOut|undo|forget)\(/);
+  const route = read("src/ui/app.ts").split("\n").findIndex((l) => l.includes("(do|undo|drop|forget)$/"));
+  assert.match(read("src/ui/app.ts").split("\n").slice(route, route + 2).join("\n"), /r\.remote\) return errorReply\(403/);
 });
 
 // --- I13: nothing personal or secret in committed files ---

@@ -165,7 +165,7 @@
     "contextTokens": 128000,
     "ownCommands": true,
     "models": [{ "id": "default", "label": "The tool's own choice" }],
-    "listModels": { "argv": ["models", "--verbose"], "images": "capabilities.input.image" },
+    "listModels": { "argv": ["models", "--verbose"], "or": ["models"], "images": "capabilities.input.image" },
     "ask": {
       "argv": ["run", "--format", "json", "--agent", "vb-reader"],
       "model": ["--model", "{model}"],
@@ -177,7 +177,8 @@
     "thinking": {
       "levels": ["low", "medium", "high", "max"],
       "default": "medium",
-      "argv": ["--variant", "{thinking}"]
+      "argv": ["--variant", "{thinking}"],
+      "or": "{model}#{thinking}"
     },
     "events": [
       { "is": { "type": "text" }, "text": "part.text", "block": true },

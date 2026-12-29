@@ -49,6 +49,7 @@ export function button(label, action, { icon: name, primary, quiet, keep, ...att
   const b = el("button", { type: "button", class: `btn${primary ? " primary" : ""}${quiet ? " quiet" : ""}${keep ? " keep-btn" : ""}`, ...attrs }, name && icon(name), before, label);
   b.addEventListener("click", async () => {
     b.disabled = true;
+    b.ariaBusy = "true";
     failAt(b);
     try {
       await action(b);
@@ -56,6 +57,7 @@ export function button(label, action, { icon: name, primary, quiet, keep, ...att
       failAt(b, e.message);
     } finally {
       b.disabled = false;
+      b.ariaBusy = null;
     }
   });
   return b;

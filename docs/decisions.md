@@ -1493,3 +1493,30 @@ Asked for by the owner on 2026-12-30, with a fixed version of Starlight.
 - **VB Harness's own book is on the shelf from the start** (`documentation/book`), so nobody begins with an empty page. It is copied into the user's home and is
   theirs: a newer version replaces it only while it is untouched, and a deleted one stays away. It is read in the app without the download.
 - **A book being written, read or edited has the frame of the finished site,** so nothing jumps when the site takes its place.
+
+## Agent changes files, after a yes (1.8.0)
+
+The second of the three steps the owner approved on 2026-12-30.
+
+- **I16 now covers changes, and I2 has its one exception:** the harness carries a list into a folder the user opened in that chat, after the user approved that very
+  list. The model only puts wishes on it (`src/ui/changes.ts`). One file writes (`src/ui/carrier.ts`); it has no connection to a model, and a guardrail test holds that.
+- **Balanced asks more than the design said:** a folder is always opened for reading, and the list is the yes to changes. So there is no setting to forget.
+- **Checked twice,** when the list is made and right before each step: inside the open folder and not through a link, the same file as before, a free name (capitals do
+  not count), the same ending, no code project (I11), no secrets, no cell that starts something, valid JSON. Numbers that are in no source are named.
+- **Nothing is lost.** What is replaced or binned is kept first. New text is whole on the disk before it takes its place. After a crash each step is judged by what is
+  on the disk, not by a log; the tests stop the program before every single act, on one disk and across two, and then finish or undo.
+- **Kept until the user deletes it,** not for 30 days: a file that goes away by itself would be a permanent deletion nobody agreed to. A chat with such files cannot be
+  deleted before that is decided.
+- **Not built yet:** the second look by another model in Careful, and Quick.
+
+## Tried as a new user (1.8.0)
+
+The owner asked for a run through the app from an empty start, with a free online model, before 1.8.0 went out. What that changed:
+
+- **OpenCode 2 takes other options than 1:** its list of models was empty and the thinking level was dropped without a word. `assistants.json` now says both ways
+  (`or`), and the harness goes on to the next one when the tool refuses. The read-only settings hold in both versions.
+- **One question, one thing to do.** The folder question names the window that opened, and asks for a path only where there is no such window. A finished build has
+  **Preview** and **Keep it** first; the code comes after that. Documentation is offered once the result is kept.
+- **A chosen model stays chosen,** also after a restart.
+- **A sum that is written out and right is not marked for checking.** Every other number that is in no file still is.
+- **The starter page** drew round and square choices as wide as the page. Every model had to work around it.

@@ -18,7 +18,7 @@ import { share, stamp } from "./stamp.js";
 const STAGES = {
   intake: "Copying your project and running its checks", map: "Reading the project", plan: "Planning the work", "plan.check": "Checking the plan", "task.gather": "Reading files",
   "task.implement": "Writing code", "task.apply": "Writing code", "task.gates": "Running your checks", "task.fix": "Fixing what the checks found", "task.commit": "Saving",
-  integration: "Running all checks together", final_review: "Reviewing everything", report: "Writing the summary",
+  integration: "Running all checks together", final_review: "Looking for mistakes", "review.discover": "Looking for mistakes", "review.reconcile": "Looking for mistakes", "review.verify": "Checking what it found", report: "Writing the summary",
 };
 const OVER = ["done", "failed", "stopped", "plan_rejected"];
 const TOOL = /^(read_file|list_dir|search|find_symbol|edit_file|write_file|append_file|view_diff|run_gate|run_command|ask_user|ask_model|finish|figma_\w+|scoot_\w+)\b|^note from the user|^agent question/;
@@ -26,7 +26,7 @@ const TOOL = /^(read_file|list_dir|search|find_symbol|edit_file|write_file|appen
 export const DEMO = "demo (scripted model)";
 const cards = new Map();
 
-const stageWords = (stage) => stage?.startsWith("review.") ? "Reviewing" : STAGES[stage] ?? "Starting";
+const stageWords = (stage) => STAGES[stage] ?? (stage?.startsWith("review.") ? "Looking for mistakes" : "Starting");
 const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 function time(ms) {
@@ -355,9 +355,11 @@ function next(card, { running, done, all }) {
     follow(card);
     draw(card);
   }, { icon: "play", primary: run.status === "stopped" });
-  const see = done > 0 && button(REMOTE ? "Read the summary" : "Review changes", () => go("panel", card, REMOTE ? "summary" : "changes"), { primary: run.status === "done" });
-  const show = run.canPreview && !REMOTE && done > 0 && button("Preview", () => preview({ run: card.runId }), { icon: "play" });
-  const book = !REMOTE && !card.demo && done > 0 && run.status === "done" && button("Write its documentation", () => go("docs", { project: card.project, blank: true, chat: app.chat?.id ?? null }), { icon: "book" });
+  const see = done > 0 && button(REMOTE ? "Read the summary" : "Review changes", () => go("panel", card, REMOTE ? "summary" : "changes"), { primary: run.status === "done" && !(run.canPreview && !REMOTE) });
+  const show = run.canPreview && !REMOTE && done > 0 && button("Preview", () => preview({ run: card.runId }), { icon: "play", primary: run.status === "done" });
+  const isKept = run.kept === true;
+  const keepIt = run.status === "done" && !REMOTE && !card.demo && !isKept && done > 0 && run.branch && button("Keep it", () => go("keep", card, run.branch, () => draw(card)), { icon: "check" });
+  const book = !REMOTE && !card.demo && isKept && run.status === "done" && button("Write its documentation", () => go("docs", { project: card.project, blank: true, chat: app.chat?.id ?? null }), { icon: "book" });
   const putOnline = run.isScoot && !REMOTE && !card.demo && done > 0 && run.status === "done" && button(
     run.kept ? (run.online ? "Update the live site" : "Put it online") : "Keep and put online",
     () => publishSite({ project: card.project, runId: card.runId, branch: run.branch, kept: run.kept === true, online: run.online ?? null }),
@@ -368,7 +370,7 @@ function next(card, { running, done, all }) {
     return [el("p", { text: "The plan had no pieces to build, so nothing changed. Try describing what you want changed." }),
       row(card.demo ? null : button("Try again", () => again(card), { primary: true }), planWith(), report)];
   }
-  if (run.status === "done") return [el("p", { text: "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(see, show, putOnline, book, report)];
+  if (run.status === "done") return [el("p", { text: isKept ? "It is in your project now." : show ? "Try it. Keep it if you like it, or say below what to change." : "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(show, keepIt, see, putOnline, book, report)];
   if (run.status === "stopped") return [el("p", { text: "What was finished is saved. You can continue any time." }), row(resume(), see, show)];
   if (run.status === "plan_rejected") return [el("p", { text: "The model's plan did not pass the checks. A smaller or clearer request often helps." }), row(button("Try again", () => again(card), { primary: true }), planWith(), report)];
 

@@ -63,9 +63,11 @@ const limitCard = (l) => el("div", { class: "limit-card" }, el("strong", { text:
 
 function draw() {
   const box = $("limits");
-  box.hidden = limits.length === 0 || REMOTE;
+  // Two empty bars say nothing about a tool that never reports its limits.
+  const shown = limits.filter((l) => !l.never || l.windows.length > 0);
+  box.hidden = shown.length === 0 || REMOTE;
   box.replaceChildren(...(box.hidden ? [] : [el("div", { class: "limit-head", "aria-hidden": "true" }, el("span"), el("span", { text: "5h" }), el("span", { text: "7d" })),
-    ...limits.map((l) => {
+    ...shown.map((l) => {
       const [five, seven] = windowsOf(l);
       return tipWith(el("button", { type: "button", class: "limit-row", onclick: () => go("settings", "assistants") },
         el("span", { class: "path", text: l.label }), [five, seven].map((w) => slant(w.used, { tone: toneOf(w.used), label: `${l.label}, ${nameOf(w.minutes)}` }))), () => limitCard(l));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import type { Care } from "./changes.ts";
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { ConfigError, ParseError } from "../errors.ts";
@@ -48,6 +49,8 @@ export interface Message {
   read?: ReadStep[];
   /** Agent: numbers and quotes of the answer that are not in the files it was shown */
   unfound?: string[];
+  /** Agent: the list of changes it would like to make */
+  changes?: string;
   helpers?: HelperAnswer[];
   /** what the reply cost, only when the server counted it */
   usage?: TokenUse;
@@ -80,7 +83,7 @@ export interface Chat {
   /** hidden from the main sidebar list, shown under Archived */
   archived?: boolean;
   /** Agent: the folders the user opened in this chat, and the models that are not on this computer they agreed to send files to */
-  agent?: { folders: string[]; agreed: string[] };
+  agent?: { folders: string[]; agreed: string[]; care?: Care };
   /** the name of this chat's own list on the Taskmaster page */
   tasks?: string;
 }
