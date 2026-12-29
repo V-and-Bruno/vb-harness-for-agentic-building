@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Copyright 2026 V and Bruno LLC */
+
+/* The blocks a page can use, in any look. */
+.sl-markdown-content :is(h1, h2, h3, h4), h1, .site-title { font-family: var(--vb-headings); }
+.sl-markdown-content :is(h2, h3) { letter-spacing: -0.012em; }
+.sl-markdown-content :is(pre, .expressive-code .frame), .vb-picture img { border-radius: var(--vb-corner) !important; }
+.starlight-aside { border-radius: var(--vb-corner); }
+
+.vb-steps > ol { list-style: none; padding: 0; counter-reset: step; }
+.vb-steps > ol > li { position: relative; min-height: 2.6rem; padding: 0.15rem 0 1.1rem 3.1rem; margin: 0; counter-increment: step; }
+.vb-steps > ol > li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: calc(var(--vb-corner) + 4px); background: var(--sl-color-accent-low); color: var(--sl-color-accent-high); font: 700 0.95rem var(--vb-headings); }
+.vb-steps > ol > li:not(:last-child)::after { content: ""; position: absolute; left: calc(1rem - 1px); top: 2.3rem; bottom: 0; width: 2px; background: var(--sl-color-gray-5); }
+
+.vb-cards > ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 0.9rem; list-style: none; padding: 0; }
+/* Four cards stand two by two, not three and one. */
+@media (min-width: 40rem) { .vb-cards > ul:has(> li:nth-child(4):last-child) { grid-template-columns: 1fr 1fr; } }
+.vb-cards > ul > li { margin: 0; padding: 1rem 1.15rem; border: 1px solid var(--sl-color-gray-5); border-radius: var(--vb-corner); background: var(--sl-color-gray-6); transition: border-color 0.15s, translate 0.15s; }
+.vb-cards > ul > li:has(a):hover { border-color: var(--sl-color-accent-high); translate: 0 -2px; }
+.vb-cards > ul > li > strong:first-child, .vb-cards > ul > li > p:first-child > strong:first-child { display: block; margin-bottom: 0.25rem; font-family: var(--vb-headings); font-size: 1.06rem; }
+
+.vb-files { padding: 0.9rem 1.2rem; border: 1px solid var(--sl-color-gray-5); border-radius: var(--vb-corner); font-family: var(--sl-font-mono, ui-monospace, monospace); font-size: 0.86rem; }
+.vb-files ul { list-style: none; padding: 0; margin: 0; }
+.vb-files ul ul { margin-left: 0.55rem; padding-left: 1.1rem; border-left: 1px solid var(--sl-color-gray-5); }
+.vb-files li { margin: 0; padding: 0.12rem 0; }
+
+.vb-big { padding: 1.6rem 1.8rem; border-radius: calc(var(--vb-corner) * 1.4); background: linear-gradient(135deg, var(--sl-color-accent-low), transparent); font: 600 1.35rem/1.45 var(--vb-headings); }
+
+.vb-picture { display: block; margin-block: 1.5rem; }
+.vb-picture img { display: block; max-width: 100%; max-height: 30rem; height: auto; object-fit: contain; margin-inline: auto; }
+.vb-caption { display: block; margin-top: 0.55rem; text-align: center; color: var(--sl-color-gray-3); font-size: 0.86rem; }
+:root[data-theme="dark"] .vb-day, :root[data-theme="light"] .vb-night { display: none; }
+:root[data-theme="dark"] .vb-card { padding: 1rem; background: #fff; }
+@media (prefers-reduced-motion: reduce) { .vb-cards > ul > li { transition: none; } }
+
+/* The first page shows its pages without scrolling. */
+.hero { padding-block: clamp(1.5rem, 5vh, 4rem) clamp(1rem, 3vh, 2.5rem); }
+.hero > img, .hero > .hero-html { max-height: 14rem; object-fit: contain; }
+.hero-html img { max-height: 14rem; width: 100%; object-fit: contain; }

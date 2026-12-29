@@ -1,0 +1,10 @@
+{
+  "name": "vb-harness-documentation",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@astrojs/markdown-remark": "7.4.0",
+    "@astrojs/starlight": "0.43.4",
+    "astro": "7.5.4"
+  }
+}

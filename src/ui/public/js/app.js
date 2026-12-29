@@ -7,6 +7,7 @@ import { drawChat, drawHome, runDemo, streamOf } from "./chat.js";
 import { MOD, askDesign, buildFrom, chooseProject, loadAbilities, loadDraft, pickModel, project as selectedProject, setMode, sync, toggleMode, wireComposer } from "./composer.js";
 import { hasSavedDiagrams } from "./diagram.js";
 import { $, button, confirmed, dialog, el, icon, menu, remember, remembered } from "./dom.js";
+import { close as closeDocs, openDocs } from "./docs.js";
 import { loadLimits } from "./limits.js";
 import { closePanel, isDesignOpen, isDiagramOpen, isEdited, isOpen, openDesignPanel, openDiagramPanel, openTasksPanel, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
@@ -21,12 +22,16 @@ import { wireTips } from "./tip.js";
 const BUSY = ["starting", "planning", "running"];
 let settingsOpen = false;
 let padOpen = false;
+let docsOpen = false;
 
 /** Every change of view goes through here. @returns false when the user stays with an unsaved edit */
-async function leave({ settings = false, notepad = false } = {}) {
+async function leave({ settings = false, notepad = false, docs = false } = {}) {
   if (!await closePanel()) return false;
+  if (!docs) closeDocs();
+  docsOpen = docs;
   padOpen = notepad;
   $("open-taskmaster").toggleAttribute("aria-current", notepad);
+  $("open-docs").toggleAttribute("aria-current", docs);
   settingsOpen = settings;
   $("side-app").hidden = settings;
   $("side-settings").hidden = !settings;
@@ -112,6 +117,18 @@ async function openTaskmaster() {
   await Promise.all([drawTaskmaster(), drawChats()]);
 }
 
+/** The shelf of documentations; the chat the user came from has its own first. */
+async function openDocumentation(opts = {}) {
+  const chat = opts.chat ?? (docsOpen ? null : app.chat?.id ?? null);
+  if (!await leave({ docs: true })) return;
+  document.body.classList.remove("at-home");
+  $("composer").hidden = true;
+  app.chat = null;
+  if (location.hash.startsWith("#chat=")) history.replaceState(null, "", location.pathname + location.search);
+  drawTop();
+  await Promise.all([openDocs({ ...opts, chat }), drawChats()]);
+}
+
 const closeSettings = () => app.chat ? openChat(app.chat.id) : openHome();
 
 /** The title row: which chat this is, how full it is, and what its build changed. */
@@ -120,7 +137,7 @@ function drawTop() {
   const project = chat?.messages.findLast((m) => m.role === "build")?.project;
   $("crumb").hidden = !project;
   $("crumb").textContent = project === DEMO ? "Demo" : project ?? "";
-  $("title").textContent = settingsOpen ? "Settings" : padOpen ? "Taskmaster" : chat?.title ?? "";
+  $("title").textContent = settingsOpen ? "Settings" : padOpen ? "Taskmaster" : docsOpen ? "Documentation" : chat?.title ?? "";
   $("chat-menu").hidden = chat === null;
   document.title = chat ? `${chat.title} · VB Harness` : "VB Harness";
   drawPanelButton(chat);
@@ -152,7 +169,7 @@ function drawPanelButton(chat) {
   if (!$("open-panel").hidden) {
     $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
   }
-  const canCanvas = !REMOTE && app.state.configured && !settingsOpen && !padOpen;
+  const canCanvas = !REMOTE && app.state.configured && !settingsOpen && !padOpen && !docsOpen;
   const kind = canCanvas ? canvasKindFor(chat) : null;
   $("open-diagram").hidden = kind !== "diagram";
   if (kind === "diagram") {
@@ -370,7 +387,7 @@ function toggleSide() {
 }
 
 app.views = {
-  home: openHome, taskmaster: openTaskmaster, find: finder, chat: openChat, settings: openSettings, panel: openPanel,
+  home: openHome, taskmaster: openTaskmaster, docs: openDocumentation, refresh: () => loadState().then(drawChats), find: finder, chat: openChat, settings: openSettings, panel: openPanel,
   design: (opts = {}) => {
     const card = opts.card ?? (app.chat ? latest() : null);
     const activeProj = opts.project ?? selectedProject()?.name ?? card?.project ?? null;
@@ -410,6 +427,8 @@ wireTips();
 $("new-chat").addEventListener("click", openHome);
 $("find").addEventListener("click", finder);
 $("open-taskmaster").hidden = REMOTE;
+$("open-docs").hidden = REMOTE;
+$("open-docs").addEventListener("click", () => openDocumentation());
 $("open-taskmaster").addEventListener("click", openTaskmaster);
 $("open-settings").addEventListener("click", () => openSettings());
 $("level").addEventListener("click", () => openSettings("progress"));
@@ -476,10 +495,10 @@ try {
     void drawChats();
     drawTop();
     sync();
-    if (app.state.configured && app.chat === null && !settingsOpen && !padOpen) drawHome();
+    if (app.state.configured && app.chat === null && !settingsOpen && !padOpen && !docsOpen) drawHome();
   }, () => {});
   void loadProgress().then(() => {
-    if (app.state.configured && app.chat === null && !settingsOpen && !padOpen) drawHome();
+    if (app.state.configured && app.chat === null && !settingsOpen && !padOpen && !docsOpen) drawHome();
   }, () => {});
   void loadLimits();
   void loadTaskmaster();

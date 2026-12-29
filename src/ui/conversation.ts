@@ -29,6 +29,7 @@ import type { Chat, Chats, Message, ModelChoice, ReadStep } from "./chats.ts";
 import type { DesignStore } from "./design-store.ts";
 import type { EventSink } from "./http.ts";
 import { RequestFilter, writtenAs } from "./requests.ts";
+import type { Author } from "./documentation.ts";
 import { FileRequestFilter, FolderBench, type FileRequest, MAX_LOOKS, fileRequestAsWritten, notInSources, seesCode } from "./folder-bench.ts";
 import { type FolderPlace, OpenFolders } from "./folders.ts";
 import { type OwnCommand, SHELL, describeCommands } from "./safe-commands.ts";
@@ -146,6 +147,28 @@ export class Conversation {
   async abilities(choice: ModelChoice | null): Promise<{ images: boolean; tools: boolean; contextTokens: number | null }> {
     const caps = await this.#capabilities(choice);
     return { contextTokens: caps?.contextTokens ?? null, images: caps?.images === "native", tools: caps?.toolCalls === "native" || (caps !== null && toolOf(this.#choice(choice).profile.baseUrl) !== null) };
+  }
+
+  /** The chat's model as the author of a documentation: one answer at a time, with room for the project's files. */
+  async author(chat: Pick<Chat, "model" | "reminder">, signal: AbortSignal): Promise<Author> {
+    const { profile, model } = this.#choiceOf(chat);
+    const caps = await this.#o.probe.call({ ...profile, model });
+    const level = chat.model?.thinking ?? null;
+    let off: ThinkingControl | null = level === "off" && caps.thinkingControl !== "none" ? caps.thinkingControl : null;
+    const ask: Author["ask"] = async (messages, onText) => {
+      let text = "";
+      const { finish } = await this.#o.stream.call({ profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off,
+        ...(level !== null && off === null ? { thinking: { level, control: caps.thinkingControl } } : {}),
+        onPiece: (piece) => {
+          if (piece.kind !== "text") return;
+          text += piece.text;
+          onText?.(piece.text);
+        } });
+      if (finish !== "length" || text.trim() !== "" || off !== null || caps.thinkingControl === "none") return text;
+      off = caps.thinkingControl; // it thought until there was no room to write
+      return ask(messages, onText);
+    };
+    return { model: `${profile.name} · ${model}`, room: Math.min(90_000, Math.max(3000, Math.floor((caps.contextTokens - 2 * profile.maxOutputTokens) * CHARS_PER_TOKEN * 0.6))), ask };
   }
 
   /** @returns the very model that answers in a chat now: one that is chosen by itself is asked for its name */
@@ -683,7 +706,7 @@ export class Conversation {
   }
 
   // A reminder's chat holds the user's private page: it never goes to another model by itself.
-  #choiceOf(chat: Chat): { profile: Profile; model: string } {
+  #choiceOf(chat: Pick<Chat, "model" | "reminder">): { profile: Profile; model: string } {
     if (chat.reminder !== undefined && !this.#o.config.profiles.has(chat.model?.profile ?? "")) throw new ConfigError("this reminder's model is not set up any more");
     return this.#choice(chat.model);
   }

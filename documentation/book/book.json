@@ -1,0 +1,132 @@
+{
+  "id": "0b0000000001",
+  "promise": "Build with any AI model, even a small one on your own computer, and keep only what passes the checks.",
+  "look": "clear",
+  "accent": null,
+  "state": "done",
+  "why": null,
+  "pages": [
+    {
+      "name": "your-first-website",
+      "title": "Build your first website",
+      "about": "from nothing to a page in your browser, without code",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "chat-and-build",
+      "title": "Chat and build",
+      "about": "ask, plan, add files, and turn an idea into a build",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "keep-it-or-not",
+      "title": "Keep it, or not",
+      "about": "read every change, edit it, and decide",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "why-your-project-is-safe",
+      "title": "Why your project is safe",
+      "about": "know what the model may do, and what decides",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "choose-your-model",
+      "title": "Choose your model",
+      "about": "use a model on your computer, or a plan you already pay for",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "ask-about-your-files",
+      "title": "Ask about your files",
+      "about": "let Agent read a folder and answer from it",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "write-documentation-like-this",
+      "title": "Write documentation like this",
+      "about": "get a book like this one about your own project",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "taskmaster-and-reminders",
+      "title": "Taskmaster and reminders",
+      "about": "keep one list with your AI sessions, and be reminded",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "use-it-from-your-phone",
+      "title": "Use it from your phone",
+      "about": "build from the sofa while your computer works",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "keys-and-help",
+      "title": "Keys and help",
+      "about": "move faster, and find out what is wrong",
+      "files": [],
+      "state": "done",
+      "marks": []
+    }
+  ],
+  "pictures": {
+    "a-finished-build": {
+      "file": "a-finished-build.webp",
+      "alt": "A finished build: three pieces ticked off, and the button Review changes",
+      "width": 1100,
+      "height": 688
+    },
+    "every-changed-line": {
+      "file": "every-changed-line.webp",
+      "alt": "A chat with a finished build, and beside it every changed line",
+      "width": 1300,
+      "height": 813
+    },
+    "taskmaster": {
+      "file": "taskmaster.webp",
+      "alt": "Taskmaster with requests of two other sessions, each with Approve and Decline",
+      "width": 1100,
+      "height": 788
+    },
+    "the-app-on-a-phone": {
+      "file": "the-app-on-a-phone.webp",
+      "alt": "The app on a phone: a request and its finished build",
+      "width": 420,
+      "height": 862
+    },
+    "vb-harness-logo": {
+      "file": "vb-harness-logo.svg",
+      "alt": "The VBH logo",
+      "width": 272,
+      "height": 115
+    }
+  },
+  "logo": "vb-harness-logo",
+  "closing": "Say what you want to make. The rest is checked.",
+  "createdAt": "2026-12-30T00:00:00.000Z",
+  "updatedAt": "2026-12-30T00:00:00.000Z",
+  "chatId": "",
+  "project": null,
+  "audience": "both",
+  "free": false,
+  "model": "written by hand",
+  "title": "VB Harness"
+}

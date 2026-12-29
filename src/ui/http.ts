@@ -62,6 +62,8 @@ const MAX_BODY = 1024 * 1024;
 /** Messages can carry pictures and files. */
 const MAX_SEND_BODY = 3 * 1024 * 1024;
 /** Chats of an export file, some at a time. */
+/** A picture for a documentation comes as text, a third larger than it is. */
+const PICTURE_PATH = /^\/api\/docs\/[0-9a-f]{12}\/pictures$/;
 const MAX_IMPORT_BODY = 16 * 1024 * 1024;
 const IMPORT_PATH = "/api/import/chats";
 const SEND_PATH = /^\/api\/chats\/[\w-]+\/send$/;
@@ -80,7 +82,7 @@ export async function readRequest(req: http.IncomingMessage): Promise<Request> {
   if (req.headers["transfer-encoding"] !== undefined) throw new BadRequest(501, "transfer-encoding not supported");
   const [rawPath = "/", query = ""] = splitOnce(req.url ?? "/", "?");
   const path = decodePath(rawPath);
-  const limit = req.method === "POST" && SEND_PATH.test(path) ? MAX_SEND_BODY : req.method === "POST" && path === IMPORT_PATH ? MAX_IMPORT_BODY : MAX_BODY;
+  const limit = req.method === "POST" && SEND_PATH.test(path) ? MAX_SEND_BODY : req.method === "POST" && (path === IMPORT_PATH || PICTURE_PATH.test(path)) ? MAX_IMPORT_BODY : MAX_BODY;
   if (Number(req.headers["content-length"] ?? 0) > limit) throw new BadRequest(413, "body too large");
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);

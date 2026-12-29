@@ -15,6 +15,8 @@ unzip it and double-click **Start VB Harness**. It asks before it installs anyth
 - **Any model.** Small local models are what it is built for.
 - **[VBH Taskmaster](#taskmaster-a-notepad-you-and-your-ai-sessions-share).** One page for what needs doing, shared by you, your
   reminders and your AI sessions. It is on the start screen, next to your progress.
+- **[Documentation that writes itself](#documentation-a-book-about-your-project).** Your model writes a whole site about your project while you
+  watch, and you save it as a website or a PDF.
 
 [Documentation](https://vb-harness.vandbruno.net) · [How it works](#how-it-works) · [Who makes it](#we-make-unreliable-ai-reliable) · early
 development, so expect rough edges.
@@ -122,6 +124,7 @@ build would not start, each with what to do, without changing anything or asking
 - [Install](#install)
 - [Quick start: the app](#quick-start-the-app)
 - [Assistants: Claude, GPT, Gemini and OpenCode](#assistants-claude-gpt-gemini-and-opencode)
+- [Documentation: a book about your project](#documentation-a-book-about-your-project)
 - [Taskmaster: a notepad you and your AI sessions share](#taskmaster-a-notepad-you-and-your-ai-sessions-share)
 - [Skills, tool servers and long chats](#skills-tool-servers-and-long-chats)
 - [Points, levels and milestones](#points-levels-and-milestones)
@@ -391,8 +394,8 @@ button for the next step:
 
 ![A finished build: the pieces ticked off and the VBH stamp in the chat, and beside it every changed line](docs/media/app-changes.png)
 
-All of this happens in the build's separate copy. Your project has none of it until you add it: **Keep changes**
-shows the one command that does (`git merge harness/RUN_ID`), ready to copy. The harness never merges for you. If you
+All of this happens in the build's separate copy. Your project has none of it until you add it: **Keep changes** asks once more and
+adds the build to your project. The same as a command is there too (`git merge harness/RUN_ID`), if you prefer the terminal. If you
 don't want the result, there is nothing to undo.
 
 ![The Files tab: the files of a sample bakery site, with one page open in the editor](docs/media/app-editor.png)
@@ -451,6 +454,28 @@ Pictures you add to a chat go to every assistant whose model sees them: tested w
 and Gemini they follow the tools' source code and documentation, untested. OpenCode 1.1, 1.14, 1.19 and 2.4 were run with a stand-in model that asked for commands, writes and files outside the
 folder: all were refused. Older ones ignore the limits, so the harness does not use them. GPT and Gemini follow their makers' documentation and were tested with stand-ins only, so please
 [tell us](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/issues) if one does not answer.
+
+## Documentation: a book about your project
+
+Open **Documentation** from the sidebar, click **New documentation**, and the blank book opens. Say who it is for and choose **Write it**. The
+model finds a title and a look, plans the pages, and writes them while you watch. You can also start from a finished build, with
+**Write its documentation**, or from what was said in a chat.
+
+What you get is a real website, made with [Starlight](https://starlight.astro.build): pages, search, light and dark, and it works on phones.
+
+- **Eight looks.** The model picks one that suits the project. Click another, and the site changes.
+- **Your pictures and SVGs.** Choose **Edit** and drop a picture on a page, or on the logo's place. An SVG is cleaned of everything that could run.
+- **Change it.** Say what should be different on a page, or write by hand.
+- **Save as PDF** keeps the links: the contents and links between pages lead to the right place inside the file. It uses the Edge or Chrome that is
+  on your computer.
+- **Take the website with you.** **…**, then **Open the website's folder**: it is ready for any host.
+
+**Checked, not trusted.** Every page is compared with your project. Names of files and commands that are not in it go back to the model once. What still
+cannot be found is marked **to check** in the contents, so read those pages with care. The check does not see whether an explanation is right.
+
+The first time, about 235 MB of fixed versions are downloaded into VB Harness's own folder, after your click. That needs Node.js 22.23.4 or newer.
+Your project is only read, and each book belongs to one chat. VB Harness's own documentation is on the shelf from the start: it is your copy, so try
+the looks on it, or delete it. Paired phones do not have Documentation.
 
 ## Taskmaster: a notepad you and your AI sessions share
 

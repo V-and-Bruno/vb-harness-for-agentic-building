@@ -1470,3 +1470,26 @@ Asked for and approved by the owner on 2026-12-30, reading first; changing files
   in a file they read is stopped only by the model itself.
 - **Files leave the computer only after a yes** for this model and these folders. It is checked again when the reply starts.
 - **Numbers and quotes are compared with what was read.** What is not there is named, not blocked: a sum is right and still in no file.
+
+## Documentation, a book that a model writes (1.7.0)
+
+Asked for by the owner on 2026-12-30, with a fixed version of Starlight.
+
+- **One more place for processes (I4), approved by the owner:** `src/docs/tools.ts` installs the site's parts, builds sites and prints the PDF. Its commands are
+  fixed; no word of a model is ever part of one.
+- **The site's code is ours, its words are the model's.** `documentation/` holds the whole site with exact versions and a lock file, and is copied for each book.
+  A model writes Markdown only. `documentation/kit.mjs` works on the parsed page: HTML becomes text, links lead to known pages or the web, and pictures are named, not
+  addressed. Pages, titles and looks are written as data.
+- **An install counts only after it made a site.** npm can call a copy finished that was cut off. So it goes into a folder of its own, builds a page, and is
+  then moved into place. Install scripts are off. The model writes meanwhile, so nobody waits for the download.
+- **Eight looks of our own.** Starlight has no official themes, and the community ones are not ours to vouch for. They use its documented colours only, and a test
+  measures that every one can be read.
+- **Small jobs for any model:** one short plan, then one page at a time with only the files it needs. The plan is lines, not JSON. A model that gives no plan gets
+  a usual one. **Free hand** lets a strong model plan up to 20 pages its own way.
+- **Praise is part of the check.** The model hears what is right about a page together with what to mend, once. What cannot be found then is marked for the user.
+- **SVGs are rebuilt from a list of what may stay** (`src/docs/svg.ts`), and shown with a policy under which nothing runs.
+- **The PDF comes from the browser on the computer,** as no PDF library is allowed (I14). Links and bookmarks work. The browser says some
+  bookmarks twice; `mendBookmarks` puts that right without moving anything in the file.
+- **VB Harness's own book is on the shelf from the start** (`documentation/book`), so nobody begins with an empty page. It is copied into the user's home and is
+  theirs: a newer version replaces it only while it is untouched, and a deleted one stays away. It is read in the app without the download.
+- **A book being written, read or edited has the frame of the finished site,** so nothing jumps when the site takes its place.

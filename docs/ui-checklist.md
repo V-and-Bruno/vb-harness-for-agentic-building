@@ -103,3 +103,6 @@ before a release, with a model server running, and note the browser and date.
 - [ ] Agent: sending without a folder asks which one. The answer names its files. An online model asks before files are sent.
 - [ ] Agent: a command the model wrote shows its purpose, effect and code above the text box; "Don't run it" lets the reply go on without it.
 - [ ] Hover hints are the app's own cards everywhere, never the browser's. An assistant's limits open beside the sidebar, with bars.
+- [ ] Documentation: the blank book opens and starts to write after one click. Stop keeps the finished pages, and Go on writes the rest.
+- [ ] A finished book shows its real site. Another look, a dropped picture, a rewritten page and Save as PDF (its links work) all do what they say.
+- [ ] Documentation, first start: VB Harness's own book is there and can be read at once. Save as PDF asks before it downloads anything.

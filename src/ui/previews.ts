@@ -72,7 +72,7 @@ export class Previews {
 }
 
 // A port nothing listens on right now.
-function freePort(): Promise<number> {
+export function freePort(): Promise<number> {
   return new Promise((done, fail) => {
     const probe = net.createServer().once("error", fail).listen(0, HOST, () => {
       const { port } = probe.address() as net.AddressInfo;
