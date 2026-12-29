@@ -215,3 +215,13 @@ test("a commit works on a computer where git was never told a name, and never re
   assert.equal(await author("unnamed", {}), "Ada B <Ada.B@localhost>");
   assert.equal(await author("named", { "user.name": "Grace", "user.email": "grace@example.invalid" }), "Grace <grace@example.invalid>");
 }));
+
+test("a file as the last commit has it: changed, unchanged, new, and with brackets in its name", () => withDir(async (tmp) => {
+  const { repo, env } = await makeRepo(tmp, { "a.js": "one\n\ntwo\n", "[id].js": "id\n", "i.js": "i\n" });
+  const worktree = await Worktree.create({ repo, runId: "r1", git: new Git({ env }), workspaces: join(tmp, "workspaces") });
+  fs.writeFileSync(join(worktree.root, "a.js"), "one\nthree\n");
+  fs.writeFileSync(join(worktree.root, "new.js"), "new\n");
+  fs.writeFileSync(join(worktree.root, "i.js"), "changed\n");
+  const text = async (rel: string) => (await worktree.committed(rel))?.trimEnd() ?? null;
+  assert.deepEqual([await text("a.js"), await text("[id].js"), await text("i.js"), await text("new.js")], ["one\n\ntwo", "id", "i", null]);
+}));

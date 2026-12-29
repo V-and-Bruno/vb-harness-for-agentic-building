@@ -372,7 +372,7 @@ function next(card, { running, done, all }) {
   }
   if (run.status === "done") return [el("p", { text: isKept ? "It is in your project now." : show ? "Try it. Keep it if you like it, or say below what to change." : "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(show, keepIt, see, putOnline, book, report)];
   if (run.status === "stopped") return [el("p", { text: "What was finished is saved. You can continue any time." }), row(resume(), see, show)];
-  if (run.status === "plan_rejected") return [el("p", { text: "The model's plan did not pass the checks. A smaller or clearer request often helps." }), row(button("Try again", () => again(card), { primary: true }), planWith(), report)];
+  if (run.status === "plan_rejected") return [el("p", { text: all.length === 0 ? "The model did not find out what to change, so nothing changed. Try again, or name the page or file you mean." : "The model's plan did not pass the checks. A smaller or clearer request often helps." }), row(button("Try again", () => again(card), { primary: true }), planWith(), report)];
 
   // Failed. Before the first part there is nothing to continue: the same request is sent again, after its fix if there is one.
   const why = run.error ?? (all.length > done ? `${count(all.length - done, "piece")} of ${all.length} could not be finished.` : "The final checks did not pass.");

@@ -44,7 +44,7 @@ export interface CheckOptions {
 
 /** Check a plan against the worktree (DESIGN.md 5.3). @returns empty when the plan passes */
 export function checkPlan(plan: Plan, o: CheckOptions): Issue[] {
-  const issues = [...cycle(plan), ...besideStarter(plan, o.root), ...(o.request ? uncovered(plan, o.request, o) : [])];
+  const issues = [...empty(plan), ...cycle(plan), ...besideStarter(plan, o.root), ...(o.request ? uncovered(plan, o.request, o) : [])];
   for (const task of plan.tasks) {
     const issue = (reason: string, message: string): Issue => ({ task: task.id, reason, message: `${task.id}${message}` });
     const bad = checkPaths(plan, task, o, issue);
@@ -62,6 +62,14 @@ export function checkPlan(plan: Plan, o: CheckOptions): Issue[] {
     if (o.budget != null && bad.length === 0) issues.push(...checkSize(task, o.budget, o));
   }
   return issues;
+}
+
+// A plan without tasks changes nothing, and nothing failed either: 14 of 28 benchmark runs ended "done" that way. Only a
+// question the plan cannot go on without is a reason to have none.
+function empty({ tasks, questions }: Plan): Issue[] {
+  if (tasks.length > 0 || questions.some((q) => q.blocking)) return [];
+  return [{ task: null, reason: "plan.empty", message: "The plan has no tasks, so nothing would change. Give at least one task that makes the change the request asks for; " +
+    "if the right file is not certain, use the most likely one from the file list. Only when you cannot plan without an answer from the user, ask one question marked blocking" }];
 }
 
 // A new website is one empty page, ready to be filled in. A field run wrote its page into a folder beside it: every check

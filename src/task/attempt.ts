@@ -10,6 +10,7 @@ import type { FigmaTools } from "../figma/tools.ts";
 import { type Comparison, type Results, compareGate, isOkComparison } from "../gates/baseline.ts";
 import type { Diagnostic, Gate, Stack } from "../gates/gate.ts";
 import type { GateResult, Runner } from "../gates/runner.ts";
+import { SYNTAX, checkSyntax } from "../gates/syntax.ts";
 import type { Client } from "../model/client.ts";
 import { BYTES_PER_TOKEN } from "../model/tokens.ts";
 import { type Task, acceptanceTests, taskText, writable } from "../plan/plan.ts";
@@ -171,6 +172,14 @@ export class Attempt {
       const comparison = compareGate(current, base, check.gate?.scope === "tests" && tests.length > 0);
       this.#emitGate(check, comparison);
       results.push({ check, comparison });
+    }
+    // Before the task's own checks are believed: files none of them opens must be readable too.
+    const broken = this.ctx.stack.gates.has(SYNTAX) ? null
+      : await checkSyntax({ root: worktree.root, files, before: (rel) => worktree.committed(rel), runner, scratch: join(store.taskDir(this.task.id), "syntax") });
+    if (broken !== null) {
+      const own = { check: { name: SYNTAX, blocking: true, gate: null }, comparison: compareGate(broken, null) };
+      this.#emitGate(own.check, own.comparison);
+      results.unshift(own);
     }
     this.lastGates = results.map((r) => r.comparison);
     store.writeTaskFile(this.task.id, `gates-${this.fixRounds}.json`, this.lastGates.map((c) => c.current));

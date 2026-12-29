@@ -132,6 +132,21 @@ test("failed plan checks are fed back, up to a limit, and then the user gets the
   });
 });
 
+test("a plan without tasks is never a finished run", async () => {
+  await withPipeline({ script: { ...built, plan: [planReply([]), planReply([T1])] } }, async (p) => {
+    assert.deepEqual(status(await p.start()), [0, "done"]);
+    assert.match(lastOf(p.asked("plan")[1]!), /The plan has no tasks, so nothing would change/);
+  });
+  await withPipeline({ script: { plan: planReply([], [{ text: "Which file is it?", blocking: false }]) } }, async (p) => {
+    const r = await p.start();
+    assert.deepEqual(status(r), [1, "plan_rejected"]);
+    assert.deepEqual(r.issues.map((i) => i.reason), ["plan.empty"]);
+  });
+  await withPipeline({ script: { plan: planReply([], [{ text: "Which currency?", blocking: true }]) } }, async (p) => {
+    assert.equal(status(await p.start())[1], "waiting", "a question it cannot go on without is a reason");
+  });
+});
+
 test("tasks that only read are folded into the tasks that write", () => {
   const base = { title: "T", acceptance: [{ kind: "gate", gate: "typecheck" }] };
   const seen: string[] = [];
