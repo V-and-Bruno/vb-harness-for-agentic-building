@@ -30,6 +30,7 @@ const today = (days = 0) => {
 };
 /** "Today 09:00", "Tomorrow 09:00", "Fri 16:00", "Fri 9 Jan, 16:00" */
 export function when(slot) {
+  if (!slot) return "Not scheduled";
   const [day, time] = slot.split("T");
   if (day === today()) return `Today ${time}`;
   if (day === today(1)) return `Tomorrow ${time}`;
