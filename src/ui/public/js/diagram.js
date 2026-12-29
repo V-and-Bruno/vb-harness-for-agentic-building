@@ -262,7 +262,11 @@ export function renderDiagram(opts = {}) {
 
   const downloadSvg = () => {
     const full = renderMermaidSvg(state.code, { theme: state.theme, dark: isDarkUi(), transparent: false });
-    if (!full.svg) return;
+    if (!full.svg) {
+      announce("Add a valid diagram before downloading SVG.");
+      showToast("Add a valid diagram before downloading SVG.");
+      return;
+    }
     const xml = new XMLSerializer().serializeToString(full.svg);
     const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
