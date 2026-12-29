@@ -34,7 +34,7 @@ const PLAN_SCHEMA: Json = {
       dependsOn: TEXTS,
       acceptance: list(["kind"], { kind: { ...TEXT, enum: ACCEPTANCE_KINDS }, gate: TEXT, path: TEXT, write: BOOL, describe: TEXT, text: TEXT }),
     }),
-    questions: list(["text"], { text: TEXT, blocking: BOOL }),
+    questions: list(["text"], { text: TEXT, blocking: BOOL, options: TEXTS }),
   },
 };
 const BYTES_PER_LINE = 40;

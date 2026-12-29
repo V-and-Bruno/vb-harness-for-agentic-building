@@ -1428,3 +1428,19 @@ its last step. The harness now tries once more as the computer's user. A name th
 - **How it stays safe (I3, I4, I15):**
   - **Desktop app users:** `updateView()` matches a direct OS installer asset (`.exe`, `.dmg`, `.AppImage`) from the GitHub release, strictly pinned to `https://github.com/V-and-Bruno/vb-harness-for-agentic-building/releases/download/<tag>/`. Still never runs `npm` or untrusted code.
   - **Git copies:** `src/ui/update.ts` is the eleventh approved `exec.run` site, reachable only via localhost-only `POST /api/update` with `{ confirm: true }` (blocked on LAN, unreachable by any model or tool, refused while a build is running or when the working tree has local changes). It disables git hooks (`-c core.hooksPath=<empty>`) and runs only `git pull --ff-only`, with manual terminal steps kept in a collapsed fallback.
+
+## Pictures for every assistant, and any readable file (1.4.0)
+
+- **Pictures go wherever a model sees them.** `assistants.json` says how each tool takes them (`ask.images`: arguments per file, words in the
+  prompt, or a JSON line on its input) and, where a tool lists it, which of its models see (`listModels.images`). Nothing in `src/` knows a
+  tool. Picture files lie in the tool's own work folder and are removed after the answer.
+- **The vision gate for PDFs (0.1.89) is gone.** A PDF's text reaches any model; what a blind model misses is said in the message. Only a
+  PDF that holds nothing but pictures of its pages still needs a model that sees.
+- **The page reads PDFs properly** (`src/ui/public/js/pdf.js`): objects packed in streams, a font's own table of what its codes mean, and spaces and
+  lines from where words are drawn. It runs nothing in the file and has limits for size, depth and count.
+- **A file the user names is offered, never read by itself.** `src/ui/named-files.ts` looks at the user's own words only, in the folder they name
+  or the usual ones, and gives the page a name and an id, not a path. Files that look like secrets, hidden folders, programs and network
+  paths are not offered. The bytes are read after the user's click. No model can reach this, and paired phones cannot either (I15).
+- **The planner gives answers to pick from.** `options` in a question is only an offer: a bad one is dropped and never costs the plan.
+  `run.json` keeps `questions` as it was and gets `questionOptions` next to it.
+- **A question that holds up the next step is a card**, above the text box or in the chat. The line below the box is for hints and short warnings.

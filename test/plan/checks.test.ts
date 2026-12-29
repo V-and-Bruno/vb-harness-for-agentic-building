@@ -172,3 +172,12 @@ test("tasks run in order of their dependencies, and missing ones are added", () 
   assert.equal(linked(["T1", ["a.ts"], ["b.ts"], []], ["T2", ["b.ts"], ["a.ts"], []]).flat().length, 1, "never a cycle");
   assert.deepEqual(linkDependencies(parsePlan({ tasks: [task("T1", { files: { create: ["./src/tmp.ts"] } }), task("T2", { files: { delete: ["src/tmp.ts"] } })] })).tasks[1]?.dependsOn, ["T1"]);
 }));
+
+test("a question may offer answers; what is no short answer is left out and never costs the plan", () => {
+  const optionsOf = (options: unknown) => parsePlan({ tasks: [], questions: [{ text: "Which currency?", blocking: true, options }] } as Json).questions[0]?.options;
+  assert.deepEqual(optionsOf(["Euro", " US  dollar ", "Euro", "", 3]), ["Euro", "US dollar"]);
+  assert.deepEqual(optionsOf(["1", "2", "3", "4", "5"]), ["1", "2", "3", "4"]);
+  for (const bad of [undefined, null, "Euro", ["Euro"], ["x".repeat(200), "Euro"], {}]) assert.deepEqual(optionsOf(bad), [], JSON.stringify(bad));
+  const plan = parsePlan({ tasks: [], questions: [{ text: "Which?", blocking: false, options: ["A", "B"] }, { text: "Why?" }] } as Json);
+  assert.deepEqual((planJson(plan) as any).questions, [{ text: "Which?", blocking: false, options: ["A", "B"] }, { text: "Why?", blocking: false }]);
+});

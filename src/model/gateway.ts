@@ -42,7 +42,7 @@ export class Gateway implements HttpLike {
     const body = isObject(payload) ? payload : {};
     try {
       let usage = null as TokenUse | null;
-      const text = await this.#assistants.ask({ onUsage: (u) => { usage = u; }, id: TOOL_URL.exec(base)?.[1] ?? "", model: String(body["model"] ?? "default"), prompt: promptOf(messagesOf(body)), timeoutSec: options.timeoutSec ?? 900, signal: options.signal });
+      const text = await this.#assistants.ask({ onUsage: (u) => { usage = u; }, id: TOOL_URL.exec(base)?.[1] ?? "", model: String(body["model"] ?? "default"), prompt: promptOf(messagesOf(body)), images: picturesOf(messagesOf(body)), timeoutSec: options.timeoutSec ?? 900, signal: options.signal });
       options.signal?.throwIfAborted();
       return reply(200, { choices: [{ message: { role: "assistant", content: text }, finish_reason: "stop" }], ...usageJson(usage) });
     } catch (error) {
@@ -53,12 +53,14 @@ export class Gateway implements HttpLike {
   }
 
   /** @returns what a tool can do, without asking it anything; null for a server, which is probed */
-  capabilities(profile: Profile): Capabilities | null {
+  async capabilities(profile: Profile): Promise<Capabilities | null> {
     const id = TOOL_URL.exec(profile.baseUrl)?.[1];
     if (id === undefined) return null;
     const { contextTokens } = this.#assistants.get(id);
-    return { modelId: profile.model === "auto" ? "default" : profile.model, contextTokens: profile.contextTokens === "probe" ? contextTokens : profile.contextTokens, contextSource: "profile", structuredOutput: "prompt",
-      toolCalls: "none", thinkingControl: "none", reasoning: "none", promptTps: null, genTps: null, continuation: "none", images: "none", streamUsage: "none" };
+    const model = profile.model === "auto" ? "default" : profile.model;
+    const images = await this.#assistants.seesImages(id, model) ? "native" : "none";
+    return { modelId: model, contextTokens: profile.contextTokens === "probe" ? contextTokens : profile.contextTokens, contextSource: "profile", structuredOutput: "prompt",
+      toolCalls: "none", thinkingControl: "none", reasoning: "none", promptTps: null, genTps: null, continuation: "none", images, streamUsage: "none" };
   }
 }
 
@@ -80,25 +82,31 @@ export class AnyStream {
     const id = TOOL_URL.exec(request.profile.baseUrl)?.[1];
     if (id === undefined) return this.#stream.call(request);
     let usage = null as TokenUse | null;
-    await this.#assistants.ask({ id, model: request.model === "auto" ? "default" : request.model, thinking: request.thinking?.level ?? null, prompt: promptOf(request.messages), timeoutSec: request.profile.timeoutSec, signal: request.signal, ...request.assistant,
+    await this.#assistants.ask({ id, model: request.model === "auto" ? "default" : request.model, thinking: request.thinking?.level ?? null, prompt: promptOf(request.messages), images: picturesOf(request.messages), timeoutSec: request.profile.timeoutSec, signal: request.signal, ...request.assistant,
       onText: (text) => request.onPiece({ kind: "text", text }), onThinking: (text) => request.onPiece({ kind: "thinking", text }), onUsage: (u) => { usage = u; } });
     return { finish: request.signal?.aborted ? "stopped" : "stop", calls: [], ...(usage === null ? {} : { usage }) };
   }
 }
 
+/** @returns a conversation's pictures as data URLs, in order: the text of the conversation speaks of them by number */
+export function picturesOf(messages: readonly ChatMessage[]): string[] { return messages.flatMap((m) => (Array.isArray(m.content) ? m.content.flatMap(pictureIn) : [])); }
+
+const pictureIn = (part: unknown): string[] => (isObject(part) && isObject(part["image_url"]) && typeof part["image_url"]["url"] === "string" ? [part["image_url"]["url"]] : []);
+
 /** @returns a conversation as one text: a tool takes a single request, on its standard input */
 export function promptOf(messages: readonly ChatMessage[]): string {
+  let pictures = 0;
+  const textOf = (m: ChatMessage): string => {
+    if (typeof m.content === "string") return m.content;
+    if (!Array.isArray(m.content)) return "";
+    return m.content.map((p: unknown) => (pictureIn(p).length > 0 ? `[Picture ${pictures += 1}]` : isObject(p) && typeof p["text"] === "string" ? p["text"] : "")).filter((t) => t !== "").join("\n\n");
+  };
   const system = messages.filter((m) => m.role === "system").map(textOf);
   const turns = messages.filter((m) => m.role !== "system");
   const [only] = turns;
   if (turns.length === 1 && only?.role === "user") return [...system, textOf(only)].join("\n\n");
   const said = turns.map((m) => `## ${m.role === "assistant" ? "Assistant" : m.role === "user" ? "User" : "Result"}\n${textOf(m)}`);
   return [...system, "The conversation so far, oldest first. Write only the assistant's next message.", ...said].join("\n\n");
-}
-
-function textOf(m: ChatMessage): string {
-  if (typeof m.content === "string") return m.content;
-  return Array.isArray(m.content) ? m.content.filter(isObject).map((p) => (typeof p["text"] === "string" ? p["text"] : "")).filter((t) => t !== "").join("\n\n") : "";
 }
 
 // In the words a server uses; nothing when the tool did not count.

@@ -8,7 +8,7 @@ import { publishSite } from "./publish.js";
 // Projects: link, clone or create one; the one-click fixes; and previews. Anything that downloads or runs a command first
 // shows exactly what, and runs after the user's click.
 
-const TEMPLATES = [["scoot", "Website", "Say what it is for. VB Scoot asks the rest and writes the code."], ["scoot-web", "Website with sign-in", "The same, and it keeps what people send you."], ["blank", "Plain HTML", "Ready at once, nothing to download."], ["astro", "Astro", "Fast websites and blogs."], ["nextjs", "Next.js", "React apps with pages."], ["vite", "Vite + React", "A small React app."]];
+const TEMPLATES = [["scoot", "VB Scoot", "Say what the site is for. It asks the rest and writes the code."], ["scoot-web", "VB Scoot + sign-in", "The same, and it keeps what people send you."], ["blank", "Plain HTML", "Ready at once, nothing to download."], ["astro", "Astro", "Fast websites and blogs."], ["nextjs", "Next.js", "React apps with pages."], ["vite", "Vite + React", "A small React app."]];
 
 async function chosen(project) {
   await loadState();
@@ -19,11 +19,11 @@ async function chosen(project) {
 /** What a command will do; shown before it runs. */
 const plan = ({ command, target, note }) => el("div", { class: "plan" }, el("p", { text: note ?? `This will happen in ${target}:` }), el("pre", { text: command }));
 
-/** A new website: a name, and whether people sign in. Nothing else to decide. name: what to suggest. */
+/** A new website: a name, and what it is made with. The one we recommend is picked already. name: what to suggest. */
 export function makeWebsite(name = "") {
   const body = el("div", { class: "stack" });
   const box = dialog("Make a website", body, [], () => {});
-  const form = create(box, TEMPLATES.slice(0, 2), name);
+  const form = create(box, name);
   body.replaceChildren(...form.fields);
   box.actions.replaceChildren(form.submit);
   form.fields[0].focus();
@@ -97,11 +97,10 @@ function link(box) {
   return { fields: [el("div", { class: "row" }, path, !app.state.android && browse), says], submit };
 }
 
-const create = (box, templates = TEMPLATES, suggested = "") => {
-  const all = templates === TEMPLATES;
-  if (all) templates = TEMPLATES.map(([id, title, text]) => [id, title, text, null, id === "scoot" && "Recommended"]);
+const create = (box, suggested = "") => {
+  const templates = TEMPLATES.map(([id, title, text]) => [id, title, text, null, id === "scoot" && "Recommended"]);
   const name = el("input", { class: "input", value: suggested, placeholder: "Name, for example my-site", spellcheck: "false", "aria-label": "Name" });
-  let template = all && app.state.missing?.includes("npm") ? "blank" : templates[0][0]; // the blank one needs no npm
+  let template = app.state.missing?.includes("npm") ? "blank" : templates[0][0]; // the blank one needs no npm
   const pick = el("div");
   const draw = (refocus = false) => {
     const group = choices("Template", templates, template, (t) => {

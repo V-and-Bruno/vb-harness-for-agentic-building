@@ -3,24 +3,34 @@
 
 import { ParseError } from "../errors.ts";
 import { type Json, isObject } from "../parse.ts";
+import { globMatch } from "../repo/glob.ts";
 import { asciiUpcase, count } from "../text.ts";
 import { fence } from "../untrusted.ts";
+import { SECRETS } from "./chat-tools.ts";
 import type { AttachedFile } from "./chats.ts";
 
-// Files attached to a chat message (.csv, .xlsx, .pdf). The page takes them apart; here their text becomes bounded, fenced
-// tables a small model can read. The files themselves are never kept or changed.
+// Files attached to a chat message: tables, PDFs, and text of any kind (documents too, whose words the page took out). The
+// page takes them apart; here their text becomes bounded, fenced text a small model can read. The files themselves are
+// never kept or changed.
 
-const KINDS = ["csv", "xlsx", "pdf"] as const;
-const MAX_FILES = 3;
-/** Characters of all attachments of one message together. */
-const MAX_CHARS = 8000;
+const KINDS = ["csv", "xlsx", "pdf", "text"] as const;
+const MAX_FILES = 5;
+/** Characters of all attachments of one message together: at least this many, and more for a model with a larger memory. */
+const [MIN_CHARS, MAX_CHARS] = [8000, 150_000];
+/** The part of a model's memory that files may fill, and characters per token when counting it. */
+const [FILE_SHARE, CHARS_PER_TOKEN] = [0.25, 3];
 const MAX_CSV_BYTES = 512_000;
 const MAX_ROWS = 200;
 const MAX_COLS = 40;
 const MAX_SHEETS = 10;
 const MAX_CELL = 240;
 const READ_ONLY = "Read-only parsed attachment; the source file cannot be modified.";
-const NEEDS_VISION = "PDF attachments require a vision-capable model to inspect extracted text and images";
+
+/** @returns the characters of files that fit a message to a model with this memory */
+export function roomForFiles(contextTokens: number | null): number { return Math.min(MAX_CHARS, Math.max(MIN_CHARS, Math.floor((contextTokens ?? 0) * FILE_SHARE * CHARS_PER_TOKEN))); }
+
+/** @returns whether a file's name says that it holds keys or passwords: such a file never goes to a model */
+export function isSecretName(name: string): boolean { return SECRETS.some((glob) => globMatch(glob, name.toLowerCase())); }
 
 type Parsed = AttachedFile & { images?: string[] };
 export interface AttachmentOptions {
@@ -28,24 +38,26 @@ export interface AttachmentOptions {
   seesImages: boolean;
   /** checks the pictures taken out of a PDF */
   checkImages: (raw: unknown) => string[];
+  /** characters for all of them together */
+  room?: number;
 }
 
 /** @param raw what the page sent. @throws ParseError */
-export function parseAttachments(raw: unknown, { seesImages, checkImages }: AttachmentOptions): { files: AttachedFile[]; images: string[] } {
+export function parseAttachments(raw: unknown, { seesImages, checkImages, room: space = MIN_CHARS }: AttachmentOptions): { files: AttachedFile[]; images: string[] } {
   if (raw == null) return { files: [], images: [] };
   if (!Array.isArray(raw) || raw.length > MAX_FILES) throw new ParseError(`up to ${MAX_FILES} files per message`);
   const files: AttachedFile[] = [];
   const images: string[] = [];
-  let room = MAX_CHARS;
+  let room = space;
   for (const item of raw as unknown[]) {
     if (!isObject(item)) throw new ParseError("each attachment must be an object");
     const kind = KINDS.find((k) => k === String(item["kind"]).toLowerCase());
-    if (kind === undefined) throw new ParseError("only .csv, .xlsx and .pdf files are supported");
-    if (kind === "pdf" && !seesImages) throw new ParseError(NEEDS_VISION);
+    if (kind === undefined) throw new ParseError("only documents, tables and text can be attached");
     const name = cleanName(item["name"], kind);
+    if (isSecretName(name)) throw new ParseError(`${name} looks like a file with keys or passwords, so it is not sent to a model`);
     const { images: pictures = [], ...file } = room <= 0
       ? { kind, name, meta: "omitted (context budget full)", content: wrap(asciiUpcase(kind), name, "", "_(omitted: attachment context budget exhausted)_") }
-      : kind === "csv" ? csvFile(name, item, room) : kind === "xlsx" ? workbook(name, item, room) : pdf(name, item, room, checkImages);
+      : kind === "csv" ? csvFile(name, item, room) : kind === "xlsx" ? workbook(name, item, room) : kind === "pdf" ? pdf(name, item, room, seesImages ? checkImages : null) : plain(name, item, room);
     room -= file.content.length;
     files.push(file);
     images.push(...pictures);
@@ -86,15 +98,28 @@ function workbook(name: string, item: Json, room: number): Parsed {
   return { kind: "xlsx", name, meta, content: wrap("Excel workbook", name, meta, parts.join("\n\n")) };
 }
 
-function pdf(name: string, item: Json, room: number, checkImages: (raw: unknown) => string[]): Parsed {
-  const images = checkImages(item["images"]);
+/** @param checkImages null for a model that sees no pictures: it gets the text only, and is told what it misses */
+function pdf(name: string, item: Json, room: number, checkImages: AttachmentOptions["checkImages"] | null): Parsed {
+  const images = checkImages?.(item["images"]) ?? [];
   const text = String(item["text"] ?? "").replace(/\r\n?/g, "\n").trim();
-  if (text === "" && images.length === 0) throw new ParseError(`${name}: no readable text or images could be extracted (PDF may be encrypted)`);
-  const pages = Number.isInteger(item["pages"]) && Number(item["pages"]) > 0 ? Number(item["pages"]) : 1;
-  const meta = [count(pages, "page"), ...(images.length > 0 ? [count(images.length, "image")] : [])].join(" · ");
+  const whole = (key: string): number => (Number.isInteger(item[key]) && Number(item[key]) > 0 ? Number(item[key]) : 0);
+  const left = whole("left") + (checkImages === null && Array.isArray(item["images"]) ? item["images"].length : 0);
+  if (text === "" && images.length === 0) throw new ParseError(left > 0 ? `${name} holds only pictures of its pages, and this model cannot see pictures` : `${name}: no readable text or images could be extracted (PDF may be encrypted)`);
+  const meta = [count(whole("pages") || 1, "page"), ...(images.length > 0 ? [count(images.length, "image")] : [])].join(" · ");
+  const missed = left > 0 ? `\n_(${count(left, "picture")} in the PDF left out)_` : "";
+  return { kind: "pdf", name, meta, content: wrap("PDF", name, meta, text === "" ? "(no embedded text; see attached page images)" : cut(text, room), missed), images };
+}
+
+function plain(name: string, item: Json, room: number): Parsed {
+  if (typeof item["text"] !== "string" || item["text"].trim() === "") throw new ParseError(`${name}: no text in it`);
+  const text = item["text"].replace(/\r\n?/g, "\n").trim();
+  const meta = count(text.split("\n").length, "line");
+  return { kind: "text", name, meta, content: wrap("file", name, meta, cut(text, room)) };
+}
+
+function cut(text: string, room: number): string {
   const cap = Math.max(0, room - 200);
-  const body = text === "" ? "(no embedded text; see attached page images)" : text.length > cap ? `${text.slice(0, cap)}\n_(truncated for context budget)_` : text;
-  return { kind: "pdf", name, meta, content: wrap("PDF", name, meta, body), images };
+  return text.length <= cap ? text : `${text.slice(0, cap)}\n_(cut here: the first ${Math.floor((100 * cap) / text.length)}% of the text; the rest does not fit)_`;
 }
 
 function wrap(what: string, name: string, meta: string, body: string, warning = ""): string {

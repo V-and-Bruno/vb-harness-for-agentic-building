@@ -1,46 +1,119 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
-// Files attached to a message, taken apart in the browser: .csv, .xlsx (a ZIP of XML) and .pdf. The server bounds and
-// fences what comes out; the files themselves are never sent.
+// Files attached to a message, taken apart in the browser: tables (.csv, .xlsx), documents (.pdf, .docx, .pptx), and any
+// other file that is plain text. The server bounds and fences what comes out; the files themselves are never sent.
 
-export const MAX_FILES = 3;
+import { inflate, readPdf } from "./pdf.js";
+
+export const MAX_FILES = 5;
 export const MAX_PICTURES = 3;
-const PICTURES = MAX_PICTURES;
 const PICTURE_SIDE = 1280;
 const PICTURE_CHARS = 290000;
-const MAX_CSV_BYTES = 512000;
+const MAX_TEXT_BYTES = 512000;
+const MAX_FILE_BYTES = 30 * 1024 * 1024;
+const MAX_TEXT = 150_000;
+const PICTURE = /\.(?:png|jpe?g|webp|gif|bmp|avif)$/i;
+/** What the file picker offers first; any other text file may be dropped or chosen as well. */
+export const DOCUMENTS = ".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.html,.json,.xml,.log,text/*";
+const OLD = { doc: ".docx", ppt: ".pptx", xls: ".xlsx", rtf: ".docx", odt: ".docx", ods: ".xlsx", odp: ".pptx", pages: ".docx or .pdf", numbers: ".xlsx", key: ".pptx or .pdf" };
 
-/** Read one document. @throws Error with a message for the user */
-export async function readDocument(file) {
-  const ext = file.name.split(".").pop().toLowerCase();
-  if (ext === "xlsx") return parseXlsx(await file.arrayBuffer(), file.name);
-  if (ext === "pdf") return parsePdf(await file.arrayBuffer(), file.name);
-  if (ext !== "csv") throw new Error("Only .csv, .xlsx and .pdf files can be attached.");
-  if (file.size > MAX_CSV_BYTES) throw new Error(`${file.name} is larger than 512 KB.`);
-  return { kind: "csv", name: file.name, text: await file.text(), meta: "" };
+/** @returns whether a file is looked at, not read. An .svg is text. */
+export const isPicture = (file) => PICTURE.test(file.name) || (file.type.startsWith("image/") && !/\.svg$/i.test(file.name));
+
+/** Read one document. @param sees whether the model sees pictures. @throws Error with a message for the user */
+export async function readDocument(file, sees = true) {
+  const { name } = file;
+  const ext = name.split(".").pop().toLowerCase();
+  if (file.size > MAX_FILE_BYTES) throw new Error(`${name} is larger than 30 MB.`);
+  if (file.size === 0) throw new Error(`${name} is empty.`);
+  if (ext === "xlsx") return parseXlsx(await file.arrayBuffer(), name);
+  if (ext === "pdf") return parsePdf(await file.arrayBuffer(), name, sees);
+  if (ext === "docx") return asText(name, wordText(await (await unzip(await file.arrayBuffer(), name)).read("word/document.xml") ?? ""));
+  if (ext === "pptx") return asText(name, await slidesText(await unzip(await file.arrayBuffer(), name)));
+  if (OLD[ext] && !(await looksLikeText(file))) throw new Error(`${name} cannot be read here. Save it as ${OLD[ext]} first.`);
+  if (file.size > MAX_TEXT_BYTES) throw new Error(`${name} is larger than 512 KB.`);
+  const text = textOf(new Uint8Array(await file.arrayBuffer()));
+  if (text === null) throw new Error(`${name} is not a file a model can read. Documents, tables, text and pictures work.`);
+  return ext === "csv" ? { kind: "csv", name, text, meta: "" } : asText(name, text);
 }
 
-async function inflateBytes(bytes, format) {
-  if (typeof DecompressionStream === "undefined") throw new Error("This browser does not support DecompressionStream.");
-  const ds = new DecompressionStream(format);
-  const w = ds.writable.getWriter();
-  w.write(bytes);
-  w.close();
-  const chunks = [];
-  const r = ds.readable.getReader();
-  let total = 0;
-  for (;;) {
-    const { value, done } = await r.read();
-    if (done) break;
-    chunks.push(value);
-    total += value.byteLength;
-    if (total > 8 * 1024 * 1024) throw new Error("Decompressed stream exceeds 8 MB safety cap.");
+function asText(name, text) {
+  if (text.trim() === "") throw new Error(`No words were found in ${name}.`);
+  return { kind: "text", name, text: text.slice(0, MAX_TEXT), meta: "" };
+}
+
+const looksLikeText = async (file) => textOf(new Uint8Array(await file.slice(0, 4096).arrayBuffer())) !== null;
+
+/** @returns the bytes as text, or null when they are none */
+function textOf(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  if (bytes.subarray(0, 65536).some((b) => b < 9 || (b > 13 && b < 27))) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
   }
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
-  return out;
+}
+
+/** Open a ZIP. @returns its file names, and a way to read one as text (null when it is not there) */
+async function unzip(buf, name) {
+  const u8 = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  const broken = () => new Error(`${name} is damaged, or not the kind of file its name says.`);
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw broken();
+  const dec = new TextDecoder("utf-8");
+  const entries = new Map();
+  let pos = dv.getUint32(eocd + 16, true);
+  for (let k = dv.getUint16(eocd + 10, true); k > 0 && pos + 46 <= u8.length && dv.getUint32(pos, true) === 0x02014b50; k--) {
+    const [nameLen, extraLen, commentLen] = [28, 30, 32].map((at) => dv.getUint16(pos + at, true));
+    if (pos + 46 + nameLen > u8.length) throw broken();
+    entries.set(dec.decode(u8.subarray(pos + 46, pos + 46 + nameLen)), { method: dv.getUint16(pos + 10, true), size: dv.getUint32(pos + 20, true), at: dv.getUint32(pos + 42, true) });
+    pos += 46 + nameLen + extraLen + commentLen;
+  }
+  return { names: [...entries.keys()], read: async (path) => {
+    const e = entries.get(path);
+    if (!e) return null;
+    if (e.at + 30 > u8.length || dv.getUint32(e.at, true) !== 0x04034b50) throw broken();
+    const start = e.at + 30 + dv.getUint16(e.at + 26, true) + dv.getUint16(e.at + 28, true);
+    if (start + e.size > u8.length || ![0, 8].includes(e.method)) throw broken();
+    const raw = u8.subarray(start, start + e.size);
+    return dec.decode(e.method === 0 ? raw : await inflate(raw, "deflate-raw"));
+  } };
+}
+
+/** The words of a Word document: a line for each paragraph, and for each row of a table. */
+function wordText(xml) {
+  let out = "";
+  let cells = 0;
+  for (const m of xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:pStyle\s[^>]*w:val="Heading(\d)"|<(\/?)w:(p|tab|br|tc|tr)(?=[\s/>])[^>]*?(\/?)>/g)) {
+    if (m[1] !== undefined) out += decodeXml(m[1]);
+    else if (m[2]) out += `${"#".repeat(Math.min(6, Number(m[2])))} `;
+    else if (m[4] === "tab") out += "\t";
+    else if (m[4] === "br") out += "\n";
+    else if (m[4] === "tc" && !m[3]) cells += 1;
+    else if (m[4] === "tc") {
+      cells -= 1;
+      out = `${out.trimEnd()} | `;
+    } else if (m[4] === "tr" && m[3]) out = `${out.replace(/ \| $/, "")}\n`;
+    else if (m[4] === "p" && (m[3] || m[5])) out += cells > 0 ? " " : "\n";
+  }
+  return out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+async function slidesText(zip) {
+  const slides = zip.names.flatMap((n) => { const no = /^ppt\/slides\/slide(\d+)\.xml$/.exec(n)?.[1]; return no ? [[Number(no), n]] : []; }).sort(([a], [b]) => a - b);
+  const parts = [];
+  for (const [no, path] of slides) {
+    const lines = [...(await zip.read(path) ?? "").matchAll(/<a:p(?:\s[^>]*)?>([\s\S]*?)<\/a:p>/g)].map((p) => [...p[1].matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g)].map((t) => decodeXml(t[1])).join("")).filter((l) => l.trim() !== "");
+    if (lines.length > 0) parts.push(`[Slide ${no}]\n${lines.join("\n")}`);
+  }
+  return parts.join("\n\n");
 }
 
 function decodeXml(s) {
@@ -89,49 +162,7 @@ function colToIndex(ref) {
 
 // Deterministic zero-dependency .xlsx (OOXML ZIP) parser. Never hands raw XML/binary to the model.
 async function parseXlsx(buf, name) {
-  const u8 = new Uint8Array(buf);
-  const dv = new DataView(buf);
-  let eocd = -1;
-  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) {
-    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-  }
-  if (eocd < 0) throw new Error("Not a valid .xlsx (ZIP) archive.");
-  const cdCount = dv.getUint16(eocd + 10, true);
-  const cdOffset = dv.getUint32(eocd + 16, true);
-  const dec = new TextDecoder("utf-8");
-  const entries = new Map();
-  let pos = cdOffset;
-  for (let k = 0; k < cdCount && pos + 46 <= u8.length; k++) {
-    if (dv.getUint32(pos, true) !== 0x02014b50) break;
-    const method = dv.getUint16(pos + 10, true);
-    const compSize = dv.getUint32(pos + 20, true);
-    const nameLen = dv.getUint16(pos + 28, true);
-    const extraLen = dv.getUint16(pos + 30, true);
-    const commentLen = dv.getUint16(pos + 32, true);
-    const localOff = dv.getUint32(pos + 42, true);
-    const nextPos = pos + 46 + nameLen + extraLen + commentLen;
-    if (pos + 46 + nameLen > u8.length || nextPos > u8.length) throw new Error("Corrupt .xlsx central directory.");
-    const entryName = dec.decode(u8.subarray(pos + 46, pos + 46 + nameLen));
-    entries.set(entryName, { method, compSize, localOff });
-    pos = nextPos;
-  }
-  const readEntry = async (path) => {
-    const e = entries.get(path);
-    if (!e) return null;
-    if (e.localOff + 30 > u8.length || dv.getUint32(e.localOff, true) !== 0x04034b50) {
-      throw new Error("Corrupt .xlsx entry header for " + path + ".");
-    }
-    const fnLen = dv.getUint16(e.localOff + 26, true);
-    const exLen = dv.getUint16(e.localOff + 28, true);
-    const start = e.localOff + 30 + fnLen + exLen;
-    if (start < e.localOff || start + e.compSize > u8.length) {
-      throw new Error("Corrupt .xlsx entry bounds for " + path + ".");
-    }
-    const raw = u8.subarray(start, start + e.compSize);
-    if (e.method === 0) return dec.decode(raw);
-    if (e.method === 8) return dec.decode(await inflateBytes(raw, "deflate-raw"));
-    throw new Error("Unsupported ZIP compression in .xlsx.");
-  };
+  const { names, read: readEntry } = await unzip(buf, name);
   const shared = [];
   const ssXml = await readEntry("xl/sharedStrings.xml");
   if (ssXml) {
@@ -157,7 +188,7 @@ async function parseXlsx(buf, name) {
     }
   }
   if (!sheetDefs.length) {
-    for (const k of entries.keys()) {
+    for (const k of names) {
       if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(k)) sheetDefs.push({ name: k.split("/").pop().replace(/\.xml$/i, ""), path: k });
     }
   }
@@ -201,115 +232,38 @@ async function parseXlsx(buf, name) {
   return { kind: "xlsx", name, sheets, meta: sheets.length + " sheet" + (sheets.length === 1 ? "" : "s") + " · " + totalRows + " rows" };
 }
 
-function pdfUnescape(s) {
-  return s.replace(/\\([nrtbf()\\]|[0-7]{1,3})/g, (_, e) => {
-    if (e === "n") return "\n";
-    if (e === "r") return "\r";
-    if (e === "t") return "\t";
-    if (e === "b") return "\b";
-    if (e === "f") return "\f";
-    if (e === "(" || e === ")" || e === "\\") return e;
-    return String.fromCharCode(parseInt(e, 8));
-  });
-}
-
-function extractPdfTextFromStream(str) {
-  const out = [];
-  for (const bt of str.matchAll(/BT([\s\S]*?)ET/g)) {
-    const block = bt[1];
-    const line = [];
-    for (const m of block.matchAll(/\((?:\\.|[^\\()])*\)\s*(?:Tj|'|")|\[((?:[^\[\]]|\((?:\\.|[^\\()])*\))*)\]\s*TJ|<([0-9a-fA-F]+)>\s*Tj/g)) {
-      if (m[1] !== undefined) {
-        for (const part of m[1].matchAll(/\((?:\\.|[^\\()])*\)|<([0-9a-fA-F]+)>/g)) {
-          if (part[1]) {
-            let h = "";
-            for (let i = 0; i + 1 < part[1].length; i += 2) h += String.fromCharCode(parseInt(part[1].slice(i, i + 2), 16));
-            line.push(h);
-          } else line.push(pdfUnescape(part[0].slice(1, -1)));
-        }
-      } else if (m[2] !== undefined) {
-        let h = "";
-        for (let i = 0; i + 1 < m[2].length; i += 2) h += String.fromCharCode(parseInt(m[2].slice(i, i + 2), 16));
-        line.push(h);
-      } else {
-        const lit = m[0].match(/\(((?:\\.|[^\\()])*)\)/);
-        if (lit) line.push(pdfUnescape(lit[1]));
-      }
-    }
-    const joined = line.join("").replace(/[^\x09\x0a\x0d\x20-\x7e\u00a0-\uffff]/g, " ").replace(/\s+/g, " ").trim();
-    if (joined) out.push(joined);
-  }
-  return out.join("\n");
-}
-
-// Deterministic zero-dependency PDF extractor: pulls text streams and embedded JPEG/RGB images.
-async function parsePdf(buf, name) {
-  const u8 = new Uint8Array(buf);
-  const latin = new TextDecoder("latin1").decode(u8);
-  if (!latin.startsWith("%PDF-")) throw new Error(name + " is not a valid PDF file.");
-  if (/\/Encrypt\b/.test(latin)) throw new Error(name + " is password-protected or encrypted.");
-  const pages = Math.max(1, (latin.match(/\/Type\s*\/Page\b(?!s)/g) || []).length);
-  const textParts = [];
-  let textLen = 0;
+/** A PDF: its text, and for a model that sees them the first pictures in it (a scanned page is one). */
+async function parsePdf(buf, name, sees) {
+  const { pages, text, unread, pictures } = await readPdf(new Uint8Array(buf), name, MAX_TEXT);
   const images = [];
-  const re = /<<([\s\S]{0,2000}?)>>\s*stream\r?\n/g;
-  let m;
-  while ((m = re.exec(latin)) !== null) {
-    const dict = m[1];
-    const start = m.index + m[0].length;
-    const end = latin.indexOf("endstream", start);
-    if (end < 0) break;
-    let rawEnd = end;
-    if (rawEnd > start && u8[rawEnd - 1] === 10) rawEnd--;
-    if (rawEnd > start && u8[rawEnd - 1] === 13) rawEnd--;
-    const raw = u8.subarray(start, rawEnd);
-    const isImage = /\/Subtype\s*\/Image\b/.test(dict);
-    const isJpeg = /\/DCTDecode\b/.test(dict);
-    const isFlate = /\/FlateDecode\b/.test(dict);
-    if (isImage && isJpeg && images.length < PICTURES) {
-      try { images.push(await shrink(new Blob([raw], { type: "image/jpeg" }))); } catch (_) { /* skip unreadable image */ }
-    } else if (isImage && isFlate && images.length < PICTURES) {
-      const w = parseInt((dict.match(/\/Width\s+(\d+)/) || [])[1] || "0", 10);
-      const h = parseInt((dict.match(/\/Height\s+(\d+)/) || [])[1] || "0", 10);
-      const bpc = parseInt((dict.match(/\/BitsPerComponent\s+(\d+)/) || [])[1] || "8", 10);
-      if (w > 0 && h > 0 && w * h <= 4_000_000 && bpc === 8) {
-        try {
-          const px = await inflateBytes(raw, "deflate");
-          const rgb = px.length === w * h * 3;
-          const gray = px.length === w * h;
-          if (rgb || gray) {
-            const canvas = document.createElement("canvas");
-            canvas.width = w; canvas.height = h;
-            const g = canvas.getContext("2d");
-            const imgData = g.createImageData(w, h);
-            for (let i = 0, j = 0; i < w * h; i++, j += 4) {
-              if (rgb) { imgData.data[j] = px[i * 3]; imgData.data[j + 1] = px[i * 3 + 1]; imgData.data[j + 2] = px[i * 3 + 2]; }
-              else { imgData.data[j] = imgData.data[j + 1] = imgData.data[j + 2] = px[i]; }
-              imgData.data[j + 3] = 255;
-            }
-            g.putImageData(imgData, 0, 0);
-            const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.85));
-            if (blob) images.push(await shrink(blob));
-          }
-        } catch (_) { /* skip unsupported pixel format */ }
-      }
-    } else if (!isImage && textLen < 10000) {
+  let left = 0;
+  for (const picture of pictures) {
+    if (!sees || images.length === MAX_PICTURES) left += 1;
+    else {
       try {
-        const bytes = isFlate ? await inflateBytes(raw, "deflate") : raw;
-        const decoded = new TextDecoder("latin1").decode(bytes);
-        const extracted = extractPdfTextFromStream(decoded);
-        if (extracted) {
-          textLen += extracted.length + (textParts.length ? 1 : 0);
-          textParts.push(extracted);
-        }
-      } catch (_) { /* skip non-text or unsupported stream */ }
+        images.push(await shrink(picture.jpeg ? new Blob([picture.jpeg], { type: "image/jpeg" }) : await painted(await picture.dots(), picture)));
+      } catch { /* a kind of picture the browser cannot show */ }
     }
-    re.lastIndex = end + 9;
   }
-  const text = textParts.join("\n").trim();
-  if (!text && !images.length) throw new Error("Could not extract text or images from " + name + ".");
-  const meta = pages + " page" + (pages === 1 ? "" : "s") + (images.length ? " · " + images.length + " image" + (images.length === 1 ? "" : "s") : "");
-  return { kind: "pdf", name, pages, text, images, meta };
+  if (text === "" && images.length === 0) {
+    throw new Error(left > 0 ? `${name} holds only pictures of its pages. Choose a model that sees pictures.` : `No words were found in ${name}${unread ? ": its letters are stored in a way that cannot be read" : ""}.`);
+  }
+  return { kind: "pdf", name, pages, text, images, left, meta: "" };
+}
+
+/** Rows of dots as a picture. @throws when there are not as many as its size says */
+async function painted(dots, { width, height }) {
+  const each = dots === null ? 0 : dots.length / (width * height);
+  if (![1, 3].includes(each)) throw new Error("not a plain picture");
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const g = canvas.getContext("2d");
+  const image = g.createImageData(width, height);
+  for (let i = 0, from = 0, to = 0; i < width * height; i++, from += each, to += 4) {
+    for (let c = 0; c < 3; c++) image.data[to + c] = dots[from + (each > 1 ? c : 0)];
+    image.data[to + 3] = 255;
+  }
+  g.putImageData(image, 0, 0);
+  return new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85));
 }
 
 /** @returns the picture as a data URL small enough to send. @throws when it is not a picture */

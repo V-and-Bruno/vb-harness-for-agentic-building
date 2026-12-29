@@ -20,7 +20,7 @@ Six short finishing touches followed. The two attempts that failed first are des
 ## 2. Make the project
 
 1. On the start page, click **Make a website**.
-2. Type a name without spaces: `tidewater-clay`. Leave **Website** chosen.
+2. Type a name without spaces: `tidewater-clay`. Leave **VB Scoot** chosen.
 3. Click **Continue**. The app shows what it will do. Nothing has happened yet.
 4. Click **Create project**. This takes a minute or more, because it downloads VB Scoot.
 

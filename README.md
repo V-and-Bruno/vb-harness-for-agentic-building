@@ -323,7 +323,11 @@ switched to **Build**, for you to edit and send: nothing starts until you do.
 - With a model that calls tools, the chat can look through one project: it can list, read and search the files git
   tracks, and nothing else. Files that look like secrets stay out of its reach, and what it looked at is listed above
   the reply. What it reads goes to your model server, so you choose the project; by default there is none.
-- The **+** button adds a picture (for models that see them), a table (`.csv`, `.xlsx`) or a PDF.
+- Drag files anywhere onto the page, paste them, or use the **+** button: pictures (for models that see them), PDF, Word, PowerPoint,
+  Excel and CSV files, and any text file. The page takes the words out of them, the model gets those, and the files stay as they are.
+  How much of a long file fits depends on the model's memory; the chat says when a part is cut. Files that look like keys or passwords are refused.
+- Name a file in your own words ("the spring-prices PDF in my Downloads") and the app offers to attach it. The model never opens a file
+  of yours by itself: nothing is read until you click.
 - A Figma link you type is opened for you, with [your `FIGMA_TOKEN`](#building-from-a-figma-design).
 - A long chat fills the model's context. The earlier turns are summed up by themselves when it is
   [80% full](#skills-tool-servers-and-long-chats); `/compact` does it at once, and `/clear` empties the chat.
@@ -423,7 +427,8 @@ goes to that tool's company, under your plan with them. One difference: GPT's to
 own sandbox that cannot write files.
 
 Everything the harness knows about a tool is in [`assistants.json`](assistants.json). Claude has been tested with the real tool.
-OpenCode 1.1, 1.14, 1.19 and 2.4 were run with a stand-in model that asked for commands, writes and files outside the
+Pictures you add to a chat go to every assistant whose model sees them: tested with Claude, and with OpenCode 1.14 and two of its models. For GPT
+and Gemini they follow the tools' source code and documentation, untested. OpenCode 1.1, 1.14, 1.19 and 2.4 were run with a stand-in model that asked for commands, writes and files outside the
 folder: all were refused. Older ones ignore the limits, so the harness does not use them. GPT and Gemini follow their makers' documentation and were tested with stand-ins only, so please
 [tell us](https://github.com/V-and-Bruno/vb-harness-for-agentic-building/issues) if one does not answer.
 
@@ -761,8 +766,8 @@ three ways:
   wrong. A folder without version history (git) gets it when you add it; the dialog says so first. Linked folders are
   stored by name in your `config.json`.
 - **From the internet.** A shallow clone of an `https://` URL into `projects/<name>`.
-- **New project.** Pick a starter. **Website** is the one we recommend for a website: it uses
-  [VB Scoot](#websites-with-vb-scoot) (`npm create vb-scoot@latest`). The others are **Plain HTML**, **Astro**, **Next.js** and
+- **New project.** Pick a starter. [**VB Scoot**](#websites-with-vb-scoot) is the one we recommend for a website
+  (`npm create vb-scoot@latest`). The others are **Plain HTML**, **Astro**, **Next.js** and
   **Vite + React**. Astro, Next.js and Vite
   run their official `create` command (`npm create astro@latest`, `npx create-next-app@latest`,
   `npm create vite@latest`) into `projects/<name>`. **Plain HTML** downloads nothing: it writes `index.html`,
@@ -899,8 +904,8 @@ is work a small local model can manage.
 **Pick Astro, Next.js or Vite instead** when you want to write the code yourself, or when you build another kind of app. VB Scoot
 is not made for bookings or payments.
 
-1. On the start page, choose **Make a website**, give it a name, and click **Continue**, then **Create project**. (Or: **Add a project → New
-   project → Website**. **Website with sign-in** also keeps what people send you.)
+1. On the start page, choose **Make a website**, give it a name, and click **Continue**, then **Create project**. **VB Scoot** is picked
+   already; Astro, Next.js, Vite + React and plain HTML are next to it, and **VB Scoot + sign-in** also keeps what people send you.
 2. In **Build**, say what the site is for: its name, what you offer, how to reach you. A link to a Figma frame works too.
 3. The model answers VB Scoot's questions from what you wrote. If a fact is missing, the card asks you.
 4. Click **Preview** to look at the site, keep the result when you like it, and click **Put it online** (or **Keep and put

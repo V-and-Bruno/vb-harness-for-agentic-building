@@ -32,11 +32,13 @@ export interface Task {
   type: (typeof COMMIT_TYPES)[number] | null;
 }
 
-export interface Question { text: string; blocking: boolean }
+/** options: short answers the user can pick from; they may always answer in their own words. */
+export interface Question { text: string; blocking: boolean; options: string[] }
 
 /** A validated plan. Checks against the repository (paths, sizes) live in checks.ts. */
 export interface Plan { tasks: Task[]; questions: Question[] }
 
+const [MAX_OPTIONS, MAX_OPTION] = [4, 160];
 const unique = (list: readonly string[]): string[] => [...new Set(list)];
 const tests = (task: Task): Extract<Acceptance, { kind: "test" }>[] => task.acceptance.filter((a) => a.kind === "test");
 
@@ -126,7 +128,7 @@ export function planJson(plan: Plan): Json {
       const { delete: removed, ...rest } = files;
       return { ...t, files: removed.length === 0 ? rest : files, ...(type === null ? {} : { type }) };
     }),
-    questions: plan.questions,
+    questions: plan.questions.map(({ options, ...q }) => (options.length === 0 ? q : { ...q, options })),
   };
 }
 
@@ -150,10 +152,17 @@ export function parsePlan(raw: unknown, root: string | null = null): Plan {
   const questions = parse.array(parse.field(h, "questions", []), "questions").map((q, i) => {
     const path = `questions[${i}]`;
     const o = parse.object(q, path);
-    parse.knownKeys(o, ["text", "blocking"], path);
-    return { text: parse.str(o["text"], `${path}.text`), blocking: parse.bool(parse.field(o, "blocking", false), `${path}.blocking`) };
+    parse.knownKeys(o, ["text", "blocking", "options"], path);
+    return { text: parse.str(o["text"], `${path}.text`), blocking: parse.bool(parse.field(o, "blocking", false), `${path}.blocking`), options: optionsOf(parse.field(o, "options", [])) };
   });
   return { tasks: list, questions };
+}
+
+// Only an offer to the user: what is not a short answer is left out, and never costs the plan. One alone is no choice.
+function optionsOf(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string").map((v) => v.replace(/\s+/g, " ").trim()).filter((v) => v !== "" && v.length <= MAX_OPTION) : [];
+  const few = unique(list).slice(0, MAX_OPTIONS);
+  return few.length > 1 ? few : [];
 }
 
 function parseTask(raw: unknown, path: string, root: string | null): Task {

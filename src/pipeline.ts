@@ -152,7 +152,7 @@ export class Pipeline {
       if (answers.length !== questions.length) throw new ConfigError(`run ${runId} has ${questions.length} blocking questions; got ${answers.length} answers`);
       const session = this.#pickUp(store, run, o);
       const pairs = [...answersOf(run), ...questions.map((q, i): [string, string] => [q, answers[i] ?? ""])];
-      store.updateRun({ answers: pairs, questions: [], status: "planning" });
+      store.updateRun({ answers: pairs, questions: [], questionOptions: [], status: "planning" });
       return this.#planAndRun(session, requestOf(store), pairs);
     });
   }
@@ -265,10 +265,11 @@ export class Pipeline {
       store.updateRun({ status: "plan_rejected", exitCode: 1, error });
       return result(store, "plan_rejected", 1, { issues, planPath, error });
     }
-    const questions = plan.questions.filter((q) => q.blocking).map((q) => q.text);
+    const asked = plan.questions.filter((q) => q.blocking);
+    const questions = asked.map((q) => q.text);
     if (questions.length > 0) {
       for (const q of questions) setup.events.emit("plan", "question", { detail: q.slice(0, 300) });
-      store.updateRun({ status: "waiting", questions, exitCode: EXIT_WAITING });
+      store.updateRun({ status: "waiting", questions, questionOptions: asked.map((q) => q.options), exitCode: EXIT_WAITING });
       return waiting(store);
     }
     if (store.readRun()["planOnly"] === true) {

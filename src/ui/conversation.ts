@@ -138,9 +138,9 @@ export class Conversation {
   isBusy(chat: string): boolean { return [...this.#jobs.values()].some((j) => j.chat === chat && j.started); }
 
   /** What the chosen model can do: measured by the probe, never assumed (I1). */
-  async abilities(choice: ModelChoice | null): Promise<{ images: boolean; tools: boolean }> {
+  async abilities(choice: ModelChoice | null): Promise<{ images: boolean; tools: boolean; contextTokens: number | null }> {
     const caps = await this.#capabilities(choice);
-    return { images: caps?.images === "native", tools: caps?.toolCalls === "native" || (caps !== null && toolOf(this.#choice(choice).profile.baseUrl) !== null) };
+    return { contextTokens: caps?.contextTokens ?? null, images: caps?.images === "native", tools: caps?.toolCalls === "native" || (caps !== null && toolOf(this.#choice(choice).profile.baseUrl) !== null) };
   }
 
   /** @returns estimated tokens the open chat uses, and the model's whole context (null when it cannot be asked) */

@@ -141,6 +141,49 @@ test("the gateway answers for an assistant in the shape of a model server", with
   await assert.rejects(gateway.get("tool:gone/models"), ModelUnavailableError);
 }));
 
+const [PNG, JPG] = ["image/png;base64,iVBORw0KGgo=", "image/jpeg;base64,/9j/4AAQ"].map((d) => `data:${d}`) as [string, string];
+
+test("pictures reach a tool as files that are gone afterwards, or inside its input, and only where it takes them", () => withDir(async (dir) => {
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8"));
+  list.one.ask.images = { each: ["--see={file}"] };
+  list.two.ask.images = { argv: ["--json"], input: { words: "{prompt}", parts: ["{images}"] }, image: { as: "{type}", data: "{data}" } };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  const a = new Assistants({ env: process.env as Env, dir, file: tools.file });
+  const ask = (id: string) => a.ask({ id, model: "default", prompt: "look", timeoutSec: 30, images: [PNG, JPG] });
+  await ask("one");
+  await ask("two");
+  const [files, inside] = tools.asked();
+  assert.deepEqual(files!.pictures, [PNG, JPG].map((d) => d.split(",")[1]));
+  assert.equal(files!.prompt, "look");
+  for (const arg of files!.args.filter((x) => x.startsWith("--see="))) assert.equal(fs.existsSync(arg.slice(6)), false, "nothing stays behind");
+  assert.ok(inside!.args.includes("--json"));
+  assert.deepEqual(JSON.parse(inside!.prompt), { words: "look", parts: [{ as: "image/png", data: "iVBORw0KGgo=" }, { as: "image/jpeg", data: "/9j/4AAQ" }] });
+  assert.deepEqual(await Promise.all(["one", "two", "gone"].map((id) => a.seesImages(id, "default"))), [true, true, false]);
+}));
+
+test("a tool that lists what its models see is believed, model by model", () => withDir(async (dir) => {
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8"));
+  const said = join(dir, "list.mjs");
+  fs.writeFileSync(said, `for (const [id, sees] of [["maker/sees", true], ["maker/blind", false]]) console.log(id + "\\n" + JSON.stringify({ id, can: { see: sees } }, null, 2));`);
+  Object.assign(list.one, { listModels: { argv: [said], images: "can.see" } });
+  list.one.ask.images = { each: ["--see={file}"] };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  const a = new Assistants({ env: process.env as Env, dir, file: tools.file });
+  assert.deepEqual((await a.modelsOf("one")).map((m) => m.id).filter((id) => id.includes("/")), ["maker/sees", "maker/blind"]);
+  assert.deepEqual(await Promise.all(["maker/sees", "maker/blind", "maker/new"].map((m) => a.seesImages("one", m))), [true, false, true]);
+}));
+
+test("the gateway hands a picture on, and marks where it was", withTools(async (a, tools) => {
+  const seen: unknown[] = [];
+  const ask = a.ask.bind(a);
+  a.ask = (o) => { seen.push(o.images); return ask(o); };
+  await new Gateway({} as never, a).post("tool:one/chat/completions", { model: "default", messages: [{ role: "user", content: [{ type: "text", text: "What is this?" }, { type: "image_url", image_url: { url: PNG } }] }] });
+  assert.deepEqual(seen, [[PNG]]);
+  assert.match(tools.asked()[0]!.prompt, /What is this\?\s+\[Picture 1\]/);
+}));
+
 test("a conversation becomes one text", () => {
   const text = promptOf([{ role: "system", content: "S" }, { role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: [{ type: "text", text: "c" }] }]);
   assert.match(text, /^S\n\n.*\n\n## User\na\n\n## Assistant\nb\n\n## User\nc$/s);

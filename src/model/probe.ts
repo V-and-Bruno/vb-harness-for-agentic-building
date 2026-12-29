@@ -121,7 +121,7 @@ export class Probe {
    * @throws ModelUnavailableError when the server cannot be reached or does not list the configured model
    */
   async call(profile: Profile, refresh = false): Promise<Capabilities> {
-    const known = this.#http.capabilities?.(profile);
+    const known = await this.#http.capabilities?.(profile);
     if (known) return known;
     const entry = await this.#entry(profile, refresh);
     const identity = canonical(Object.fromEntries(Object.entries(entry).filter(([k]) => IDENTITY_FIELDS.includes(k))));
