@@ -77,10 +77,12 @@ export interface Chat {
   reminder?: string;
   /** hidden from the main sidebar list, shown under Archived */
   archived?: boolean;
+  /** the name of this chat's own list on the Taskmaster page */
+  tasks?: string;
 }
 
 /** What the sidebar shows; run is the chat's latest build. */
-export interface ChatSummary { id: string; title: string; updated: string; run?: string; reminder?: string; archived?: boolean }
+export interface ChatSummary { id: string; title: string; updated: string; run?: string; reminder?: string; archived?: boolean; tasks?: string }
 
 /** Chats, saved as chats/<id>.json (git-ignored, DESIGN.md 11.3). */
 export class Chats {
@@ -110,7 +112,7 @@ export class Chats {
     if (known?.sig === sig) return known.summary;
     const chat = this.#read(id);
     const run = chat?.messages.findLast((m) => m.role === "build")?.runId;
-    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run }), ...(chat.reminder === undefined ? {} : { reminder: chat.reminder }), ...(chat.archived === true ? { archived: true } : {}) };
+    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run }), ...(chat.reminder === undefined ? {} : { reminder: chat.reminder }), ...(chat.archived === true ? { archived: true } : {}), ...(chat.tasks === undefined ? {} : { tasks: chat.tasks }) };
     this.#index.set(id, { sig, summary });
     return summary;
   }
@@ -162,6 +164,20 @@ export class Chats {
       if (archived) chat.archived = true;
       else delete chat.archived;
     });
+  }
+
+  /** Name the chat's own list on the Taskmaster page. The chat stays where it is in the sidebar. @throws ParseError */
+  setTasks(id: unknown, list: unknown): void {
+    const name = oneLine(list);
+    if (name === "" || name.length > TITLE_MAX * 2 + 10) throw new ParseError("a list needs a name");
+    const chat = this.get(id);
+    chat.tasks = name;
+    writeJson(this.#path(chat.id), chat);
+  }
+
+  /** The user renamed a list: the chat it belongs to goes with it. */
+  renameTasks({ from, to }: { from: string; to: string }): void {
+    for (const c of this.list()) if (c.tasks === from) this.setTasks(c.id, to);
   }
 
   /** Add a message; the first one names the chat. */

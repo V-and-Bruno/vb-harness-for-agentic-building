@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
-import { REMOTE, get, go, post } from "./api.js";
+import { REMOTE, app, get, go, post } from "./api.js";
 import { setResult } from "./build.js";
 import { fileDiff } from "./diff.js";
 import { $, announce, button, confirmed, copyButton, dialog, el, icon, problem, redraw, remember, remembered, working } from "./dom.js";
@@ -9,16 +9,18 @@ import { highlight, langOf } from "./highlight.js";
 import { markdown } from "./markdown.js";
 import { applyDiagramCanvas, renderDiagram } from "./diagram.js";
 import { applyDesignCanvas, renderPlayground } from "./playground.js";
+import { chatTasks } from "./taskmaster.js";
 
 // The panel beside the chat: whether the result is good, what changed, the files, and the live Design Playground. An edit is
 // saved as a commit on the build's own branch; the user's project stays as it is until they merge the branch.
 
-const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"], ["design", "Design"], ["diagram", "Diagram"]];
+const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"], ["design", "Design"], ["diagram", "Diagram"], ["tasks", "Tasks"]];
 const MIN_WIDTH = 360;
 let open = null; // {card, tab, file, changes, designOpts}
 let editor = null; // {path, version, saved, text(), saving: a promise while a save runs}
 let pendingCanvas = null;
 let pendingDiagram = null;
+const TOOLS = ["design", "diagram", "tasks"]; // the tabs that need no build
 
 export const isOpen = (card) => open !== null && open.card === card;
 export const isDesignOpen = () => open !== null && open.tab === "design";
@@ -32,21 +34,22 @@ async function mayLeave() {
 /** @param file the file to show: scrolled to in Changes, opened in Files */
 export async function openPanel(card, tab, file = null, designOpts = null) {
   if (!await mayLeave()) return;
-  if (REMOTE && (tab === "design" || tab === "diagram")) return;
+  if (REMOTE && TOOLS.includes(tab)) return;
   editor = null;
   const here = open = { card, tab, file, changes: null, designOpts };
   const body = el("div", { class: "body plain" }, working("Loading"));
   const verdict = el("div");
   const count = el("span", { class: "count" });
-  const visibleTabs = card === null
-    ? (tab === "diagram" ? [["diagram", "Diagram"]] : [["design", "Design"]])
-    : (REMOTE ? [["summary", "Summary"]] : TABS);
-  const titleText = tab === "design" ? "Design" : tab === "diagram" ? "Diagram" : (card?.project || "Code");
+  const chatId = designOpts?.chatId ?? app.chat?.id ?? null;
+  const visibleTabs = REMOTE ? [["summary", "Summary"]] : TABS.filter(([id]) => (card !== null || TOOLS.includes(id)) && (id !== "tasks" || chatId !== null));
+  // What a model drew comes along once; a tab that is opened again shows what became of it.
+  const { canvas: _canvas, diagram: _diagram, ...rest } = designOpts ?? {};
+  const titleText = tab === "design" ? "Design" : tab === "diagram" ? "Diagram" : tab === "tasks" ? "Tasks" : (card?.project || "Code");
   const hideBtn = el("button", { type: "button", class: "icon-btn", title: "Hide panel", "aria-label": "Hide panel", onclick: closePanel }, icon("panelHide"));
   const topBar = el("div", { class: "bar-top" }, hideBtn, el("span", { class: "panel-title path", text: titleText }));
   const tabsRow = visibleTabs.length > 1
     ? el("div", { class: "panel-tabs" }, el("div", { class: "tabs", role: "tablist" }, visibleTabs.map(([id, name]) =>
-      el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id, null, id === "design" || id === "diagram" ? designOpts : null) }, name, id === "changes" && count))))
+      el("button", { type: "button", role: "tab", "aria-selected": String(id === tab), onclick: () => openPanel(card, id, null, rest) }, name, id === "changes" && count))))
     : null;
   $("panel").classList.toggle("is-design", tab === "design" || tab === "diagram");
   $("panel").setAttribute("aria-label", titleText);
@@ -59,9 +62,9 @@ export async function openPanel(card, tab, file = null, designOpts = null) {
       here.changes = await get(`/api/runs/${card.runId}/changes`);
       if (open !== here) return;
       count.textContent = here.changes.files.length;
-      if (tab !== "design" && tab !== "diagram") drawVerdict(verdict, here);
+      if (!TOOLS.includes(tab)) drawVerdict(verdict, here);
     }
-    const shown = (await { summary, changes, files, design, diagram }[tab](here, verdict, count)).filter(Boolean);
+    const shown = (await { summary, changes, files, design, diagram, tasks: () => chatTasks(chatId) }[tab](here, verdict, count)).filter(Boolean);
     if (open !== here) return;
     body.className = `body${tab === "changes" ? "" : tab === "files" || tab === "design" || tab === "diagram" ? " fill" : " plain"}`;
     body.replaceChildren(...shown);
@@ -95,6 +98,9 @@ export async function applyToDesign(patch) {
     applyDesignCanvas(next);
   }
 }
+
+/** Open the chat's own task list in the right-hand panel. */
+export const openTasksPanel = (card, chatId) => openPanel(card, "tasks", null, { chatId });
 
 /** Open Diagram Mode in the right-hand panel. */
 export async function openDiagramPanel(opts = {}) {

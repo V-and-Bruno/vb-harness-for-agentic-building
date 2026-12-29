@@ -41,7 +41,7 @@ import { topLevel } from "../repo/worktree.ts";
 import { isScoot } from "../scoot/stack.ts";
 import { ScootTools } from "../scoot/tools.ts";
 import { Skills, skillStates } from "../skills.ts";
-import { Notepad, NotepadDesk } from "../taskmaster.ts";
+import { Notepad, NotepadDesk, renamedList } from "../taskmaster.ts";
 import { type Trusted, TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { VERSION } from "../version.ts";
@@ -238,7 +238,18 @@ export class App {
     ["POST", /^\/api\/connections$/, (r) => jsonReply(this.#saveConnections(bodyOf(r)))],
     ["POST", /^\/api\/connections\/test$/, async (r) => jsonReply(await this.#testServer(String(bodyOf(r)["name"] ?? "")))],
     ["GET", /^\/api\/taskmaster$/, () => jsonReply({ text: this.#notepad.text(), version: this.#notepad.version(), waiting: this.#notepad.waiting(), changes: this.#notepad.changes(), trusted: this.#trust.list(this.#loaded?.config.profiles ?? new Map(), this.#defaultTrusted()), command: `node "${PROGRAM}" taskmaster --config "${this.#file}"` })],
-    ["POST", /^\/api\/taskmaster$/, (r) => jsonReply({ version: this.#notepad.save(bodyOf(r)["text"], bodyOf(r)["version"]) })],
+    ["POST", /^\/api\/taskmaster$/, (r) => {
+      const before = this.#notepad.text();
+      const version = this.#notepad.save(bodyOf(r)["text"], bodyOf(r)["version"]);
+      const renamed = renamedList(before, this.#notepad.text());
+      if (renamed !== null) this.#chats.renameTasks(renamed);
+      return jsonReply({ version });
+    }],
+    ["POST", /^\/api\/chats\/([\w-]+)\/tasks$/, (r, [id]) => {
+      if (r.remote) return errorReply(403, "Taskmaster is only available on this computer");
+      this.#chats.setTasks(id, bodyOf(r)["list"]);
+      return jsonReply({ ok: true });
+    }],
     ["POST", /^\/api\/taskmaster\/([0-9a-f]{12})\/(approve|decline)$/, (r, [id = "", answer]) => {
       this.#notepad.answer(id, answer === "approve", String(bodyOf(r)["seen"] ?? ""));
       return jsonReply({ ok: true });

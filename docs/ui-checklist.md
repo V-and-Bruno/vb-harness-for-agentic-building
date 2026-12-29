@@ -97,3 +97,6 @@ before a release, with a model server running, and note the browser and date.
 - [ ] **Settings → Phone → Share on this Wi-Fi**: the line at the top shows the address and code; a phone pairs with the
       code and can chat, build and read the summary. Changes, files, adding projects, fixes, Preview and Settings are not offered
       there. **Stop sharing** signs it out.
+- [ ] The panel beside a chat shows Design, Diagram and Tasks, also before the first build; without a chat, Design and Diagram.
+- [ ] Taskmaster: type in a new list, rename it, and stay on it. A chat's Tasks tab shows only its own list, and All shows it too.
+- [ ] Design opens on a blank canvas when nothing was designed in the chat, and "Designs in other chats" is always listed.

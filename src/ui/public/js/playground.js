@@ -8,6 +8,7 @@ import { announce, button, confirmed, dropdown, el, icon, problem, working } fro
 // over a live preview where clicking any section targets just that part. Pure DOM + CSSOM only (I15).
 
 const designDrafts = new Map();
+const lastTarget = new Map(); // chat → the project that was looked at last
 
 const MOODS = [
   {
@@ -235,17 +236,19 @@ export async function renderPlayground(opts = {}) {
     return get(`/api/design/state?${q}`);
   };
 
+  const chatId = opts.chatId || app.chat?.id || "scratch";
+  // Nothing designed yet: a blank canvas. A project's look is shown once the user picks the project here.
+  const startProject = opts.runId ? opts.project || null : lastTarget.get(chatId) ?? null;
   let state;
   try {
-    state = await loadDesignTarget(opts.project || null);
+    state = await loadDesignTarget(startProject);
   } catch (e) {
     root.replaceChildren(problem(e.message));
     return [root];
   }
 
-  const chatId = opts.chatId || app.chat?.id || "scratch";
   const draftKeyOf = (project) => `${chatId}::${opts.runId ?? ""}::${project ?? ""}`;
-  const initialDraftKey = draftKeyOf(opts.project ?? state.project);
+  const initialDraftKey = draftKeyOf(startProject ?? state.project);
   const saved = { current: [], others: [] };
   try {
     const list = await get(`/api/design/saved?chat=${encodeURIComponent(chatId)}`);
@@ -304,6 +307,7 @@ export async function renderPlayground(opts = {}) {
   }
 
   const saveDraft = () => {
+    if (!opts.runId) lastTarget.set(chatId, pg.state.project ?? null);
     designDrafts.set(draftKeyOf(pg.state.project), {
       state: pg.state,
       baseTokens: { ...pg.baseTokens },
@@ -875,9 +879,10 @@ export async function renderPlayground(opts = {}) {
 
     const children = [head, el("div", { class: "shelf" }, currentCards)];
 
-    if (saved.others.length > 0) {
+    children.push(el("h3", { text: "Designs in other chats" }));
+    if (saved.others.length === 0) children.push(el("p", { class: "note", text: "None yet. A design you make in another chat shows up here." }));
+    else {
       children.push(
-        el("h3", { text: "From other chats" }),
         el("div", { class: "shelf" }, saved.others.map((d) => {
           const small = el("small", { text: d.permitted ? "Model can read this" : (d.chatTitle || "Another chat") });
           const toggle = el("button", {

@@ -8,7 +8,7 @@ import { MOD, askDesign, buildFrom, chooseProject, loadAbilities, loadDraft, pic
 import { hasSavedDiagrams } from "./diagram.js";
 import { $, button, confirmed, dialog, el, icon, menu, remember, remembered } from "./dom.js";
 import { loadLimits } from "./limits.js";
-import { closePanel, isDesignOpen, isDiagramOpen, isEdited, isOpen, openDesignPanel, openDiagramPanel, openPanel } from "./panel.js";
+import { closePanel, isDesignOpen, isDiagramOpen, isEdited, isOpen, openDesignPanel, openDiagramPanel, openTasksPanel, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
 import { addProject } from "./projects.js";
 import { loadReminders } from "./reminders.js";
@@ -379,6 +379,10 @@ app.views = {
     const card = opts.card ?? (app.chat ? latest() : null);
     return openDiagramPanel({ ...opts, card: card && isOver(card) ? card : null, chatId: opts.chatId ?? app.chat?.id ?? null });
   },
+  tasks: () => {
+    const card = latest();
+    return openTasksPanel(card && isOver(card) ? card : null, app.chat.id);
+  },
   askDesign: (text, opts) => askDesign(text, opts),
   chats: drawChats, title: drawTop, sync: () => {
     sync();
@@ -431,6 +435,7 @@ $("chat-menu").addEventListener("click", () => {
     { label: "Shorten older messages", icon: "shrink", action: shorten },
     ...(shownCanvas === "design" ? [{ label: "Open Diagram", icon: "branch", action: () => void go("diagram") }] : []),
     ...(shownCanvas === "diagram" ? [{ label: "Open Design", icon: "palette", action: () => void go("design") }] : []),
+    ...(shownCanvas ? [{ label: "Open Tasks", icon: "checks", action: () => void go("tasks") }] : []),
     ...(proj ? [{ label: fileManagerLabel(), icon: "folder", action: () => void post("/api/projects/open", { name: proj }).catch((e) => banner(e.message)) }] : []),
     { line: true },
     { label: app.chat?.archived ? "Unarchive" : "Archive", icon: "folder", action: toggleArchive },
