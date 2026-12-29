@@ -4,10 +4,10 @@
 import { runNow, when } from "./reminders.js";
 import { REMOTE, app, assistantNames, get, go, loadState, post, probed } from "./api.js";
 import { buildCard } from "./build.js";
-import { guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } from "./composer.js";
+import { askCommand, guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } from "./composer.js";
 import { $, alive, announce, button, copy, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { takeLimits } from "./limits.js";
-import { markdown } from "./markdown.js";
+import { codeBlock, markdown } from "./markdown.js";
 import { applyToDesign, applyToDiagram } from "./panel.js";
 import { homeNote, homeProgress, loadProgress } from "./progress.js";
 import { makeWebsite } from "./projects.js";
@@ -91,8 +91,11 @@ function message(m, before, isLast, index) {
   return el("div", { class: "msg", "data-msg-index": String(index) }, m.thinking && thoughts(m.thinking, m.thinkingMs).node, read.length > 0 && lookups(read).node, m.helpers?.length > 0 && helperRows(m.helpers).node, el("div", { class: "prose" }, markdown(m.content)),
     m.finish === "length" && el("p", { class: "note", text: "The answer was cut off: the model reached its limit." }),
     missed && el("p", { class: "note", text: `Note: ${missed} was not asked for this reply.` }),
-    pageRows(m.read), after(m.content, isLast, m.usage, m.buildable));
+    unproven(m.unfound), pageRows(m.read), after(m.content, isLast, m.usage, m.buildable));
 }
+
+/** What Agent said that is in no file it read, as it stands there. */
+const unproven = (all = []) => all.length > 0 && el("p", { class: "remark unproven", text: `Not in the files as written, so check it: ${all.join(", ")}` });
 
 /** What a reply did with the Taskmaster page. */
 function pageRows(steps = []) {
@@ -246,12 +249,13 @@ function thoughts(text = "", ms = null) {
 function lookups(steps = []) {
   const list = el("div");
   const label = el("span");
-  let [n, project] = [0, true];
+  let [n, project, files] = [0, true, false];
   const add = (s) => {
-    const verb = { search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", read_session_designs: "Read saved designs:", update_design: "Updated Design canvas:", diagram_manual: "Checked Diagram catalog:", update_diagram: "Updated Diagram:" }[s.tool] ?? "Looked at";
+    const verb = { list_files: "Looked into", find_files: "Searched for", read_files: "Read", run_command: "Ran", run_own_command: "Ran", files: "Tried", search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", read_session_designs: "Read saved designs:", update_design: "Updated Design canvas:", diagram_manual: "Checked Diagram catalog:", update_diagram: "Updated Diagram:" }[s.tool] ?? "Looked at";
     list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma"].includes(s.tool) ? " (it did not work)" : " (not found)"}` }));
+    files ||= /_files$|^run_\w*command$/.test(s.tool);
     project &&= !["skill", "mcp", "figma"].includes(s.tool);
-    label.textContent = `${project ? "Looked at your project" : "Looked things up"} (${n += 1})`;
+    label.textContent = `${files ? "Looked at your files" : project ? "Looked at your project" : "Looked things up"} (${n += 1})`;
   };
   steps.forEach(add);
   return { node: el("details", { class: "thoughts" }, el("summary", {}, icon("right"), label), list), add };
@@ -312,6 +316,7 @@ export function streamReply(id, chat, again) {
     clearTimeout(timer);
     wait.remove();
     if (streams.get(chat.id)?.id === id) streams.delete(chat.id);
+    askCommand(chat.id, null);
     if (app.chat?.id === chat.id) app.chat = await get(`/api/chats/${chat.id}`).catch(() => app.chat);
     go("chats");
     go("sync");
@@ -345,6 +350,12 @@ export function streamReply(id, chat, again) {
     if (looked === null) node.insertBefore((looked = lookups()).node, body);
     looked.add(d);
   });
+  on("command", (d) => {
+    wait.remove();
+    if (d.waits) return askCommand(chat.id, d);
+    node.insertBefore(el("details", { class: "thoughts" }, el("summary", {}, icon("right"), `Runs a command it wrote: ${d.description}`), el("div", {}, el("p", { text: d.action }), codeBlock(d.writtenFor, d.command))), body);
+  });
+  on("commandOver", () => askCommand(chat.id, null));
   on("helper", (d) => {
     wait.remove();
     if (asked === null) node.insertBefore((asked = helperRows()).node, body);
@@ -373,7 +384,7 @@ export function streamReply(id, chat, again) {
       if (code) void applyToDiagram({ title: "Diagram", code });
     }
     const buildable = d.finish === "stopped" ? false : d.buildable;
-    node.append(...pageRows(steps), ...[after(text, true, d.usage, buildable)].filter(Boolean));
+    node.append(...[unproven(d.unfound)].filter(Boolean), ...pageRows(steps), ...[after(text, true, d.usage, buildable)].filter(Boolean));
     announce("The reply is finished.");
     void end().then(guessNext);
   });

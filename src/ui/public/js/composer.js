@@ -8,6 +8,7 @@ import { careIcon } from "./icons.js";
 import { limitsOf } from "./limits.js";
 import { dropGuess, guess, hasGuess, takeGuess } from "./suggest.js";
 import { DOCUMENTS, MAX_FILES, MAX_PICTURES, isPicture, readDocument, shrink } from "./files.js";
+import { codeBlock } from "./markdown.js";
 import { addProject, applyFix, makeWebsite, preview } from "./projects.js";
 import { agrees } from "./reminders.js";
 
@@ -31,6 +32,7 @@ const draftKey = () => `draft.${app.chat?.id ?? "new"}`;
 let chosen = remembered("project"); // what Build works in
 let looksAt = ""; // what Chat may read: nothing, until the user says so
 let picked = null; // the model of the next new chat
+let opened = { chat: null, folders: [] }; // what Agent may look into, for one chat: nothing, until the user says so
 
 const named = (name) => app.projects.find((p) => p.name === name) ?? null;
 export const project = () => mode === "build" ? named(chosen) ?? app.projects[0] ?? null : named(looksAt);
@@ -38,7 +40,7 @@ export const setMode = (now) => {
   mode = now;
   say(null);
 };
-export const toggleMode = () => setMode(mode === "chat" ? "build" : "chat");
+export const toggleMode = () => setMode({ chat: "build", build: REMOTE ? "chat" : "agent", agent: "chat" }[mode]);
 
 const THINKING_ORDER = ["off", "low", "medium", "high", "max"];
 const THINKING_LABEL = { off: "Off", low: "Low", medium: "Medium", high: "High", max: "Max" };
@@ -133,11 +135,14 @@ export function sync() {
   const building = mode === "build";
   const [p, m] = [project(), model()];
   const reminding = Boolean(app.chat?.reminder); // it only talks about the Taskmaster page
-  if (reminding && building) return setMode("chat");
+  const agent = mode === "agent";
+  if ((reminding && mode !== "chat") || (agent && REMOTE)) return setMode("chat");
   $("mode-chat").parentElement.hidden = reminding;
-  $("mode-chat").setAttribute("aria-checked", String(!building));
+  $("mode-chat").setAttribute("aria-checked", String(mode === "chat"));
+  $("mode-agent").setAttribute("aria-checked", String(agent));
+  $("mode-agent").hidden = REMOTE;
   $("mode-build").setAttribute("aria-checked", String(building));
-  $("project").hidden = reminding || !configured || (building && p === null) || (!building && (!can.tools || app.projects.length === 0));
+  $("project").hidden = agent || reminding || !configured || (building && p === null) || (!building && (!can.tools || app.projects.length === 0));
   pick("project", "folder", p?.name ?? (building ? "Project" : "No project"), { bad: building && p !== null && p.error !== null, title: building ? "Where the code is written" : "What the model may look at" });
   $("care").hidden = !building || !configured || REMOTE;
   pick("care", careIcon(app.state.mode), efforts.find((e) => e.id === app.state.mode)?.label ?? "Custom", { title: "How careful to be" });
@@ -152,18 +157,21 @@ export function sync() {
         : lv ? `${m.label} · Thinking: ${THINKING_LABEL[lv]}` : m.label,
     });
   }
-  input().placeholder = reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
+  input().placeholder = agent ? "Ask about your files" : reminding ? "Reply" : building && p?.stack === "scoot" ? "Tell me about the website: its name, what it is for, how to reach you" : building ? "Describe what to build" : "Ask anything, or plan what to build";
   input().style.height = "auto";
   input().style.height = `${Math.min(input().scrollHeight, 260)}px`;
-  const empty = input().value.trim() === "" && (building || pictures.length + documents.length === 0);
+  const empty = input().value.trim() === "" && (mode !== "chat" || pictures.length + documents.length === 0);
   $("send").title = live !== null ? "Steer (stop current reply and send)" : building ? "Start building" : "Send";
   $("send").hidden = live !== null && empty;
   $("stop").hidden = live === null;
-  $("send").disabled = !configured || empty || sending || reading > 0 || (building && (p === null ? REMOTE || lacks("git") : p.error !== null));
-  if (!waits()) closeQuestion();
+  $("send").disabled = !configured || empty || sending || reading > 0 || (agent && !mayAgent(m)) || (building && (p === null ? REMOTE || lacks("git") : p.error !== null));
+  drawCommand();
+  if (asks === null && !waits()) closeQuestion();
   const offered = suggested();
-  $("attached").hidden = pictures.length + documents.length + offered.length === 0;
-  $("attached").replaceChildren(...pictures.map((src, i) => chip(el("span", { class: "shot" }, el("img", { src, alt: `Picture ${i + 1}` })), () => pictures.splice(i, 1))),
+  $("attached").hidden = !agent && pictures.length + documents.length + offered.length === 0;
+  if (agent) $("attached").replaceChildren(...folders().map((f) => chip(el("span", { title: f.path }, icon("folder"), el("span", { class: "path", text: f.name })), () => openFolders(folders().filter((x) => x !== f)))),
+    folders().length < MAX_FOLDERS && el("button", { type: "button", class: "chip choice", onclick: () => askForFolder() }, icon("folderPlus"), folders().length === 0 ? "Open a folder" : "Another folder"));
+  else $("attached").replaceChildren(...pictures.map((src, i) => chip(el("span", { class: "shot" }, el("img", { src, alt: `Picture ${i + 1}` })), () => pictures.splice(i, 1))),
     ...documents.map((d, i) => chip(el("span", {}, icon(["csv", "xlsx"].includes(d.kind) ? "sheet" : "file"), el("span", { class: "path", text: d.name })), () => documents.splice(i, 1))), ...offered);
   $("note").replaceChildren(...[saying ?? hint(building, p)].flat().filter(Boolean));
 }
@@ -210,6 +218,7 @@ function hint(building, p) {
   const m = model();
   if (m?.error) return [`${nameOf(m)} is not ${assistantOf(m) ? "installed" : "running"}.`, REMOTE ? null : button(assistantOf(m) ? "Open Assistants" : "Open Models", () => go("settings", assistantOf(m) ? "assistants" : "models"), { quiet: true })];
   if (app.chat?.reminder && m && m.place !== "here") return m.place === "online" ? "Online model: this chat and your page are sent to it." : "This model runs on another computer in your network.";
+  if (mode === "agent") return mayAgent(m) ? "It looks into these folders. Any other command is shown to you." : m?.model === "auto" ? "Choose a model by its name for Agent." : `${nameOf(m)} cannot be used for Agent: it could run commands by itself.`;
   if (!building) return null;
   if (pictures.length + documents.length > 0) return "Pictures and files work in Chat. Ask there for a description, then build from it.";
   if (p === null && REMOTE) return "Add a project on the computer first.";
@@ -219,6 +228,87 @@ function hint(building, p) {
   if (p.error !== null) return [el("span", { class: "needs", text: `${sentence(p.error)} ` }), ...(REMOTE ? [] : p.fixes.map((f) => button(f.label, () => applyFix("/api/projects/fix", { name: p.name, fix: f.id }, () => sync()), { title: f.command })))];
   if (lacks("npm")) return needs("Checks need Node.js, which is free.", "Get Node.js", "https://nodejs.org/en/download");
   return "Your project changes only when you keep the result.";
+}
+
+// --- the folders that Agent may look into ---
+
+const MAX_FOLDERS = 5;
+const mayAgent = (m) => !m || m.reminds === true;
+const folders = () => {
+  if (opened.chat !== app.chat) opened = { chat: app.chat, folders: (app.chat?.agent?.folders ?? []).map((path) => ({ path, name: path.split("/").at(-1) })) };
+  return opened.folders;
+};
+const openFolders = (now) => { opened = { chat: app.chat, folders: now }; };
+let asks = null; // what Agent asks before it starts: "folder" or "online"
+
+function ask(kind, title, what, ...actions) {
+  asks = kind;
+  $("asking").classList.toggle("wide", kind.startsWith("command"));
+  $("asking").replaceChildren(el("h3", { id: "asking-title", text: title }), el("div", { class: "found" }, what), el("div", { class: "row" }, actions));
+  $("asking").hidden = false;
+  sync();
+  $("asking").querySelector("button")?.focus({ focusVisible: false });
+}
+
+/** Which folder: the usual ones, or any other. @param then what goes on once there is one */
+async function askForFolder(then = null) {
+  const open = async (path) => {
+    try {
+      const folder = await post("/api/agent/folder", { path });
+      if (!folders().some((f) => f.path === folder.path)) openFolders([...folders(), folder]);
+      closeQuestion();
+      say(null);
+      if (then !== null) return then();
+      input().focus();
+    } catch (e) {
+      say(e.message, true);
+    }
+  };
+  const usual = (await get("/api/agent/folders").catch(() => ({ folders: [] }))).folders.filter((u) => !folders().some((f) => f.path === u.path));
+  ask("folder", "Which folder may it look into?",
+    [...usual.map((u) => el("button", { type: "button", class: "chip choice", title: u.path, onclick: () => open(u.path) }, icon("folder"), u.name)),
+      el("button", { type: "button", class: "chip choice", onclick: async () => {
+        const { path } = await post("/api/projects/pick").catch(() => ({}));
+        if (path) await open(path);
+      } }, icon("folderPlus"), "Another folder…")],
+    button("Cancel", () => { closeQuestion(); sync(); }, { quiet: true }));
+}
+
+const commands = new Map(); // by chat: the command of its own that a model waits to run
+
+/** A model wants to run a command it wrote; null when that is over. */
+export function askCommand(chatId, d) {
+  if (d === null) commands.delete(chatId);
+  else commands.set(chatId, d);
+  sync();
+}
+
+// Drawn again when the user comes back to the chat, gone in every other one.
+function drawCommand() {
+  const d = commands.get(app.chat?.id);
+  if (d === undefined) return asks?.startsWith("command") && closeQuestion();
+  if (asks === `command ${d.id}`) return;
+  const answer = async (allow) => {
+    commands.delete(app.chat?.id);
+    closeQuestion();
+    await post(`/api/agent/commands/${d.id}`, { allow }).catch((e) => say(e.message, true));
+  };
+  ask(`command ${d.id}`, "Run a command the model wrote?", [el("p", { text: d.description }), el("p", {}, el("strong", { text: "What it does, says the model: " }), d.action), codeBlock(d.writtenFor, d.command),
+    el("p", { class: "note", text: "Nobody checked it. It can change or delete files anywhere on this computer, and that cannot be undone here." })],
+  button("Don't run it", () => answer(false), { quiet: true }), button("Run it once", () => answer(true), { primary: true }));
+}
+
+/** @returns whether the user must first agree that files leave this computer */
+const mustAgree = (m) => {
+  if (!m || m.place === "here") return false;
+  const { agent } = app.chat ?? {};
+  return !(agent?.agreed.includes(`${m.profile} · ${m.model}`) && folders().every((f) => agent.folders.includes(f.path)));
+};
+
+function askOnline(m) {
+  ask("online", m.place === "online" ? `Send files to ${nameOf(m)}, online?` : `Send files to ${nameOf(m)}, on another computer?`,
+    el("p", { class: "note", text: `It reads what it needs from ${folders().map((f) => f.name).join(", ")}. That text leaves this computer. Files that look like passwords or keys stay here.` }),
+    button("Not now", () => { closeQuestion(); sync(); }, { quiet: true }), button("Send them", () => { closeQuestion(); return send(true); }, { primary: true }));
 }
 
 /** Work in a project from now on; without a name, only show the list again. */
@@ -549,8 +639,12 @@ export function pickModel(anchor = $("model")) {
 
 // --- sending messages ---
 
-export async function send() {
+export async function send(agreed = false) {
   if ($("send").disabled || sending) return;
+  if (mode === "agent") {
+    if (folders().length === 0) return askForFolder(() => send());
+    if (agreed !== true && mustAgree(model())) return askOnline(model());
+  }
   if (mode === "chat") {
     await findNamed();
     if (sending) return;
@@ -585,7 +679,7 @@ export async function send() {
       say("Making the project…");
       await newProject(text);
     }
-    const body = sendMode === "build" ? { mode: sendMode, text, project: project().name, model: modelChoice() } : { mode: sendMode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
+    const body = sendMode === "build" ? { mode: sendMode, text, project: project().name, model: modelChoice() } : sendMode === "agent" ? { mode: sendMode, text, folders: folders().map((f) => f.path), agreed: agreed === true } : { mode: sendMode, text, ...(reads ? { reads } : {}), images: pictures, files: documents };
     say(null);
     const chat = app.chat ?? await post("/api/chats", { model: modelChoice() });
     await post(`/api/chats/${chat.id}/send`, body).then(async (sent) => {
@@ -658,7 +752,7 @@ export function askDesign(text, { targetMode = "chat", projectName = null } = {}
 /** Put files in the box, whatever way they came. Those that cannot be used are said, and the others still count. */
 async function attach(files) {
   if (files.length === 0) return;
-  const moved = mode === "build";
+  const moved = mode !== "chat";
   if (moved) setMode("chat");
   reading += 1;
   say(`Reading ${files.length === 1 ? files[0].name : `${files.length} files`}…`);
@@ -759,6 +853,7 @@ function askAboutFiles() {
 }
 
 function closeQuestion() {
+  asks = null;
   if ($("asking").hidden) return;
   const inside = $("asking").contains(document.activeElement);
   $("asking").hidden = true;
@@ -830,7 +925,7 @@ function add() {
 }
 
 export function wireComposer() {
-  for (const now of ["chat", "build"]) $(`mode-${now}`).addEventListener("click", () => {
+  for (const now of ["chat", "build", "agent"]) $(`mode-${now}`).addEventListener("click", () => {
     if (app.chat === null) remember("homeMode", now); // how the next new chat begins
     setMode(now);
   });

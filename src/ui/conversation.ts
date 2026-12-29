@@ -29,6 +29,9 @@ import type { Chat, Chats, Message, ModelChoice, ReadStep } from "./chats.ts";
 import type { DesignStore } from "./design-store.ts";
 import type { EventSink } from "./http.ts";
 import { RequestFilter, writtenAs } from "./requests.ts";
+import { FileRequestFilter, FolderBench, type FileRequest, MAX_LOOKS, fileRequestAsWritten, notInSources, seesCode } from "./folder-bench.ts";
+import { type FolderPlace, OpenFolders } from "./folders.ts";
+import { type OwnCommand, SHELL, describeCommands } from "./safe-commands.ts";
 import { type Helper, MAX_ASKS, type PageAccess, Workbench, type WorkbenchOptions } from "./workbench.ts";
 
 const SUMMARY_TOKENS = 600;
@@ -84,6 +87,8 @@ export interface ConversationOptions {
   desk?: NotepadDesk;
   /** per-session saved designs and cross-session share permissions */
   designStore?: DesignStore;
+  /** what Agent needs to look into folders, and throws unless this model may be used for it in this chat */
+  agent?: { place: FolderPlace; env: Env; guard: (chat: Chat, profile: Profile, model: string) => void; /** its own commands run without asking the user each time */ trusts: (profile: Profile) => boolean };
   /** the user trusts this very model with the Taskmaster page */
   trusts?: (profile: Profile, model: string) => boolean;
   /** carries out a request that a trusted model left on the desk */
@@ -141,6 +146,12 @@ export class Conversation {
   async abilities(choice: ModelChoice | null): Promise<{ images: boolean; tools: boolean; contextTokens: number | null }> {
     const caps = await this.#capabilities(choice);
     return { contextTokens: caps?.contextTokens ?? null, images: caps?.images === "native", tools: caps?.toolCalls === "native" || (caps !== null && toolOf(this.#choice(choice).profile.baseUrl) !== null) };
+  }
+
+  /** @returns the very model that answers in a chat now: one that is chosen by itself is asked for its name */
+  async answersWith(chat: Chat): Promise<{ profile: Profile; model: string }> {
+    const { profile, model } = this.#choiceOf(chat);
+    return { profile, model: model === "auto" ? (await this.#o.probe.call({ ...profile, model })).modelId : model };
   }
 
   /** @returns estimated tokens the open chat uses, and the model's whole context (null when it cannot be asked) */
@@ -251,6 +262,7 @@ export class Conversation {
     const last = chat.messages.findLast((m) => m.role === "user");
     if (last?.designError !== undefined) events.event("notice", { text: last.designError });
     const reminder = chat.reminder !== undefined;
+    if (last?.mode === "agent" && !reminder) return this.#agentReply(chat, profile, model, caps, signal, events, remote);
     const reading = reminder ? null : await this.#reading(last?.reads, caps);
     const assistant = toolOf(profile.baseUrl) === null || reminder ? null : await this.#assistantExtras(last?.reads, events);
     const trusted = !remote && this.#o.desk !== undefined && this.#o.trusts?.(profile, model === "auto" ? caps.modelId : model) === true;
@@ -347,6 +359,99 @@ export class Conversation {
         ...(bench.answers.length === 0 ? {} : { helpers: bench.answers.filter(Boolean) }), ...(usage === null ? {} : { usage }) });
     }
     events.event("done", { finish, ...(reminder || finish === "stopped" ? {} : { buildable }), ...(ms === null ? {} : { thinkingMs: ms }), ...(usage === null ? {} : { usage }) });
+  }
+
+  readonly #asked = new Map<string, (yes: boolean) => void>();
+
+  /** The user's answer to one command of Agent. @returns whether it was still waited for */
+  answerCommand(id: string, yes: boolean): boolean {
+    const answer = this.#asked.get(id);
+    answer?.(yes);
+    return answer !== undefined;
+  }
+
+  // The user sees every command a model wrote. It waits for their yes, one command at a time, unless the assistant is trusted with it.
+  async #allow(c: OwnCommand, trusted: boolean, signal: AbortSignal, events: EventSink): Promise<boolean> {
+    const id = randomBytes(8).toString("hex");
+    events.event("command", { id, command: c.command, description: c.description, action: c.action, writtenFor: SHELL, waits: !trusted });
+    if (trusted || signal.aborted) return !signal.aborted;
+    const no = (): void => { this.answerCommand(id, false); };
+    signal.addEventListener("abort", no, { once: true });
+    try {
+      return await new Promise<boolean>((done) => { this.#asked.set(id, done); });
+    } finally {
+      this.#asked.delete(id);
+      signal.removeEventListener("abort", no);
+      events.event("commandOver", { id });
+    }
+  }
+
+  // Agent looks into the folders the user opened (I16). It has tools of its own and none of the others: no tool servers, skills,
+  // other models or pages, and an assistant's own tools are off, as for a reminder.
+  async #agentReply(chat: Chat, profile: Profile, model: string, caps: Capabilities, signal: AbortSignal, events: EventSink, remote: boolean): Promise<void> {
+    const { agent } = this.#o;
+    if (agent === undefined || remote) throw new ConfigError("Agent works only on the computer that runs the harness");
+    agent.guard(chat, profile, model === "auto" ? caps.modelId : model);
+    const folders = new OpenFolders(chat.agent?.folders ?? [], agent.place);
+    if (folders.labels.length === 0) throw new ConfigError("open a folder first");
+    const room = Math.floor(caps.contextTokens * TOOL_SHARE * CHARS_PER_TOKEN);
+    const native = caps.toolCalls === "native";
+    const withCode = seesCode(caps.contextTokens);
+    const bench = new FolderBench(folders, room, events, { env: agent.env, home: agent.place.own, signal, withCode, allow: (c) => this.#allow(c, agent.trusts(profile), signal, events) });
+    const system = renderPrompt("agent_system", { folders: folders.labels, tools: native, commands: native ? [] : describeCommands(withCode), writtenFor: SHELL });
+    const messages = await this.#fit(chat, profile, caps, { system, tail: "", tools: true }, events);
+    const question = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
+    const [uses, time]: [TokenUse[], ThinkingTimer] = [[], new ThinkingTimer(this.#clock)];
+    let [text, thinking, finish] = ["", "", ""];
+    const show = (words: string): void => {
+      if (words === "") return;
+      text += words;
+      events.event("text", { text: words });
+    };
+    const level = chat.model?.thinking ?? null;
+    let off: ThinkingControl | null = level === "off" && caps.thinkingControl !== "none" ? caps.thinkingControl : null;
+    for (let round = 0; ; round += 1) {
+      const before = text.length;
+      const filter = native ? null : new FileRequestFilter();
+      const answer = await this.#o.stream.call({
+        profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off,
+        ...(level !== null && off === null ? { thinking: { level, control: caps.thinkingControl } } : {}),
+        tools: native ? bench.definitions : null, toolChoice: native && !bench.more ? "none" : null, countTokens: caps.streamUsage === "native",
+        onPiece: (piece) => {
+          time.piece(piece.kind);
+          if (piece.kind === "text") return show(filter === null ? piece.text : filter.feed(piece.text));
+          thinking += piece.text;
+          events.event("thinking", { text: piece.text });
+        },
+      });
+      if (answer.usage) uses.push(withTime(answer.usage, caps.promptTps));
+      if (filter !== null) show(filter.flush());
+      ({ finish } = answer);
+      const wanted: FileRequest[] = filter?.found ?? [];
+      const said = text.slice(before);
+      if (finish === "length" && said.trim() === "" && answer.calls.length === 0 && wanted.length === 0 && off === null && caps.thinkingControl !== "none") {
+        off = caps.thinkingControl;
+        events.event("notice", { text: RETRY_NOTICE });
+        continue;
+      }
+      if (finish === "stopped" || round > MAX_LOOKS) break;
+      if (native && answer.calls.length > 0 && bench.more) await lookUp(bench, answer.calls, said, messages);
+      else if (wanted.length > 0) messages.push({ role: "assistant", content: `${said}\n${wanted.map(fileRequestAsWritten).join("\n")}`.trim() }, { role: "user", content: await bench.answer(wanted) });
+      else break;
+      if (signal.aborted) {
+        finish = "stopped";
+        break;
+      }
+      if (text.length > before && !text.endsWith("\n\n")) show("\n\n");
+    }
+    if (text.trim() === "" && finish !== "stopped") return events.event("error", { error: "The model gave no answer. Ask a narrower question, or choose another model." });
+    const unfound = finish === "stopped" ? [] : notInSources(text, `${question}\n${bench.seen}`);
+    const usage = sumUse(uses);
+    if (text.trim() !== "" || thinking !== "") {
+      this.#o.chats.append(chat.id, { role: "assistant", mode: "agent", content: text, model: `${profile.name} · ${model}`, finish, buildable: false, read: bench.steps, ...(unfound.length === 0 ? {} : { unfound }),
+        ...(thinking === "" ? {} : { thinking }), ...(time.ms === null ? {} : { thinkingMs: time.ms }), ...(usage === null ? {} : { usage }) });
+    }
+    events.event("done", { finish, buildable: false, ...(unfound.length === 0 ? {} : { unfound }), ...(time.ms === null ? {} : { thinkingMs: time.ms }), ...(usage === null ? {} : { usage }) });
   }
 
   // A reminder's chat has one tool: asking the user for a change to the page. No projects, tool servers, skills or other
@@ -512,8 +617,8 @@ export class Conversation {
   // first; when it is, half of that is freed, so the next message does not do it again.
   // What stays the same comes first (rules, then what the user turned on, then the project), then the conversation, and
   // what is only for this reply (tail) last: a server reuses its memory of a prompt up to the first difference.
-  async #fit(chat: Chat, profile: Profile, caps: Capabilities, about: { reads: string | null; tools: boolean; more: readonly string[]; tail: string } | { system: string; tail: string }, events: EventSink): Promise<ChatMessage[]> {
-    const { reads, tools, more } = "system" in about ? { reads: null, tools: false, more: [] } : about;
+  async #fit(chat: Chat, profile: Profile, caps: Capabilities, about: { reads: string | null; tools: boolean; more: readonly string[]; tail: string } | { system: string; tail: string; tools?: boolean }, events: EventSink): Promise<ChatMessage[]> {
+    const { reads, tools, more } = "system" in about ? { reads: null, tools: about.tools === true, more: [] } : about;
     const system = "system" in about ? about.system : [renderPrompt("chat_system"), ...more, ...(reads === null ? [] : [renderPrompt("chat_tools", { project: reads, calls: MAX_LOOKUPS })])].join("\n\n");
     const { autoCompact, compactAt } = this.#o.config.chat;
     const free = caps.contextTokens - profile.maxOutputTokens - estimate(system) - estimate(about.tail) - SUMMARY_TOKENS - (reads === null && !tools ? 0 : Math.floor(caps.contextTokens * TOOL_SHARE));
@@ -630,7 +735,7 @@ export class ThinkingTimer {
 }
 
 // Run the calls a reply made, and add them and their results to the conversation.
-async function lookUp(tools: Workbench, calls: readonly StreamedCall[], said: string, messages: ChatMessage[]): Promise<void> {
+async function lookUp(tools: Pick<Workbench, "run">, calls: readonly StreamedCall[], said: string, messages: ChatMessage[]): Promise<void> {
   const named = calls.map((c, i) => ({ ...c, id: c.id || `call_${messages.length}_${i}` }));
   messages.push({ role: "assistant", content: said, tool_calls: named.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments || "{}" } })) });
   const results = await tools.run(named);

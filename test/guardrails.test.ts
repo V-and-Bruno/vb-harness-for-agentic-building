@@ -58,7 +58,7 @@ test("I3: the scanner detects ways around exec.ts", () => {
 
 // --- I4: no push, remote write, merge or gh call in any code path ---
 
-// Processes start in eleven places only (docs/decisions.md, M8, the project picker, "Getting a first build through"
+// Processes start in twelve places only (docs/decisions.md, M8, the project picker, "Getting a first build through"
 // approved by the owner on 2026-11-18, "Assistants" approved on 2026-12-24, "Publish button for VB Scoot" and
 // "One-click Keep changes" approved on 2026-12-26, and "Easy one-click update" approved on 2026-12-27): the git
 // wrapper, the gate runner, the fixed provider subcommands (DESIGN.md 11.2), the first-start browser opener (11.1),
@@ -67,11 +67,14 @@ test("I3: the scanner detects ways around exec.ts", () => {
 // (`vbs deploy --json`, localhost-only, human-triggered), one-click Keep changes (`git merge --no-edit --no-verify`
 // for `harness/` branches only, hooks disabled, localhost-only, human-confirmed, never reachable by a model), and
 // one-click Git update (`git pull --ff-only`, hooks disabled, localhost-only, human-confirmed, never reachable by a model).
+// The twelfth, approved by the owner on 2026-12-30, is Agent's (src/ui/safe-commands.ts, docs/decisions.md 1.6.0): safe commands whose code is
+// fixed there, and, in Agent only, a command the model wrote after it took the risk. The user approves each run of those, except for an
+// assistant with "ownCommands" in assistants.json, whose commands are shown and run at once. Localhost-only.
 test("I4: only known places start processes", () => {
   const sites = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts")).flatMap((f) =>
     read(f).split("\n").flatMap((l, i) => (/\bexec\.(?:run|start)\(/.test(l) ? [`${f}:${i + 1}`] : [])));
   const allowed = ["src/cli/ui-command.ts", "src/gates/runner.ts", "src/project-setup.ts", "src/projects.ts",
-    "src/providers/actions.ts", "src/providers/assistants.ts", "src/repo/git.ts", "src/ui/keep.ts", "src/ui/previews.ts", "src/ui/publish.ts", "src/ui/update.ts"];
+    "src/providers/actions.ts", "src/providers/assistants.ts", "src/repo/git.ts", "src/ui/keep.ts", "src/ui/previews.ts", "src/ui/publish.ts", "src/ui/safe-commands.ts", "src/ui/update.ts"];
   assert.deepEqual([...new Set(sites.map((s) => s.split(":")[0]))].sort(), allowed, sites.join("\n"));
   for (const f of allowed) assert.equal(sites.filter((s) => s.startsWith(`${f}:`)).length, 1, f);
   const importers = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts") && /import (?!type)[^;]*exec\.ts"/.test(read(f)));

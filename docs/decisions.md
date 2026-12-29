@@ -1453,3 +1453,20 @@ its last step. The harness now tries once more as the computer's user. A name th
   reach them, and a changed heading threw the user back to All.
 - **"Global" is gone:** it was the tasks without a list, which All shows anyway.
 - **Design starts blank.** It used to show a made-up page for the chosen project. A project's look is loaded when the user picks it there.
+
+## Agent looks into folders the user opens (1.6.0)
+
+Asked for and approved by the owner on 2026-12-30, reading first; changing files comes later, with checks and undo.
+
+- **I16: Agent reads only folders the user opened in that chat** (`src/ui/folders.ts`). Whole drives, the home folder, system and program folders, hidden
+  folders and the harness's own are refused. A path is walked step by step: each part must be in the listing of the folder before it, and its real
+  place must be inside. So `..`, short names, streams and links lead nowhere. Secrets are left out of the listing itself.
+- **Agent has its own tools and prompt, and none of the others.** Text in a file is fenced (I9), and there is no tool that sends or writes.
+- **Safe commands** (`src/ui/safe-commands.ts`) are fixed code that looks. One about files gets the names it may see on its input, so
+  a name is never code and a hidden file is not there for it.
+- **A command the model wrote is the way out, and an exception to I3, asked for by the owner.** It exists only in Agent. The call must say what the command is for
+  and what it does, and take the risk; hidden characters are refused. The user approves each run, except for assistants with `ownCommands` in `assistants.json`,
+  whose commands are shown and run at once. **What this costs:** such a command is not held to the open folders and has no undo. For the trusted assistants a hidden order
+  in a file they read is stopped only by the model itself.
+- **Files leave the computer only after a yes** for this model and these folders. It is checked again when the reply starts.
+- **Numbers and quotes are compared with what was read.** What is not there is named, not blocked: a sum is right and still in no file.

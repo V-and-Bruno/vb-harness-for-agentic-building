@@ -68,6 +68,10 @@ function inline(text) {
 
 const cells = (row) => row.trim().replace(/^\|/, "").replace(/(^|[^\\])\|$/, "$1").split(/(?<!\\)\|/).map((c) => c.trim());
 
+/** Code the way the chat shows it: what it is, a button to copy it, and the code. */
+export const codeBlock = (label, code, syntax = langOf(label.toLowerCase()), isDesign = false) =>
+  el("div", { class: `code${isDesign ? " design-block" : ""}` }, el("div", { class: "row" }, el("span", { text: label }), el("span", { class: "grow" }), copyButton(code)), el("pre", {}, el("code", {}, highlight(code, syntax))));
+
 export function markdown(text) {
   const root = document.createDocumentFragment();
   const lines = String(text ?? "").replaceAll("\r\n", "\n").split("\n");
@@ -90,8 +94,7 @@ export function markdown(text) {
       const isDesign = /^(?:design|design-directions?|theme)$/i.test(rawLang);
       const label = isDesign ? (/^theme$/i.test(rawLang) ? "Theme" : "Design directions") : (rawLang || "code");
       const syntax = isDesign ? (/^\s*[:.]/.test(code.join("\n")) ? "css" : "json") : langOf(rawLang);
-      root.append(el("div", { class: `code${isDesign ? " design-block" : ""}` }, el("div", { class: "row" }, el("span", { text: label }), el("span", { class: "grow" }), copyButton(code.join("\n"))),
-        el("pre", {}, el("code", {}, highlight(code.join("\n"), syntax)))));
+      root.append(codeBlock(label, code.join("\n"), syntax, isDesign));
     } else if (heading) {
       flush();
       root.append(el(`h${Math.min(heading[1].length + 1, 4)}`, {}, inline(heading[2])));

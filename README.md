@@ -354,6 +354,26 @@ A stopped or failed build says why in one sentence, keeps what was finished, and
 
 ![A finished build: three pieces ticked off with their points, the VBH stamp and the Review changes button](docs/media/app-build.png)
 
+### Agent: ask about files in your folders
+
+**Agent** answers from files outside your projects: PDFs, Word, Excel and PowerPoint files, tables and text.
+
+1. Choose **Agent** next to Chat and Build, and ask, such as *Which of these invoices are over 500?*
+2. Pick a folder. It can look into the folders you open in this chat, and nowhere else.
+3. It lists, finds and reads what it needs. The answer names the files. Numbers and quotes that are in no file are listed below it, so you can
+   check them.
+
+- **It has no tool to change, move or delete files.** Hidden files, password stores and keys are never listed or read, and lines such as
+  `password: …` are blanked.
+- **A model that is not on your computer asks first**, because what it reads is sent to it.
+- **It can run a few safe commands**, such as disk space, the largest files or files that are there twice. They are written in the harness and only
+  look.
+- **It can write a command of its own when nothing else will do.** The model must take the risk, and you see what the command is for, what it does and its
+  code. It runs once, after your click. Nobody checked it, and it can reach anything on your computer, so read it first. Assistants marked
+  `ownCommands` in `assistants.json` (Claude, GPT, Gemini and OpenCode) run theirs without the click; you still see each one.
+- For now Agent works with Claude, OpenCode and models from a server such as LM Studio. GPT and Gemini cannot be held to answering only, so they are not offered.
+- Paired phones do not have Agent.
+
 ### 4. Look at the changes, and edit them
 
 **A build whose every piece passed the checks gets the VBH stamp.** Click it to copy or save the build as a picture. The
@@ -569,7 +589,7 @@ variable that holds its key.
 | Ctrl+K | Find a chat, or something to do |
 | Ctrl+B | Hide or show the left side |
 | Alt+N | New chat |
-| Alt+M | Switch between Chat and Build |
+| Alt+M | Switch between Chat, Build and Agent |
 | Alt+S | Settings |
 | / | Go to the text box |
 | Enter | Send (Shift+Enter adds a line). **Settings → Building** can swap this with Ctrl+Enter |

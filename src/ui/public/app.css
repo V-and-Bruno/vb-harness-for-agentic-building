@@ -121,9 +121,11 @@ summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-st
 summary::-webkit-details-marker { display: none; }
 summary > .icon:first-child { transition: transform 0.12s; }
 details[open] > summary > .icon:first-child { transform: rotate(90deg); }
-.switch { --fill: var(--hover); display: inline-grid; grid-template-columns: 1fr 1fr; flex: none; gap: 2px; margin-inline: 6px; padding: 2px; }
+.switch { --fill: var(--hover); display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; flex: none; gap: 2px; margin-inline: 6px; padding: 2px; }
 .switch::after { content: ""; position: absolute; z-index: -1; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 3px); border-radius: 3px; background: var(--text); transform: translateX(var(--at, 0)) var(--lean); transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none; }
 .switch:has(#mode-build[aria-checked="true"])::after { --at: calc(100% + 2px); }
+.switch:has(#mode-agent:not([hidden]))::after { width: calc((100% - 8px) / 3); }
+.switch:has(#mode-agent[aria-checked="true"])::after { --at: calc(200% + 4px); }
 .switch button { height: 24px; padding: 0 13px; color: var(--faint); font-size: 12.5px; font-weight: 600; transition: color 0.18s ease; }
 .tabs button::before { border-radius: 3px; }
 .switch button:hover { color: var(--text); }
@@ -1173,3 +1175,12 @@ dialog[open] { animation: dialog-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
   .weekdays button::before, .tp-mer::before, .tm-scope::before,
   .mp-cell i::after, .mp-tab::before, .mp-row::before { animation: none !important; transition: none !important; }
 }
+.remark.unproven { text-align: start; }
+.asking.wide { grid-template-columns: minmax(0, 1fr); }
+.asking.wide .found { display: grid; gap: 8px; padding-left: 0; }
+.asking.wide .found p { margin: 0; }
+.asking.wide .row { justify-content: flex-end; }
+/* All of a command must be seen before it is allowed: lines wrap. */
+.asking.wide .code > .row { justify-content: flex-start; padding-right: 4px; }
+.asking.wide .code pre { max-height: 220px; overflow: auto; white-space: pre-wrap; }
+button.chip { border: 0; background: none; color: inherit; font-family: inherit; }

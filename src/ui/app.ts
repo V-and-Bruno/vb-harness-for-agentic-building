@@ -10,7 +10,7 @@ import { DEMO_REQUEST, demoEnv, runDemo } from "../demo.ts";
 import { checkSetup, isReady } from "../doctor.ts";
 import { ConfigError, GitError, ModelUnavailableError, ParseError, PathError, messageOf } from "../errors.ts";
 import { type Env, envLookup, resolveExecutable } from "../exec.ts";
-import { absolute, dirname, isDir, isFile, join, realpath, slash } from "../fsx.ts";
+import { absolute, basename, dirname, isDir, isFile, join, realpath, slash } from "../fsx.ts";
 import { gateEnv } from "../gates/env.ts";
 import type { Stack } from "../gates/gate.ts";
 import { Runner } from "../gates/runner.ts";
@@ -18,7 +18,7 @@ import { reattach } from "../intake.ts";
 import { McpClient } from "../mcp.ts";
 import { AnyStream, Gateway } from "../model/gateway.ts";
 import { Http, type HttpLike, isOk } from "../model/http.ts";
-import { placeOf } from "../model/place.ts";
+import { type Place, placeOf } from "../model/place.ts";
 import { ENV_NAME, type Profile } from "../model/profiles.ts";
 import { Probe, describeCapabilities } from "../model/probe.ts";
 import { Stream } from "../model/stream.ts";
@@ -46,6 +46,7 @@ import { type Trusted, TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { VERSION } from "../version.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
+import { type FolderPlace, MAX_FOLDERS, openable } from "./folders.ts";
 import { NamedFiles } from "./named-files.ts";
 import { parseAttachments, roomForFiles } from "./attachments.ts";
 import { Builds } from "./builds.ts";
@@ -166,11 +167,18 @@ export class App {
     ["GET", /^\/api\/chats$/, (r) => jsonReply(this.#chatList(r.remote))],
     ["POST", /^\/api\/chats$/, (r) => jsonReply(this.#chats.create(this.#modelChoice(bodyOf(r)["model"])))],
     ["GET", /^\/api\/chats\/([\w-]+)$/, (_, [id]) => jsonReply(this.#chats.get(id))],
-    ["POST", /^\/api\/chats\/([\w-]+)\/(rename|delete|archive|model|send|compact|clear)$/, (r, [id = "", action]) => this.#chatAction(id, action, bodyOf(r))],
+    ["POST", /^\/api\/chats\/([\w-]+)\/(rename|delete|archive|model|send|compact|clear)$/, (r, [id = "", action]) => this.#chatAction(id, action, bodyOf(r), r.remote)],
     ["GET", /^\/api\/streams\/([0-9a-f]{16})$/, (r, [id = ""]) => streamReply(async (events) =>
       this.#loaded === null ? events.event("error", { error: "no model is set up" }) : this.#loaded.conversation.run(id, events, r.remote))],
     ["POST", /^\/api\/streams\/([0-9a-f]{16})\/stop$/, (_, [id = ""]) => jsonReply({ stopped: this.#loaded?.conversation.stop(id) ?? false })],
 
+    ["GET", /^\/api\/agent\/folders$/, (r) => (r.remote ? errorReply(403, "Agent is only available on this computer") : jsonReply({ folders: this.#usualFolders() }))],
+    ["POST", /^\/api\/agent\/commands\/([0-9a-f]{16})$/, (r, [id = ""]) => (r.remote ? errorReply(403, "Agent is only available on this computer") : jsonReply({ taken: this.#ready().conversation.answerCommand(id, bodyOf(r)["allow"] === true) }))],
+    ["POST", /^\/api\/agent\/folder$/, (r) => {
+      if (r.remote) return errorReply(403, "Agent is only available on this computer");
+      const path = openable(String(bodyOf(r)["path"] ?? ""), this.#folderPlace());
+      return jsonReply({ name: basename(path), path });
+    }],
     ["POST", /^\/api\/files\/find$/, (r) => (r.remote ? errorReply(403, "files are only available on this computer") : jsonReply(this.#files.find(String(bodyOf(r)["text"] ?? ""))))],
     ["POST", /^\/api\/files\/open$/, (r) => {
       if (r.remote) return errorReply(403, "files are only available on this computer");
@@ -471,7 +479,7 @@ export class App {
     return this.#chats.list().filter((c) => !remote || c.reminder === undefined).map((c) => (c.run === undefined ? c : { ...c, runStatus: this.#buildsOf(c.run).status(c.run) }));
   }
 
-  async #chatAction(id: string, action: string | undefined, data: Json): Promise<Reply> {
+  async #chatAction(id: string, action: string | undefined, data: Json, remote = false): Promise<Reply> {
     this.#loaded?.suggestions.stop();
     if (this.reminding.isWriting(id)) return errorReply(409, "a reminder is being written here: wait until it is finished");
     if (action === "send" && this.#chats.summaryOf(id)?.reminder !== undefined && (data["mode"] === "build" || "reads" in data)) throw new ParseError("this chat belongs to a reminder: it can only talk about your Taskmaster page. Start a new chat for other work");
@@ -486,6 +494,7 @@ export class App {
     if (action === "archive") return jsonReply(this.#chats.setArchived(id, data["archived"] !== false));
     if (action === "compact") return jsonReply(await this.#ready().conversation.compact(id));
     if (action === "model") return jsonReply(this.#switchModel(id, data));
+    if (data["mode"] === "agent") return await this.#sendAgent(id, data, remote);
     return data["mode"] === "build" ? this.#sendBuild(id, data) : this.#sendChat(id, data);
   }
 
@@ -542,6 +551,52 @@ export class App {
     this.#chats.append(id, { role: "user", content: text, mode: "chat", ...skill, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}), ...(reads === null ? {} : { reads }), ...design });
     conversation.stopChat(id);
     return jsonReply({ stream: conversation.prepare(id) });
+  }
+
+  #folderPlace(): FolderPlace { return { env: this.#o.env, own: this.#home }; }
+
+  // The user opened these folders on the page, and was told there when the model is not on this computer (I16).
+  async #sendAgent(id: string, data: Json, remote: boolean): Promise<Reply> {
+    if (remote) return errorReply(403, "Agent is only available on this computer");
+    const text = String(data["text"] ?? "");
+    if (text.trim() === "") throw new ParseError("the message is empty");
+    const { conversation } = this.#ready();
+    if (this.#chats.get(id).reminder !== undefined) throw new ParseError("this chat belongs to a reminder");
+    const paths = listOf(data["folders"]).map(String);
+    if (paths.length === 0) throw new ParseError("open a folder first");
+    if (paths.length > MAX_FOLDERS) throw new ParseError(`at most ${MAX_FOLDERS} folders at a time`);
+    const folders = [...new Set(paths.map((p) => openable(p, this.#folderPlace())))];
+    const before = this.#chats.get(id);
+    const { profile, model } = await conversation.answersWith(before);
+    const { key, place } = this.#agentModel(profile, model);
+    // A yes counts for these folders and this model: another folder or model asks again.
+    const known = folders.every((f) => before.agent?.folders.includes(f)) ? before.agent?.agreed ?? [] : [];
+    if (place !== "here" && !known.includes(key) && data["agreed"] !== true) return errorReply(409, "say first that these files may be sent to this model");
+    this.#chats.update(id, (c) => { c.agent = { folders, agreed: place === "here" ? known : [...new Set([...known, key])] }; });
+    this.#chats.append(id, { role: "user", content: text, mode: "agent" });
+    conversation.stopChat(id);
+    return jsonReply({ stream: conversation.prepare(id) });
+  }
+
+  #agentModel(profile: Profile, model: string): { key: string; place: Place } {
+    if (!this.#onlyAnswers(profile)) throw new ParseError("this assistant cannot be used for Agent: it could run commands by itself");
+    return { key: `${profile.name} · ${model}`, place: placeOf(profile, model) };
+  }
+
+  // Checked again when the reply starts, with the model that really answers: it may have been changed since.
+  #agentGuard(chat: Chat, profile: Profile, model: string): void {
+    const { key, place } = this.#agentModel(profile, model);
+    if (place !== "here" && !(chat.agent?.agreed ?? []).includes(key)) throw new ConfigError("these files may not be sent to this model yet: send your message again");
+  }
+
+  /** The folders the page offers first. */
+  #usualFolders(): { name: string; path: string }[] {
+    const home = envLookup(this.#o.env, "USERPROFILE") ?? envLookup(this.#o.env, "HOME");
+    if (home === undefined || home === "") return [];
+    return ["Downloads", "Documents", "Desktop"].flatMap((name) => {
+      const path = [join(home, name), join(home, "OneDrive", name)].find(isDir);
+      return path === undefined ? [] : [{ name, path }];
+    });
   }
 
   // Never while a build runs: a guess must not slow down the model that is working.
@@ -1210,7 +1265,8 @@ export class App {
     const config = loadConfig(this.#file, env);
     const probe = new Probe({ http: this.#http, cacheDir: join(this.#home, ".cache"), env });
     const projects = new Projects({ home: this.#home, configPath: this.#file, config, env });
-    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), designStore: this.#designStore, guard: (chat) => this.reminding.guard(chat), trusts: (profile, model) => { const auto = this.#autoTrusts(profile, model); return (this.#onlyAnswers(profile) || auto) && this.#trust.has(profile, model, auto); }, accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
+    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), designStore: this.#designStore, guard: (chat) => this.reminding.guard(chat), agent: { place: this.#folderPlace(), env: gateEnv(env), guard: (chat, profile, model) => this.#agentGuard(chat, profile, model),
+      trusts: (profile) => { const tool = toolOf(profile.baseUrl); return tool !== null && this.#assistants.get(tool).ownCommands; } }, trusts: (profile, model) => { const auto = this.#autoTrusts(profile, model); return (this.#onlyAnswers(profile) || auto) && this.#trust.has(profile, model, auto); }, accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
       const { path } = projects.find(name);
       const git = new Git({ env: gateEnv(env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });
       const root = realpath(path);
