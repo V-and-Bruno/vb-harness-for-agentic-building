@@ -198,7 +198,7 @@ None of that is special to writing code. If your AI is good in the demo and wron
 We gave a local mixture-of-experts model (15B, about 2.5B of it active at a time) one small job on this project: write
 the tests for archiving a chat. VB Harness planned it, ran the checks and reviewed the result.
 
-| | |
+| What | This run |
 | --- | --- |
 | Result | one new test file, 58 lines |
 | Checks | types and guardrails passed; the unit tests showed no new failures |
@@ -210,6 +210,9 @@ We then broke the archive feature on purpose, and the new test failed, so it doe
 
 This is one run, on one well-scoped task, and it was slow. It is not a benchmark. An earlier attempt stopped at planning,
 and we have not compared the same model with and without VB Harness.
+
+**How much more reliable does it make a local model?** In 22 runs with this kind of model, the harness stopped well
+over 100 mistakes before they reached the project. [See the numbers and the misses](https://vb-harness.vandbruno.net/concepts/how-much-more-reliable/).
 
 VB Harness is made by V and Bruno, an engineering and design company. We build tools like this for other businesses:
 
