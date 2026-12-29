@@ -641,6 +641,19 @@ dialog .actions { justify-content: flex-end; gap: 12px 22px; margin-top: 18px; }
 dialog .actions:empty { display: none; }
 dialog pre, .plan pre { max-height: 240px; overflow-y: auto; padding: 10px 13px; border-radius: 8px; background: var(--hover); }
 .plan { display: grid; gap: 9px; }
+.tip { position: fixed; inset: auto; width: max-content; max-width: min(300px, calc(100vw - 16px)); margin: 0; padding: 6px 10px; border: 0; border-radius: 7px; background: var(--pop); color: var(--text); box-shadow: var(--shadow); font: 12.5px/1.45 Inter, system-ui, sans-serif; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; }
+.tip:popover-open { animation: tipped 0.12s ease-out; }
+.tip.rich { padding: 12px 14px 13px; border-radius: 10px; white-space: normal; }
+@keyframes tipped { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .tip:popover-open { animation: none; } }
+.limit-card { display: grid; gap: 11px; width: 230px; font-size: 12.5px; }
+.limit-card > strong { font-size: 13.5px; }
+.limit-window { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; }
+.limit-window > :nth-child(n + 3) { grid-column: 1 / -1; }
+.limit-window b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.limit-window b[data-tone="near"] { color: var(--warn); }
+.limit-window b[data-tone="full"] { color: var(--danger); }
+.limit-window small { color: var(--faint); font-size: 12px; }
 .menu { position: fixed; z-index: 10; min-width: 220px; max-width: min(330px, calc(100vw - 16px)); max-height: min(430px, calc(100vh - 16px)); overflow-y: auto; padding: 5px; border-radius: 10px; background: var(--pop); box-shadow: var(--shadow); }
 .menu button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 5px 8px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13px; }
 .menu button .path { display: block; }
