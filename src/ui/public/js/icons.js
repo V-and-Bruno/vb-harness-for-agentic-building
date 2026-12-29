@@ -64,6 +64,7 @@ export const ICONS = {
   eye: ["M1 8C2.8 5 5.2 3.5 8 3.5S13.2 5 15 8C13.2 11 10.8 12.5 8 12.5S2.8 11 1 8Z", ["circle", { cx: 8, cy: 8, r: 2 }]],
   terminal: ["M2.5 4L6.5 8L2.5 12", "M8.5 12.25H13.5"],
   care: dial("M8 9.25V5"),
+  careExtreme: dial("M8 9.25L3.4 8.25"),
   careCareful: dial("M8 9.25L4.75 6.85"),
   careQuick: dial("M8 9.25L11.25 6.85"),
   sun: [["circle", { cx: 8, cy: 8, r: 2.75 }], "M8 1V2.5", "M8 13.5V15", "M1 8H2.5", "M13.5 8H15", "M3.05 3.05L4.1 4.1", "M11.9 11.9L12.95 12.95", "M3.05 12.95L4.1 11.9", "M11.9 4.1L12.95 3.05"],
@@ -87,5 +88,5 @@ export const ICONS = {
   layers: ["M8 2L14 5.5L8 9L2 5.5Z", "M2 8.75L8 12.25L14 8.75", "M2 11.5L8 15L14 11.5"],
 };
 
-/** Icon name for a carefulness mode ("careful" | "balanced" | "quick" | custom). */
-export const careIcon = (mode) => ({ careful: "careCareful", balanced: "care", quick: "careQuick" })[mode] ?? "sliders";
+/** Icon name for a carefulness mode ("extreme" | "careful" | "balanced" | "quick" | custom). */
+export const careIcon = (mode) => ({ extreme: "careExtreme", careful: "careCareful", balanced: "care", quick: "careQuick" })[mode] ?? "sliders";

@@ -248,6 +248,7 @@ function pickCare() {
     label: m.id === rec ? `${m.label} (Recommended)` : m.label,
     detail: `${m.text[0].toUpperCase()}${m.text.slice(1)}`,
     icon: careIcon(m.id),
+    badge: m.experimental ? { text: "Experimental", warn: true } : null,
     checked: m.id === app.state.mode,
     action: async () => {
       try {

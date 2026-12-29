@@ -135,7 +135,7 @@ class Init {
     const current = fresh ? DEFAULT_MODE : currentMode(cfg);
     const kept = current === null ? [`Keep the current settings (review ${cfg["review"] ?? "full"})`] : [];
     this.#io.out("\nHow careful should runs be?");
-    const n = await this.#pick("Mode", [...[...MODES.values()].map((m) => `${m.label}: ${m.text}`), ...kept], current === null ? names.length + 1 : names.indexOf(current) + 1);
+    const n = await this.#pick("Mode", [...[...MODES.values()].map((m) => `${m.label}${m.experimental ? " (Experimental)" : ""}: ${m.text}`), ...kept], current === null ? names.length + 1 : names.indexOf(current) + 1);
     const chosen = names[n - 1];
     if (chosen === undefined) return "current settings";
     applyMode(cfg, chosen);

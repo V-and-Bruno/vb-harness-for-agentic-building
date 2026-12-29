@@ -29,7 +29,7 @@ const LIMIT_DEFAULTS = {
 };
 export type Limits = Readonly<typeof LIMIT_DEFAULTS>;
 
-export const REVIEW_MODES = ["full", "light", "off"] as const;
+export const REVIEW_MODES = ["extreme", "full", "light", "off"] as const;
 export const RUN_MODES = ["pipeline", "agent"] as const;
 export type ReviewMode = (typeof REVIEW_MODES)[number];
 export type RunMode = (typeof RUN_MODES)[number];
@@ -53,6 +53,7 @@ export interface Config {
   /** folders linked in the app: name -> absolute path; they live only in the local config.json */
   projects: ReadonlyMap<string, string>;
   /**
+   * "extreme" adds deterministic canary, metamorphic, and UI physics anomaly checks on top of "full";
    * "full" reviews every task and the whole run; "light" skips the per-task review of a small change whose gates passed
    * first time; "off" skips review
    */

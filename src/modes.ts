@@ -12,11 +12,19 @@ export interface Mode {
   label: string;
   /** what it means, in one sentence */
   text: string;
+  /** marks a canary/experimental preset with a warning badge */
+  experimental?: boolean;
   /** the settings it writes */
   settings: Readonly<Json>;
 }
 
 export const MODES: ReadonlyMap<string, Mode> = new Map([
+  ["extreme", {
+    label: "Extreme",
+    text: "reviews every piece, plus role-leak canaries, boundary and race checks, and live screen physics checks",
+    experimental: true,
+    settings: { review: "extreme", requireGreenBaseline: true, maxFixRounds: 3 },
+  }],
   ["careful", {
     label: "Careful",
     text: "reviews every piece, and stops if your project's own checks already fail",

@@ -82,7 +82,7 @@ export const working = (text) => el("p", { class: "working" }, el("span", { clas
 export const alive = (text) => el("span", { class: "alive", text });
 export const problem = (text) => el("p", { class: "problem", role: "alert", text });
 
-/** A menu below or above an element. items: {label, detail, icon, action, checked, danger, disabled} or {heading, extra} */
+/** A menu below or above an element. items: {label, detail, icon, badge, action, checked, danger, disabled} or {heading, extra} */
 export function menu(anchor, items, { right = false, focus = true } = {}) {
   const open = document.querySelector(".menu");
   if (open) {
@@ -95,7 +95,7 @@ export function menu(anchor, items, { right = false, focus = true } = {}) {
       if (i.disabled || !i.action) return;
       close();
       i.action();
-    } }, i.icon && icon(i.icon), el("span", { class: "grow" }, el("span", { class: "path", text: i.label }), i.detail && el("small", { text: i.detail })), i.checked && icon("check"))));
+    } }, i.icon && icon(i.icon), el("span", { class: "grow" }, i.badge ? el("span", { class: "path" }, i.label, el("span", { class: i.badge.warn ? "tag warn-tag" : "tag" }, i.badge.warn && icon("alert"), i.badge.text)) : el("span", { class: "path", text: i.label }), i.detail && el("small", { text: i.detail })), i.checked && icon("check"))));
   const close = () => {
     box.remove();
     anchor.setAttribute("aria-expanded", "false");
@@ -219,12 +219,16 @@ export function tabbed(label, parts) {
   return [tabs, body];
 }
 
-/** One of a few choices, as cards with an explanation. options: [value, name, text, icon] */
+/** One of a few choices, as cards with an explanation. options: [value, name, text, icon, mark] */
 export function choices(label, options, current, choose) {
   const group = el("div", { class: "choices", role: "radiogroup", "aria-label": label });
   const activeIdx = Math.max(0, options.findIndex(([value]) => value === current));
-  const buttons = options.map(([value, name, text, sign, mark], i) =>
-    el("button", { type: "button", role: "radio", "aria-checked": String(value === current), tabindex: i === activeIdx ? "0" : "-1", onclick: () => choose(value) }, sign && icon(sign), el("strong", {}, name, mark && el("span", { class: "tag", text: mark })), el("span", { text })));
+  const buttons = options.map(([value, name, text, sign, mark], i) => {
+    const tag = mark && (typeof mark === "object"
+      ? el("span", { class: mark.warn ? "tag warn-tag" : "tag" }, mark.warn && icon("alert"), mark.text)
+      : el("span", { class: "tag", text: mark }));
+    return el("button", { type: "button", role: "radio", "aria-checked": String(value === current), tabindex: i === activeIdx ? "0" : "-1", onclick: () => choose(value) }, sign && icon(sign), el("strong", {}, name, tag), el("span", { text }));
+  });
   group.addEventListener("keydown", (ev) => {
     if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
     const i = buttons.indexOf(document.activeElement);

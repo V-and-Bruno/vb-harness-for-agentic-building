@@ -395,7 +395,7 @@ function details(card, facts) {
 export function careChoices(changed) {
   const first = app.state.models?.[0];
   const rec = (app.state.assistants ?? []).find((a) => a.profile === first?.profile)?.recommendedMode ?? null;
-  return choices("How careful", app.state.efforts.map((m) => [m.id, m.label, `${m.text[0].toUpperCase()}${m.text.slice(1)}.`, careIcon(m.id), m.id === rec && "Recommended"]), app.state.mode, async (mode) => {
+  return choices("How careful", app.state.efforts.map((m) => [m.id, m.label, `${m.text[0].toUpperCase()}${m.text.slice(1)}.`, careIcon(m.id), m.experimental ? { text: "Experimental", warn: true } : m.id === rec && "Recommended"]), app.state.mode, async (mode) => {
     await post("/api/settings", { mode });
     app.state = await get("/api/state");
     changed();
