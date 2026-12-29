@@ -102,3 +102,4 @@ before a release, with a model server running, and note the browser and date.
 - [ ] Design opens on a blank canvas when nothing was designed in the chat, and "Designs in other chats" is always listed.
 - [ ] Agent: sending without a folder asks which one. The answer names its files. An online model asks before files are sent.
 - [ ] Agent: a command the model wrote shows its purpose, effect and code above the text box; "Don't run it" lets the reply go on without it.
+- [ ] Hover hints are the app's own cards everywhere, never the browser's. An assistant's limits open beside the sidebar, with bars.

@@ -3,6 +3,7 @@
 
 import { REMOTE, app, get, go } from "./api.js";
 import { $, el } from "./dom.js";
+import { tipWith } from "./tip.js";
 
 // How much of each assistant's plan is used, as leaning bars: in the sidebar at all times, and in full in Settings.
 
@@ -13,7 +14,6 @@ let limits = [];
 let asked = 0;
 
 const nameOf = (minutes) => minutes % 1440 === 0 ? `${minutes / 1440} days` : `${Math.round(minutes / 60)} hours`;
-const shortOf = (minutes) => minutes % 1440 === 0 ? `${minutes / 1440}d` : `${Math.round(minutes / 60)}h`;
 const toneOf = (used) => used >= 90 ? "full" : used >= 70 ? "near" : "fine";
 
 /** A bar in the lean of the logo. value: 0 to 100, or null when unknown */
@@ -39,16 +39,11 @@ function windowsOf(entry) {
 
 export const limitsOf = (id) => limits.find((l) => l.id === id) ?? null;
 
-/** "5h 21% · 7d 35%", for menus; empty when nothing is known. */
-export function limitWords(id) {
-  return (limitsOf(id)?.windows ?? []).filter((w) => [HOURS_5, DAYS_7].includes(w.minutes)).map((w) => `${shortOf(w.minutes)} ${w.used}%`).join(" · ");
-}
-
 /** Two small bars, for the model menu; null when nothing is known. */
 export function limitBars(id) {
   const entry = limitsOf(id);
   if (entry === null || entry.windows.length === 0) return null;
-  return el("span", { class: "limit-bars", title: limitWords(id) }, windowsOf(entry).slice(0, 2).map((w) => slant(w.used, { tone: toneOf(w.used), label: `${entry.label}, ${nameOf(w.minutes)}` })));
+  return el("span", { class: "limit-bars" }, windowsOf(entry).slice(0, 2).map((w) => slant(w.used, { tone: toneOf(w.used), label: `${entry.label}, ${nameOf(w.minutes)}` })));
 }
 
 /** One assistant's limits in full. */
@@ -61,14 +56,19 @@ export function limitGraph(id) {
     el("strong", { class: "limit-used", text: w.used === null ? "–" : `${w.used}%` }), el("span", { class: "note", text: w.used === null ? "not reported" : resetWords(w.resets) })]));
 }
 
+/** The card on hover: each window with its bar, and when there is more again. */
+const limitCard = (l) => el("div", { class: "limit-card" }, el("strong", { text: l.label }), l.why ? el("p", { text: l.why }) : windowsOf(l).map((w) => el("div", { class: "limit-window" },
+  el("span", { text: nameOf(w.minutes) }), el("b", { "data-tone": toneOf(w.used ?? 0), text: w.used === null ? "–" : `${w.used}% used` }), slant(w.used, { tone: toneOf(w.used), label: nameOf(w.minutes), big: true }),
+  el("small", { text: w.used === null ? "not reported" : resetWords(w.resets) }))));
+
 function draw() {
   const box = $("limits");
   box.hidden = limits.length === 0 || REMOTE;
   box.replaceChildren(...(box.hidden ? [] : [el("div", { class: "limit-head", "aria-hidden": "true" }, el("span"), el("span", { text: "5h" }), el("span", { text: "7d" })),
     ...limits.map((l) => {
       const [five, seven] = windowsOf(l);
-      return el("button", { type: "button", class: "limit-row", title: l.why ?? windowsOf(l).map((w) => `${nameOf(w.minutes)}: ${w.used === null ? "not reported" : `${w.used}% used, ${resetWords(w.resets)}`}`).join("\n"), onclick: () => go("settings", "assistants") },
-        el("span", { class: "path", text: l.label }), [five, seven].map((w) => slant(w.used, { tone: toneOf(w.used), label: `${l.label}, ${nameOf(w.minutes)}` })));
+      return tipWith(el("button", { type: "button", class: "limit-row", onclick: () => go("settings", "assistants") },
+        el("span", { class: "path", text: l.label }), [five, seven].map((w) => slant(w.used, { tone: toneOf(w.used), label: `${l.label}, ${nameOf(w.minutes)}` }))), () => limitCard(l));
     })]));
 }
 

@@ -14,6 +14,7 @@ import { addProject } from "./projects.js";
 import { loadReminders } from "./reminders.js";
 import { TABS, drawSettings, syncLan, syncUpdate } from "./settings.js";
 import { drawTaskmaster, loadTaskmaster } from "./taskmaster.js";
+import { wireTips } from "./tip.js";
 
 // Starts the page and moves between its views: the home page, a chat, Settings.
 
@@ -405,6 +406,7 @@ for (const b of document.querySelectorAll("[data-icon]")) b.prepend(icon(b.datas
 for (const k of document.querySelectorAll("[data-key]")) k.textContent = isMac ? k.dataset.key.replace("Ctrl+", "⌘").replace("Alt+", "⌥") : k.dataset.key;
 document.body.classList.toggle("no-side", remembered("noSide") === "1");
 wireComposer();
+wireTips();
 $("new-chat").addEventListener("click", openHome);
 $("find").addEventListener("click", finder);
 $("open-taskmaster").hidden = REMOTE;
