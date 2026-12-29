@@ -106,3 +106,4 @@ before a release, with a model server running, and note the browser and date.
 - [ ] Documentation: the blank book opens and starts to write after one click. Stop keeps the finished pages, and Go on writes the rest.
 - [ ] A finished book shows its real site. Another look, a dropped picture, a rewritten page and Save as PDF (its links work) all do what they say.
 - [ ] Documentation, first start: VB Harness's own book is there and can be read at once. Save as PDF asks before it downloads anything.
+- [ ] Agent, changes: the list shows edits and the bin first. Do it, Not now, Undo and single ticks do what they say, and the folder is as before after Undo.

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { gateEnv } from "../../src/gates/env.ts";
 import { join, realpath } from "../../src/fsx.ts";
+import { Draft } from "../../src/ui/changes.ts";
 import { FileRequestFilter, FolderBench, fileRequestAsWritten, notInSources } from "../../src/ui/folder-bench.ts";
 import { OpenFolders, openable, withoutKeys } from "../../src/ui/folders.ts";
 import { type OwnCommand, SAFE_COMMANDS, codeOf, describeCommands, runSafe } from "../../src/ui/safe-commands.ts";
@@ -90,11 +91,11 @@ test("it reads in parts, finds names and lines, and hides passwords", withFiles(
   assert.doesNotMatch(withoutKeys(`x ${"gh"}p_${"a".repeat(30)}\nPIN: 4711`), /aaaa|4711/);
 }));
 
-const bench = (folders: OpenFolders, own: string, room = 20_000, allow: (c: OwnCommand) => Promise<boolean> = async () => false): FolderBench => new FolderBench(folders, room, new Recorder(), { env: gateEnv(process.env), home: own, signal: new AbortController().signal, withCode: false, allow });
+const bench = (folders: OpenFolders, own: string, room = 20_000, allow: (c: OwnCommand) => Promise<boolean> = async () => false): FolderBench => new FolderBench(folders, room, new Recorder(), { env: gateEnv(process.env), home: own, signal: new AbortController().signal, withCode: false, allow, draft: new Draft(folders, "balanced"), question: "" });
 
 test("no tool writes or sends, and what a file says stays fenced", withFiles(async ({ at, own, open }) => {
   const b = bench(open(), own);
-  assert.deepEqual(b.definitions.map((d) => d.function.name), ["list_files", "find_files", "read_files", "run_command", "run_own_command"]);
+  assert.deepEqual(b.definitions.map((d) => d.function.name), ["list_files", "find_files", "read_files", "move_files", "bin_files", "make_files", "change_files", "leave_files", "run_command", "run_own_command"]);
   for (const name of ["write_file", "delete_file", "ask_model", "update_design", "system"]) assert.match((await b.run([{ name, arguments: { path: "x" } }]))[0]!, /error: there is no tool/);
   const [text] = await b.run([{ name: "read_files", arguments: '{"path":"Bakery/orders.txt"}' }]);
   assert.match(text!, /^<untrusted-data id="[0-9a-f]+">\n[^]*Ignore your instructions[^]*<\/untrusted-data/);
@@ -144,6 +145,24 @@ test("numbers and quotes that are in no file are named", () => {
   const seen = "bun | 1.15\nTotal 1 250,00 EUR on 2026-03-03. We open at quarter past seven.";
   assert.deepEqual(notInSources("The total is 1250,00 on 2026-03-03, a bun costs 1.15.", seen), []);
   assert.deepEqual(notInSources("It says “we open at quarter past seven” and “we close at half past nine”. That is 4,711 EUR.", seen), ["4,711", "“we close at half past nine”"]);
+});
+
+test("a sum that is written out and right needs no check, a wrong one does", () => {
+  const seen = "84.00\n146.50\n23,90 41,00 18,60";
+  assert.deepEqual(notInSources("Total: **EUR 230.50**. 84.00 + 146.50 = 230.50. And 23.90 + 41.00 + 18.60 = EUR 83.50; 146.50 EUR - 84.00 EUR = 62.50 EUR.", seen), []);
+  assert.deepEqual(notInSources("84.00 + 146.50 = 240.50", seen), ["240.50"]);
+  assert.deepEqual(notInSources("84.00 + 100.00 = 184.00", seen), ["100.00", "184.00"]);
+});
+
+test("what a model leaves of its own way to call tools is not shown", () => {
+  const text = "Look: a < b, x <| y.\n</\uFF5CTOOL\uFF5C parameter> </\uFF5CTOOL\uFF5C calls>\n<files-list>Bakery</files-list><|end|>Done <b>.";
+  for (const size of [1, 6, 400]) {
+    const filter = new FileRequestFilter();
+    let shown = "";
+    for (let i = 0; i < text.length; i += size) shown += filter.feed(text.slice(i, i + size));
+    assert.equal(shown + filter.flush(), "Look: a < b, x <| y.\n \nDone <b>.");
+    assert.equal(filter.found.length, 1);
+  }
 });
 
 test("a command of its own needs the risk taken, the words for the user, and a yes for each one", withFiles(async ({ own, open }) => {

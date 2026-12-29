@@ -223,18 +223,18 @@ test("assistant install validates package names, requires confirmation, and refu
 test("assistants: thinking levels are parsed, validated, and passed into argv when supported", () => withDir(async (dir) => {
   const tools = fakeTools(dir);
   const list = JSON.parse(fs.readFileSync(tools.file, "utf8")) as Record<string, Record<string, unknown>>;
-  list["one"]!["thinking"] = { levels: ["low", "medium", "high"], default: "medium", argv: ["--effort", "{thinking}"] };
+  list["one"]!["thinking"] = { levels: ["low", "medium", "high"], default: "medium", argv: ["--effort", "{thinking}"], or: null };
   fs.writeFileSync(tools.file, JSON.stringify(list));
 
   const a = new Assistants({ env: { ...process.env } as Env, dir, file: tools.file });
-  assert.deepEqual(a.get("one").thinking, { levels: ["low", "medium", "high"], default: "medium", argv: ["--effort", "{thinking}"] });
+  assert.deepEqual(a.get("one").thinking, { levels: ["low", "medium", "high"], default: "medium", argv: ["--effort", "{thinking}"], or: null });
   await a.ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30, thinking: "high" });
   assert.ok(tools.asked()[0]!.args.includes("--effort") && tools.asked()[0]!.args.includes("high"), JSON.stringify(tools.asked()[0]!.args));
   // Unsupported level is ignored rather than passed through.
   await a.ask({ id: "one", model: "default", prompt: "hi", timeoutSec: 30, thinking: "max" });
   assert.equal(tools.asked()[1]!.args.includes("--effort"), false);
   // Invalid level in assistants.json is rejected on load.
-  list["one"]!["thinking"] = { levels: ["extreme"], default: "extreme", argv: ["--effort", "{thinking}"] };
+  list["one"]!["thinking"] = { levels: ["extreme"], default: "extreme", argv: ["--effort", "{thinking}"], or: null };
   fs.writeFileSync(tools.file, JSON.stringify(list));
   assert.throws(() => new Assistants({ env: { ...process.env } as Env, dir, file: tools.file }), ParseError);
 }));
@@ -332,4 +332,59 @@ test("assistants: modelsOf discovers valid provider/model ids, filters junk, and
   assert.deepEqual(second.map((m) => m.id), ["default", "alpha/model-one", "beta/model-two"]);
   assert.deepEqual(third.map((m) => m.id), ["default", "alpha/model-one", "beta/model-two"]);
   assert.equal(fs.readFileSync(countFile, "utf8").trim().split("\n").length, 1);
+}));
+
+test("a newer version of a tool that takes the level and the list in another way still works", () => withDir(async (dir) => {
+  const said = join(dir, "said.txt");
+  const script = join(dir, "new-cli.mjs");
+  fs.writeFileSync(script, `import fs from "node:fs";
+    const args = process.argv.slice(2);
+    fs.appendFileSync(${JSON.stringify(said)}, args.join(" ") + "\\n");
+    const flag = args.find((a) => a === "--verbose" || a === "--variant");
+    if (flag) { process.stderr.write("Unrecognized flag: " + flag); process.exit(1); }
+    if (args[0] === "models") process.stdout.write("a/one\\n");
+    else if (args.includes("a/one#medium")) { process.stdout.write(JSON.stringify({ type: "bad", message: "Variant unavailable for a/one: medium" }) + "\\n"); process.exit(1); }
+    else process.stdout.write(JSON.stringify({ type: "say", text: "ran " + args.slice(1).join(" ") }) + "\\n");
+  `);
+  const cmd = process.platform === "win32" ? join(dir, "new-cli.cmd") : join(dir, "new-cli");
+  fs.writeFileSync(cmd, process.platform === "win32" ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  if (process.platform !== "win32") fs.chmodSync(cmd, 0o755);
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8")) as Record<string, Record<string, unknown>>;
+  list["new"] = { label: "New", command: cmd, site: "https://new.example/", signIn: "new login", contextTokens: 8000, models: [{ id: "default", label: "Its own" }],
+    listModels: { argv: ["models", "--verbose"], or: ["models"], images: "can.see" }, ask: { argv: ["run"], model: ["--model", "{model}"] },
+    thinking: { levels: ["medium", "max"], default: "medium", argv: ["--variant", "{thinking}"], or: "{model}#{thinking}" },
+    events: [{ is: { type: "say" }, text: "text" }, { is: { type: "bad" }, error: "message" }] };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  const a = new Assistants({ env: { ...process.env } as Env, dir, file: tools.file });
+  assert.deepEqual((await a.modelsOf("new")).map((m) => m.id), ["default", "a/one"]);
+  const ask = (model: string, thinking: "medium" | "max"): Promise<string> => a.ask({ id: "new", prompt: "Hi", model, thinking, timeoutSec: 30 });
+  assert.equal(await ask("a/one", "max"), "ran --model a/one#max");
+  assert.equal(await ask("a/one", "medium"), "ran --model a/one", "this model has no such level");
+  assert.equal(await ask("default", "max"), "ran ");
+  const before = fs.readFileSync(said, "utf8").split("\n").length;
+  await ask("a/one", "medium");
+  assert.equal(fs.readFileSync(said, "utf8").split("\n").length, before + 1, "what was refused is not tried again");
+}));
+
+test("an empty answer is asked for once more, and not more often", () => withDir(async (dir) => {
+  const said = join(dir, "said.txt");
+  const script = join(dir, "quiet-cli.mjs");
+  fs.writeFileSync(script, `import fs from "node:fs";
+    fs.appendFileSync(${JSON.stringify(said)}, "x");
+    const n = fs.readFileSync(${JSON.stringify(said)}, "utf8").length;
+    if (n === 2) process.stdout.write(JSON.stringify({ type: "say", text: "Here." }) + "\\n");
+  `);
+  const cmd = process.platform === "win32" ? join(dir, "quiet-cli.cmd") : join(dir, "quiet-cli");
+  fs.writeFileSync(cmd, process.platform === "win32" ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  if (process.platform !== "win32") fs.chmodSync(cmd, 0o755);
+  const tools = fakeTools(dir);
+  const list = JSON.parse(fs.readFileSync(tools.file, "utf8")) as Record<string, Record<string, unknown>>;
+  list["quiet"] = { label: "Quiet", command: cmd, site: "https://quiet.example/", signIn: "quiet login", contextTokens: 8000, models: [{ id: "default", label: "Its own" }], ask: { argv: ["run"] }, events: [{ is: { type: "say" }, text: "text" }] };
+  fs.writeFileSync(tools.file, JSON.stringify(list));
+  const a = new Assistants({ env: { ...process.env } as Env, dir, file: tools.file });
+  const ask = (): Promise<string> => a.ask({ id: "quiet", prompt: "Hi", model: "default", timeoutSec: 30 });
+  assert.equal(await ask(), "Here.");
+  await assert.rejects(ask(), /empty answer/);
+  assert.equal(fs.readFileSync(said, "utf8").length, 4);
 }));

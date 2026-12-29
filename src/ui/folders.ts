@@ -50,7 +50,10 @@ export function openable(path: string, { env, own }: FolderPlace): string {
   return real;
 }
 
-interface Entry { name: string; path: string; real: string; isFolder: boolean; size: number; changed: Date }
+/** A name that every system takes, and that no program treats in a way of its own. */
+const FINE_NAME = /^(?!(?:con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)(?:\.|$))[^<>:"|?*\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]{1,180}(?<![. ])$/iu;
+
+export interface Entry { name: string; path: string; real: string; isFolder: boolean; size: number; changed: Date }
 
 export class OpenFolders {
   readonly #roots: { label: string; real: string }[] = [];
@@ -111,6 +114,30 @@ export class OpenFolders {
     return { path: at.path, cwd: at.real, files };
   }
 
+  /** @returns a file or folder that may be seen. @throws ParseError */
+  look(path: string): Entry { return this.#find(path); }
+
+  /** @returns where a file with this name would be, and the real place of what is there now, if anything. @throws ParseError */
+  spot(path: string): { path: string; real: string; taken: string | null } {
+    const { root, rest } = this.#split(path);
+    let at = root;
+    if (rest.length === 0) throw new ParseError("give the file a name");
+    for (const [i, part] of rest.entries()) {
+      const next = at.isFolder ? this.#named(at, part) : undefined;
+      if (next !== undefined) {
+        at = next;
+        if (i === rest.length - 1) return { path: `${at.path.slice(0, at.path.lastIndexOf("/"))}/${part}`, real: join(dirname(at.real), part), taken: at.real };
+        continue;
+      }
+      if (!at.isFolder) throw new ParseError(`${at.path} is a file, not a folder`);
+      for (const name of rest.slice(i)) if (!FINE_NAME.test(name) || isHidden(name)) throw new ParseError(`${JSON.stringify(name.slice(0, 100))} cannot be used as a name`);
+      if (fs.lstatSync(join(at.real, part), { throwIfNoEntry: false }) !== undefined) throw new ParseError(`something that may not be seen is called ${JSON.stringify(part)} already`);
+      const more = rest.slice(i).join("/");
+      return { path: `${at.path}/${more}`, real: join(at.real, more), taken: null };
+    }
+    throw new ParseError("give the file a name");
+  }
+
   /** @returns files with these words in their name, and lines of plain text files that hold them */
   find(words: string): string {
     const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
@@ -163,21 +190,32 @@ export class OpenFolders {
   // Every step must be in the listing of the folder before it: so "..", other spellings of a name (short names, streams, dots at
   // its end) and hidden files are simply not there.
   #find(path: string): Entry {
-    const parts = path.trim().replaceAll("\\", "/").split("/").filter((p) => p !== "" && p !== ".");
-    const first = this.#roots.find((r) => same(r.label, parts[0] ?? ""));
-    const root = first ?? (this.#roots.length === 1 ? this.#roots[0] : undefined);
-    if (root === undefined) throw new ParseError(`begin with one of the open folders: ${this.labels.join(", ")}`);
-    let at = this.#root(root);
-    for (const part of first === undefined ? parts : parts.slice(1)) {
-      const all = at.isFolder ? this.#entries(at) : [];
-      const next = all.find((e) => e.name === part) ?? all.find((e) => e.name.normalize().toLowerCase() === part.normalize().toLowerCase());
+    const { root, rest } = this.#split(path);
+    let at = root;
+    for (const part of rest) {
+      const next = at.isFolder ? this.#named(at, part) : undefined;
       if (next === undefined) throw new ParseError(`there is no ${JSON.stringify(part.slice(0, 100))} in ${at.path}, or it may not be read`);
       at = next;
     }
     return at;
   }
 
-  #entries(at: Entry): Entry[] {
+  #named(at: Entry, part: string): Entry | undefined {
+    const wanted = part.normalize().toLowerCase();
+    const all = this.#entries(at, (name) => name.normalize().toLowerCase() === wanted);
+    return all.find((e) => e.name === part) ?? all[0];
+  }
+
+  #split(path: string): { root: Entry; rest: string[] } {
+    const parts = path.trim().replaceAll("\\", "/").split("/").filter((p) => p !== "" && p !== ".");
+    const first = this.#roots.find((r) => same(r.label, parts[0] ?? ""));
+    const root = first ?? (this.#roots.length === 1 ? this.#roots[0] : undefined);
+    if (root === undefined) throw new ParseError(`begin with one of the open folders: ${this.labels.join(", ")}`);
+    return { root: this.#root(root), rest: first === undefined ? parts : parts.slice(1) };
+  }
+
+  /** @param only the names to look at, when not all are needed */
+  #entries(at: Entry, only: (name: string) => boolean = () => true): Entry[] {
     const root = this.#roots.find((r) => r.label === at.path.split("/")[0])!;
     let names: string[];
     try {
@@ -186,7 +224,7 @@ export class OpenFolders {
       return []; // may not be opened, or is gone
     }
     return names.flatMap((name): Entry[] => {
-      if (isHidden(name)) return [];
+      if (!only(name) || isHidden(name)) return [];
       try {
         const real = realpath(join(at.real, name));
         const stat = fs.statSync(real);

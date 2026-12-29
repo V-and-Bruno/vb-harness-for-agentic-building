@@ -2,7 +2,7 @@ A build never touches your project. It works in a copy, and you decide what happ
 
 ## Look first
 
-Click **Review changes** on the finished build.
+Click **Preview** on the finished build and try it. **Review changes** shows the code:
 
 :::cards
 - **Changes** Every changed line: green came in, red went out.
@@ -15,7 +15,7 @@ Click **Review changes** on the finished build.
 
 ## Then keep it
 
-**Keep changes** asks once more, and then adds the build to your project on your computer. Nothing is uploaded.
+**Keep it** asks once more, and then adds the build to your project on your computer. Nothing is uploaded.
 
 :::tip
 Prefer the terminal? The same step is there as a command, ready to copy.

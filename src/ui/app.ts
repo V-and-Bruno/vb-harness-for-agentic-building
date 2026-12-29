@@ -46,6 +46,7 @@ import { type Trusted, TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { VERSION } from "../version.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
+import { Carrier } from "./carrier.ts";
 import { Documentation } from "./documentation.ts";
 import { type FolderPlace, MAX_FOLDERS, openable } from "./folders.ts";
 import { NamedFiles } from "./named-files.ts";
@@ -143,6 +144,7 @@ export class App {
   readonly #demos: Builds;
   readonly #previews = new Previews();
   readonly #docs: Documentation;
+  readonly #carrier: Carrier;
   readonly #publisher: Publisher;
   readonly #directions: DesignDirections;
   readonly #designStore: DesignStore;
@@ -177,6 +179,15 @@ export class App {
     ...this.#docsRoutes(),
     ["GET", /^\/api\/agent\/folders$/, (r) => (r.remote ? errorReply(403, "Agent is only available on this computer") : jsonReply({ folders: this.#usualFolders() }))],
     ["POST", /^\/api\/agent\/commands\/([0-9a-f]{16})$/, (r, [id = ""]) => (r.remote ? errorReply(403, "Agent is only available on this computer") : jsonReply({ taken: this.#ready().conversation.answerCommand(id, bodyOf(r)["allow"] === true) }))],
+    ["GET", /^\/api\/agent\/changes\/([0-9a-f]{16})$/, (r, [id = ""]) => {
+      if (r.remote) return errorReply(403, "Agent is only available on this computer");
+      return jsonReply(r.query["step"] === undefined ? { ...this.#carrier.get(id) } : this.#carrier.texts(id, Number(r.query["step"])));
+    }],
+    ["POST", /^\/api\/agent\/changes\/([0-9a-f]{16})\/(do|undo|drop|forget)$/, async (r, [id = "", what]) => {
+      if (r.remote) return errorReply(403, "Agent is only available on this computer");
+      const c = this.#carrier;
+      return jsonReply({ ...await (what === "do" ? c.carryOut(id, listOf(bodyOf(r)["steps"]).map(Number)) : what === "undo" ? c.undo(id) : what === "drop" ? c.drop(id) : c.forget(id)) });
+    }],
     ["POST", /^\/api\/agent\/folder$/, (r) => {
       if (r.remote) return errorReply(403, "Agent is only available on this computer");
       const path = openable(String(bodyOf(r)["path"] ?? ""), this.#folderPlace());
@@ -316,6 +327,7 @@ export class App {
     this.#progress = new ProgressBook(this.#home);
     this.#notepad = new Notepad(this.#home);
     this.#trust = new TrustList(this.#home);
+    this.#carrier = new Carrier(this.#home, this.#folderPlace());
     this.#docs = new Documentation({ home: this.#home, env: gateEnv(options.env), author: (chat, signal) => this.#ready().conversation.author(this.#chats.list().some((c) => c.id === chat) ? this.#chats.get(chat) : { model: null }, signal), copy: (name) => this.#readingCopy(name),
       // A book outlives its chat, and the harness's own book never had one.
       talk: (chat) => (this.#chats.list().some((c) => c.id === chat) ? this.#chats.get(chat).messages : []).flatMap((m) => (m.role === "user" || m.role === "assistant" ? [`${m.role === "user" ? "User" : "Model"}: ${m.content}`] : [])).join("\n\n").slice(-40_000) });
@@ -490,6 +502,7 @@ export class App {
     if (this.reminding.isWriting(id)) return errorReply(409, "a reminder is being written here: wait until it is finished");
     if (action === "send" && this.#chats.summaryOf(id)?.reminder !== undefined && (data["mode"] === "build" || "reads" in data)) throw new ParseError("this chat belongs to a reminder: it can only talk about your Taskmaster page. Start a new chat for other work");
     if (action === "delete" || action === "clear") {
+      if (this.#carrier.keeps(id)) throw new ConfigError("Agent moved files of yours to its bin in this chat: undo that first, or delete them for good on the card in the chat");
       const run = this.#chats.summaryOf(id)?.run;
       if (run !== undefined && this.#buildsOf(run).isGoing(run)) return errorReply(409, `this chat's build is still going: stop it first, then ${action} the chat`);
       if (action === "clear") return jsonReply(this.#chats.clear(id));
@@ -629,7 +642,7 @@ export class App {
     // A yes counts for these folders and this model: another folder or model asks again.
     const known = folders.every((f) => before.agent?.folders.includes(f)) ? before.agent?.agreed ?? [] : [];
     if (place !== "here" && !known.includes(key) && data["agreed"] !== true) return errorReply(409, "say first that these files may be sent to this model");
-    this.#chats.update(id, (c) => { c.agent = { folders, agreed: place === "here" ? known : [...new Set([...known, key])] }; });
+    this.#chats.update(id, (c) => { c.agent = { folders, care: data["care"] === "careful" ? "careful" : "balanced", agreed: place === "here" ? known : [...new Set([...known, key])] }; });
     this.#chats.append(id, { role: "user", content: text, mode: "agent" });
     conversation.stopChat(id);
     return jsonReply({ stream: conversation.prepare(id) });
@@ -697,7 +710,7 @@ export class App {
     const stack = isDir(repo) ? this.#loaded.projects.stackFor(repo) : null;
     const scoot = stack !== null && isScoot(stack);
     const branch = branchOf(run);
-    const kept = scoot && branch !== null && run["status"] === "done" && isDir(repo) ? await this.#isKept(repo, branch) : false;
+    const kept = branch !== null && run["status"] === "done" && isDir(repo) ? await this.#isKept(repo, branch) : false;
     return {
       ...setup,
       page: pageFolder(tree) !== null,
@@ -1185,7 +1198,7 @@ export class App {
     const tools = new Map(this.#connected().map((c) => [c.id, c.label]));
     return Promise.all([...tools].map(async ([id, label]) => {
       const limits: Limits | null = await this.#assistants.limits(id, refresh);
-      return { id, label, windows: limits?.windows ?? [], at: limits?.at ?? null, why: limits === null ? this.#assistants.get(id).noLimits ?? "It did not say. Is it signed in?" : null };
+      return { id, label, windows: limits?.windows ?? [], at: limits?.at ?? null, never: this.#assistants.get(id).noLimits !== null, why: limits === null ? this.#assistants.get(id).noLimits ?? "It did not say. Is it signed in?" : null };
     }));
   }
 
@@ -1322,7 +1335,7 @@ export class App {
     const config = loadConfig(this.#file, env);
     const probe = new Probe({ http: this.#http, cacheDir: join(this.#home, ".cache"), env });
     const projects = new Projects({ home: this.#home, configPath: this.#file, config, env });
-    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), designStore: this.#designStore, guard: (chat) => this.reminding.guard(chat), agent: { place: this.#folderPlace(), env: gateEnv(env), guard: (chat, profile, model) => this.#agentGuard(chat, profile, model),
+    const conversation = new Conversation({ config, chats: this.#chats, probe, stream: new AnyStream(new Stream(env), this.#assistants), http: this.#http, env, skills: this.#skills, desk: new NotepadDesk(this.#home), designStore: this.#designStore, guard: (chat) => this.reminding.guard(chat), agent: { place: this.#folderPlace(), carrier: this.#carrier, env: gateEnv(env), guard: (chat, profile, model) => this.#agentGuard(chat, profile, model),
       trusts: (profile) => { const tool = toolOf(profile.baseUrl); return tool !== null && this.#assistants.get(tool).ownCommands; } }, trusts: (profile, model) => { const auto = this.#autoTrusts(profile, model); return (this.#onlyAnswers(profile) || auto) && this.#trust.has(profile, model, auto); }, accept: (request) => this.#notepad.accept(request), folder: (name) => this.#readingCopy(name), tools: async (name, room) => {
       const { path } = projects.find(name);
       const git = new Git({ env: gateEnv(env, config.gateEnvAllow), cacheDir: join(this.#home, ".cache") });

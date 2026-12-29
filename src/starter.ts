@@ -118,6 +118,9 @@ section { max-width: 1180px; margin: 0 auto; padding: 84px 32px; scroll-margin-t
 .panel h3 { font-size: 2.1rem; }
 [data-look="night"] :is(.panel, .art) { color: #ffffff; }
 input, textarea, select { width: 100%; margin-bottom: 14px; padding: 15px 18px; border: 1.5px solid color-mix(in srgb, var(--ink) 18%, transparent); border-radius: 16px; background: var(--card); color: inherit; font: inherit; }
+:is(input[type="radio"], input[type="checkbox"]) { width: 20px; height: 20px; margin: 0 6px 0 0; padding: 0; accent-color: var(--brand); vertical-align: -4px; }
+fieldset { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 0 0 14px; padding: 0; border: 0; }
+legend { margin-bottom: 8px; padding: 0; }
 button.button { border: 0; font: inherit; font-weight: 700; cursor: pointer; }
 footer { padding: 36px 32px; color: var(--soft); text-align: center; }
 

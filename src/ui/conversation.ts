@@ -30,6 +30,8 @@ import type { DesignStore } from "./design-store.ts";
 import type { EventSink } from "./http.ts";
 import { RequestFilter, writtenAs } from "./requests.ts";
 import type { Author } from "./documentation.ts";
+import type { Carrier } from "./carrier.ts";
+import { Draft, MOST } from "./changes.ts";
 import { FileRequestFilter, FolderBench, type FileRequest, MAX_LOOKS, fileRequestAsWritten, notInSources, seesCode } from "./folder-bench.ts";
 import { type FolderPlace, OpenFolders } from "./folders.ts";
 import { type OwnCommand, SHELL, describeCommands } from "./safe-commands.ts";
@@ -89,7 +91,7 @@ export interface ConversationOptions {
   /** per-session saved designs and cross-session share permissions */
   designStore?: DesignStore;
   /** what Agent needs to look into folders, and throws unless this model may be used for it in this chat */
-  agent?: { place: FolderPlace; env: Env; guard: (chat: Chat, profile: Profile, model: string) => void; /** its own commands run without asking the user each time */ trusts: (profile: Profile) => boolean };
+  agent?: { place: FolderPlace; carrier: Carrier; env: Env; guard: (chat: Chat, profile: Profile, model: string) => void; /** its own commands run without asking the user each time */ trusts: (profile: Profile) => boolean };
   /** the user trusts this very model with the Taskmaster page */
   trusts?: (profile: Profile, model: string) => boolean;
   /** carries out a request that a trusted model left on the desk */
@@ -420,9 +422,14 @@ export class Conversation {
     const room = Math.floor(caps.contextTokens * TOOL_SHARE * CHARS_PER_TOKEN);
     const native = caps.toolCalls === "native";
     const withCode = seesCode(caps.contextTokens);
-    const bench = new FolderBench(folders, room, events, { env: agent.env, home: agent.place.own, signal, withCode, allow: (c) => this.#allow(c, agent.trusts(profile), signal, events) });
-    const system = renderPrompt("agent_system", { folders: folders.labels, tools: native, commands: native ? [] : describeCommands(withCode), writtenFor: SHELL });
-    const messages = await this.#fit(chat, profile, caps, { system, tail: "", tools: true }, events);
+    const care = chat.agent?.care ?? "balanced";
+    const draft = new Draft(folders, care);
+    const lastUser = String(chat.messages.findLast((m) => m.role === "user")?.content ?? "");
+    const bench = new FolderBench(folders, room, events, { env: agent.env, home: agent.place.own, signal, withCode, draft, question: lastUser, allow: (c) => this.#allow(c, agent.trusts(profile), signal, events) });
+    const system = renderPrompt("agent_system", { folders: folders.labels, tools: native, commands: native ? [] : describeCommands(withCode), writtenFor: SHELL, most: MOST[care] });
+    // The model learns what became of its lists.
+    const told: Chat = { ...chat, messages: chat.messages.map((m) => (m.changes === undefined ? m : { ...m, content: `${m.content ?? ""}\n\n(${agent.carrier.tell(m.changes)})` })) };
+    const messages = await this.#fit(told, profile, caps, { system, tail: "", tools: true }, events);
     const question = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
     const [uses, time]: [TokenUse[], ThinkingTimer] = [[], new ThinkingTimer(this.#clock)];
     let [text, thinking, finish] = ["", "", ""];
@@ -467,14 +474,19 @@ export class Conversation {
       }
       if (text.length > before && !text.endsWith("\n\n")) show("\n\n");
     }
+    if (text.trim() === "" && draft.wishes.length > 0) show("Here is what I would change.");
     if (text.trim() === "" && finish !== "stopped") return events.event("error", { error: "The model gave no answer. Ask a narrower question, or choose another model." });
-    const unfound = finish === "stopped" ? [] : notInSources(text, `${question}\n${bench.seen}`);
+    // What the list names already is not said twice.
+    const named = new Set(draft.wishes.flatMap((w) => w.step.unfound));
+    const unfound = finish === "stopped" ? [] : notInSources(text, `${question}\n${bench.seen}`).filter((n) => !named.has(n));
     const usage = sumUse(uses);
+    // Nothing is changed here: the list waits for the user.
+    const changes = finish === "stopped" || draft.wishes.length === 0 ? {} : { changes: agent.carrier.create(chat.id, chat.agent?.folders ?? [], care, draft.wishes).id };
     if (text.trim() !== "" || thinking !== "") {
-      this.#o.chats.append(chat.id, { role: "assistant", mode: "agent", content: text, model: `${profile.name} · ${model}`, finish, buildable: false, read: bench.steps, ...(unfound.length === 0 ? {} : { unfound }),
+      this.#o.chats.append(chat.id, { role: "assistant", mode: "agent", ...changes, content: text, model: `${profile.name} · ${model}`, finish, buildable: false, read: bench.steps, ...(unfound.length === 0 ? {} : { unfound }),
         ...(thinking === "" ? {} : { thinking }), ...(time.ms === null ? {} : { thinkingMs: time.ms }), ...(usage === null ? {} : { usage }) });
     }
-    events.event("done", { finish, buildable: false, ...(unfound.length === 0 ? {} : { unfound }), ...(time.ms === null ? {} : { thinkingMs: time.ms }), ...(usage === null ? {} : { usage }) });
+    events.event("done", { finish, buildable: false, ...changes, ...(unfound.length === 0 ? {} : { unfound }), ...(time.ms === null ? {} : { thinkingMs: time.ms }), ...(usage === null ? {} : { usage }) });
   }
 
   // A reminder's chat has one tool: asking the user for a change to the page. No projects, tool servers, skills or other

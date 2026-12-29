@@ -49,7 +49,7 @@
     {
       "name": "ask-about-your-files",
       "title": "Ask about your files",
-      "about": "let Agent read a folder and answer from it",
+      "about": "let Agent answer from a folder, and sort it",
       "files": [],
       "state": "done",
       "marks": []

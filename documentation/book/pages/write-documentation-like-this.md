@@ -6,7 +6,7 @@ What you are reading is a book, and your model can write one about your project.
 3. **Click Write it.** The model finds a title and a look, plans the pages, and writes them while you watch.
 :::
 
-You can also start from a finished build, with **Write its documentation**.
+You can also start from a build you kept, with **Write its documentation**.
 
 ## Make it yours
 

@@ -9,7 +9,7 @@ import { hasSavedDiagrams } from "./diagram.js";
 import { $, button, confirmed, dialog, el, icon, menu, remember, remembered } from "./dom.js";
 import { close as closeDocs, openDocs } from "./docs.js";
 import { loadLimits } from "./limits.js";
-import { closePanel, isDesignOpen, isDiagramOpen, isEdited, isOpen, openDesignPanel, openDiagramPanel, openTasksPanel, openPanel } from "./panel.js";
+import { closePanel, isDesignOpen, isDiagramOpen, isEdited, isOpen, keep, openDesignPanel, openDiagramPanel, openTasksPanel, openPanel } from "./panel.js";
 import { loadProgress } from "./progress.js";
 import { addProject } from "./projects.js";
 import { loadReminders } from "./reminders.js";
@@ -387,7 +387,7 @@ function toggleSide() {
 }
 
 app.views = {
-  home: openHome, taskmaster: openTaskmaster, docs: openDocumentation, refresh: () => loadState().then(drawChats), find: finder, chat: openChat, settings: openSettings, panel: openPanel,
+  home: openHome, taskmaster: openTaskmaster, docs: openDocumentation, refresh: () => loadState().then(drawChats), find: finder, chat: openChat, settings: openSettings, panel: openPanel, keep,
   design: (opts = {}) => {
     const card = opts.card ?? (app.chat ? latest() : null);
     const activeProj = opts.project ?? selectedProject()?.name ?? card?.project ?? null;

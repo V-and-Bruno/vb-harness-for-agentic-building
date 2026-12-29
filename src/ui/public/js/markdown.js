@@ -46,8 +46,8 @@ function inline(text) {
     out.append(plain(text.slice(last, m.index)));
     const [t, code, strong, em, mdLink, bare] = m;
     if (code) out.append(el("code", { text: t.slice(1, -1) }));
-    else if (strong) out.append(el("strong", { text: plain(t.slice(2, -2)) }));
-    else if (em) out.append(el("em", { text: plain(t.slice(1, -1)) }));
+    else if (strong) out.append(el("strong", {}, inline(t.slice(2, -2))));
+    else if (em) out.append(el("em", {}, inline(t.slice(1, -1))));
     else if (mdLink) {
       const at = t.indexOf("](");
       const label = plain(t.slice(1, at));

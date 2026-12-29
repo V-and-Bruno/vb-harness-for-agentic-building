@@ -106,13 +106,14 @@ export interface Assistant {
   /** in Agent, a command it wrote itself runs without asking the user each time; the user still sees it */
   ownCommands: boolean;
   models: readonly { id: string; label: string }[];
-  /** images: where the list says, below a model's name, whether it sees pictures */
-  listModels: { argv: readonly string[]; images: string | null } | null;
+  /** or: what other versions of the tool take instead; images: where the list says, below a model's name, whether it sees pictures */
+  listModels: { argv: readonly string[]; or: readonly string[]; images: string | null } | null;
   status: { argv: readonly string[]; is: Match } | null;
   ask: Readonly<Record<"argv" | "model" | "read" | "noRead" | "mcp" | "end", readonly string[]>>;
   /** null when it cannot be given pictures */
   images: ImageRule | null;
-  thinking: { levels: readonly string[]; default: string; argv: readonly string[] } | null;
+  /** or: how other versions of the tool take the level, inside the name of the model */
+  thinking: { levels: readonly string[]; default: string; argv: readonly string[]; or: string | null } | null;
   /** settings of this tool in the folder it works in: a project's own are taken away, as they could start programs */
   clear: readonly string[];
   /** settings the harness puts there instead, by path */
@@ -184,17 +185,17 @@ function parseAssistant(id: string, raw: unknown): Assistant {
   });
   const status = h["status"] == null ? null : parse.object(h["status"], `${id}.status`);
   const listModelsRaw = h["listModels"] == null ? null : parse.object(h["listModels"], `${id}.listModels`);
-  if (listModelsRaw !== null) parse.knownKeys(listModelsRaw, ["argv", "images"], `${id}.listModels`);
+  if (listModelsRaw !== null) parse.knownKeys(listModelsRaw, ["argv", "or", "images"], `${id}.listModels`);
   const limits = h["limits"] == null ? null : parse.object(h["limits"], `${id}.limits`);
   const thinkingRaw = h["thinking"] == null ? null : parse.object(h["thinking"], `${id}.thinking`);
   let thinking: Assistant["thinking"] = null;
   if (thinkingRaw !== null) {
-    parse.knownKeys(thinkingRaw, ["levels", "default", "argv"], `${id}.thinking`);
+    parse.knownKeys(thinkingRaw, ["levels", "default", "argv", "or"], `${id}.thinking`);
     const levels = list(thinkingRaw, "levels", `${id}.thinking`);
     for (const lv of levels) if (!THINKING_LEVEL_SET.has(lv)) parse.fail(`${id}.thinking.levels`, "one of off, low, medium, high, max", lv);
     const def = parse.str(thinkingRaw["default"], `${id}.thinking.default`);
     if (!levels.includes(def)) parse.fail(`${id}.thinking.default`, "one of the listed thinking levels", def);
-    thinking = { levels, default: def, argv: list(thinkingRaw, "argv", `${id}.thinking`) };
+    thinking = { levels, default: def, argv: list(thinkingRaw, "argv", `${id}.thinking`), or: text(thinkingRaw, "or", `${id}.thinking`) };
   }
   const pkg = text(h, "install", id);
   if (pkg !== null && !INSTALL_PKG.test(pkg)) parse.fail(`${id}.install`, "a valid npm package name", pkg);
@@ -208,7 +209,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
       const o = parse.object(m, at);
       return { id: parse.str(o["id"], `${at}.id`), label: parse.str(o["label"], `${at}.label`) };
     }),
-    listModels: listModelsRaw === null ? null : { argv: list(listModelsRaw, "argv", `${id}.listModels`), images: text(listModelsRaw, "images", `${id}.listModels`) },
+    listModels: listModelsRaw === null ? null : { argv: list(listModelsRaw, "argv", `${id}.listModels`), or: list(listModelsRaw, "or", `${id}.listModels`), images: text(listModelsRaw, "images", `${id}.listModels`) },
     status: status === null ? null : { argv: list(status, "argv", `${id}.status`), is: match(status["is"], `${id}.status.is`) },
     ask: { argv: list(ask, "argv", id), model: list(ask, "model", id), read: list(ask, "read", id), noRead: list(ask, "noRead", id), mcp: list(ask, "mcp", id), end: list(ask, "end", id) },
     images: ask["images"] == null ? null : imageRule(ask["images"], `${id}.ask.images`),
@@ -272,6 +273,7 @@ export class Assistants {
   /** programs whose version was checked */
   readonly #current = new Set<string>();
   /** assistants whose installed CLI rejected the thinking flag (e.g. older opencode without --variant) */
+  /** tools whose installed version does not take the level as an option, and models that do not have a level */
   readonly #noThinking = new Set<string>();
 
   constructor(o: { env: exec.Env; dir: string; file?: string }) {
@@ -305,10 +307,11 @@ export class Assistants {
     if (cached && Date.now() - cached.at < cached.ttl) return Promise.resolve(cached.list);
     let listing = this.#listing.get(id);
     if (listing === undefined) {
-      const argv = a.listModels.argv;
+      const { argv, or } = a.listModels;
       listing = (async () => {
         try {
-          const res = await this.#run(a, argv, { cwd: this.#empty(), timeoutSec: SHORT_SEC });
+          let res = await this.#run(a, argv, { cwd: this.#empty(), timeoutSec: SHORT_SEC });
+          if (!res.success && or.length > 0 && !res.timedOut) res = await this.#run(a, or, { cwd: this.#empty(), timeoutSec: SHORT_SEC });
           if (!res.success) {
             this.#modelsCache.set(id, { at: Date.now(), ttl: 30_000, list: a.models });
             return a.models;
@@ -381,16 +384,20 @@ export class Assistants {
     const shown = pictures.length === 0 ? null : a.images;
     const file = join(this.#dir, "mcp.json");
     if (mcp !== null) writeAtomic(file, JSON.stringify({ mcpServers: mcp.servers }));
-    const wantThinking = a.thinking !== null && !this.#noThinking.has(a.id) && o.thinking != null && a.thinking.levels.includes(o.thinking);
-    const buildArgs = (withThinking: boolean): string[] => {
-      const thinkingArgs = withThinking && a.thinking !== null && o.thinking != null ? fill(a.thinking.argv, { thinking: o.thinking }) : [];
-      return [...a.ask.argv, ...(shown?.argv ?? []), ...names.flatMap((name) => fill(shown?.each ?? [], { file: name })), ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...thinkingArgs, ...(o.readFrom ? a.ask.read : a.ask.noRead),
+    const [level, isOwnChoice] = [o.thinking != null && a.thinking?.levels.includes(o.thinking) ? o.thinking : null, o.model === "default"];
+    // The ways to say how much to think: as an option, in the name of the model, or not at all.
+    const inName = `${a.id} ${o.model} ${level}`;
+    const ways: ("option" | "name" | "none")[] = level === null ? ["none"] : [...(this.#noThinking.has(a.id) ? [] : ["option" as const]), ...(a.thinking?.or == null || isOwnChoice || this.#noThinking.has(inName) ? [] : ["name" as const]), "none"];
+    const buildArgs = (way: "option" | "name" | "none"): string[] => {
+      const thinkingArgs = way === "option" && a.thinking !== null && level !== null ? fill(a.thinking.argv, { thinking: level }) : [];
+      const model = way === "name" ? fill([a.thinking?.or ?? "{model}"], { model: o.model, thinking: level ?? "" })[0]! : o.model;
+      return [...a.ask.argv, ...(shown?.argv ?? []), ...names.flatMap((name) => fill(shown?.each ?? [], { file: name })), ...(isOwnChoice ? [] : fill(a.ask.model, { model })), ...thinkingArgs, ...(o.readFrom ? a.ask.read : a.ask.noRead),
         ...(mcp === null ? [] : fill(a.ask.mcp, { file, tools: mcp.tools.join(",") })), ...(shown?.end == null ? a.ask.end : fill(shown.end, { files: names.map((name) => fill([shown.say ?? "{file}"], { file: name })[0]).join(" ") }))];
     };
     await this.#checkVersion(a);
     const folder = this.#workIn(a, o.readFrom ?? null);
     const input = shown?.input == null ? o.prompt : `${JSON.stringify(filled(shown.input, { "{prompt}": o.prompt, "{images}": pictures.map((p) => filled(shown.image, { "{type}": p.type, "{data}": p.data })) }))}\n`;
-    const runOnce = async (withThinking: boolean) => {
+    const runOnce = async (way: "option" | "name" | "none") => {
       let [text, failure] = ["", ""];
       let used = null as TokenUse | null;
       const take = (event: unknown): void => {
@@ -415,7 +422,7 @@ export class Assistants {
         }
       };
       const lines = new Lines(take);
-      const r = await this.#run(a, buildArgs(withThinking), { cwd: folder, timeoutSec: o.timeoutSec, input, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
+      const r = await this.#run(a, buildArgs(way), { cwd: folder, timeoutSec: o.timeoutSec, input, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
       lines.end();
       return { r, text, failure, used };
     };
@@ -424,10 +431,18 @@ export class Assistants {
       // The files are there only while it answers. The folder is its own, or a copy of a project: never the user's.
       if (names.length > 0) fs.mkdirSync(join(folder, drop), { recursive: true });
       names.forEach((name, i) => fs.writeFileSync(join(folder, name), Buffer.from(inFiles[i]?.data ?? "", "base64")));
-      attempt = await runOnce(wantThinking);
-      if (wantThinking && !o.signal?.aborted && !attempt.r.success && attempt.text.trim() === "" && /unrecognized (?:flag|option)|unknown (?:flag|option)/i.test(attempt.failure || attempt.r.stderr)) {
-        this.#noThinking.add(a.id);
-        attempt = await runOnce(false);
+      attempt = await runOnce(ways[0]!);
+      for (const [i, way] of ways.slice(1).entries()) {
+        const refused = attempt.failure || attempt.r.stderr;
+        if (o.signal?.aborted || attempt.r.success || attempt.text.trim() !== "" || !/unrecognized (?:flag|option)|unknown (?:flag|option)|variant (?:unavailable|not found)/i.test(refused)) break;
+        this.#noThinking.add(ways[i] === "option" ? a.id : inName);
+        attempt = await runOnce(way);
+      }
+      // Some models now and then end without a word. Asking once more helps, and the user need not do it.
+      if (!o.signal?.aborted && attempt.r.success && attempt.failure === "" && attempt.text.trim() === "") {
+        const [last, before] = [ways.find((w) => w === "none" || !this.#noThinking.has(w === "option" ? a.id : inName))!, attempt.used];
+        attempt = await runOnce(last);
+        attempt.used = sumUse([before, attempt.used]);
       }
     } finally {
       if (names.length > 0) fs.rmSync(join(folder, drop), { recursive: true, force: true });
