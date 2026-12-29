@@ -24,6 +24,7 @@ async function call(path, options) {
   }
   if (res.status === 401) location.replace("/"); // this device is not paired any more
   const isJson = (res.headers.get("content-type") ?? "").includes("json");
+  if (res.ok && options?.bytes) return res.blob();
   const data = isJson ? await res.json() : await res.text();
   if (res.ok) return data;
   if (res.status === 403 && String(data?.error).includes("token")) banner("The harness was started again. Reload the page to go on.", button("Reload", () => location.reload(), { primary: true }));
@@ -31,7 +32,7 @@ async function call(path, options) {
 }
 
 export const get = (path) => call(path);
-export const post = (path, body = {}) => call(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Harness-Token": TOKEN }, body: JSON.stringify(body) });
+export const post = (path, body = {}, more = {}) => call(path, { ...more, method: "POST", headers: { "Content-Type": "application/json", "X-Harness-Token": TOKEN }, body: JSON.stringify(body) });
 
 /** For actions that first show the exact command: @returns {confirm: plan} or {done: result} */
 export async function ask(path, body) {

@@ -7,13 +7,12 @@ import { $, button, el, icon, menu, remember, remembered } from "./dom.js";
 import { careIcon } from "./icons.js";
 import { limitsOf } from "./limits.js";
 import { dropGuess, guess, hasGuess, takeGuess } from "./suggest.js";
-import { MAX_FILES, MAX_PICTURES, readDocument, shrink } from "./files.js";
+import { DOCUMENTS, MAX_FILES, MAX_PICTURES, isPicture, readDocument, shrink } from "./files.js";
 import { addProject, applyFix, makeWebsite, preview } from "./projects.js";
 import { agrees } from "./reminders.js";
 
 // The box the user writes in: chat or build, for which project, and what is attached.
 
-const PICTURE = /\.(png|jpe?g|webp)$/i;
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
 export const MOD = IS_MAC ? "Cmd" : "Ctrl";
 export const enterSends = () => remembered("enterSends") !== "0";
@@ -23,6 +22,9 @@ let can = { images: false, tools: false };
 let [pictures, documents] = [[], []];
 let saying = null; // a message instead of the usual line below the box
 let sending = false;
+let reading = 0; // files that are still being taken apart
+let fading = null; // the timer of a message that goes away by itself
+const [STAYS_MS, FADES_MS] = [12_000, 500];
 
 const input = () => $("input");
 const draftKey = () => `draft.${app.chat?.id ?? "new"}`;
@@ -90,10 +92,17 @@ export async function loadAbilities() {
   sync();
 }
 
-/** Say something below the box until the next change there. */
-export function say(text, bad = false) {
-  saying = text === null ? null : el("span", { class: bad ? "problem" : null, text });
+/** Say something below the box until the next change there. A problem fades away by itself; so does what is only told once. */
+export function say(text, bad = false, fades = bad) {
+  clearTimeout(fading);
+  const line = text === null ? null : el("span", { class: bad ? "problem" : null }, text);
+  saying = line;
   sync();
+  if (line === null || !fades) return;
+  fading = setTimeout(() => {
+    line.classList.add("leaving");
+    fading = setTimeout(() => { if (saying === line) say(null); }, FADES_MS);
+  }, STAYS_MS);
 }
 
 /** What a picker shows: an icon, the choice, an optional quiet suffix, and that there are more. */
@@ -150,10 +159,12 @@ export function sync() {
   $("send").title = live !== null ? "Steer (stop current reply and send)" : building ? "Start building" : "Send";
   $("send").hidden = live !== null && empty;
   $("stop").hidden = live === null;
-  $("send").disabled = !configured || empty || sending || (building && (p === null ? REMOTE || lacks("git") : p.error !== null));
-  $("attached").hidden = pictures.length + documents.length === 0;
-  $("attached").replaceChildren(...pictures.map((src, i) => chip(el("img", { src, alt: `Picture ${i + 1}` }), () => pictures.splice(i, 1))),
-    ...documents.map((d, i) => chip(el("span", {}, icon("sheet"), d.name), () => documents.splice(i, 1))));
+  $("send").disabled = !configured || empty || sending || reading > 0 || (building && (p === null ? REMOTE || lacks("git") : p.error !== null));
+  if (!waits()) closeQuestion();
+  const offered = suggested();
+  $("attached").hidden = pictures.length + documents.length + offered.length === 0;
+  $("attached").replaceChildren(...pictures.map((src, i) => chip(el("span", { class: "shot" }, el("img", { src, alt: `Picture ${i + 1}` })), () => pictures.splice(i, 1))),
+    ...documents.map((d, i) => chip(el("span", {}, icon(["csv", "xlsx"].includes(d.kind) ? "sheet" : "file"), el("span", { class: "path", text: d.name })), () => documents.splice(i, 1))), ...offered);
   $("note").replaceChildren(...[saying ?? hint(building, p)].flat().filter(Boolean));
 }
 
@@ -540,6 +551,11 @@ export function pickModel(anchor = $("model")) {
 
 export async function send() {
   if ($("send").disabled || sending) return;
+  if (mode === "chat") {
+    await findNamed();
+    if (sending) return;
+    if (waits()) return askAboutFiles();
+  }
   sending = true;
   sync();
   const sendMode = mode;
@@ -639,20 +655,127 @@ export function askDesign(text, { targetMode = "chat", projectName = null } = {}
   input().focus();
 }
 
+/** Put files in the box, whatever way they came. Those that cannot be used are said, and the others still count. */
 async function attach(files) {
-  if (mode === "build") return say("Pictures and files work in Chat.", true);
+  if (files.length === 0) return;
+  const moved = mode === "build";
+  if (moved) setMode("chat");
+  reading += 1;
+  say(`Reading ${files.length === 1 ? files[0].name : `${files.length} files`}…`);
+  const problems = [];
   for (const file of files) {
-    const isPicture = PICTURE.test(file.name) || file.type.startsWith("image/");
-    if ((isPicture || /\.pdf$/i.test(file.name)) && !can.images) return say("This model cannot see pictures. Choose another model for that.", true);
-    if (isPicture ? pictures.length >= MAX_PICTURES : documents.length >= MAX_FILES) return say(`Up to ${MAX_PICTURES} pictures and ${MAX_FILES} files in one message.`, true);
+    const picture = isPicture(file);
     try {
-      if (isPicture) pictures.push(await shrink(file));
-      else documents.push(await readDocument(file));
+      if (picture && !can.images) throw new Error(`${nameOf(model())} cannot see pictures. Choose another model for that.`);
+      if (picture ? pictures.length >= MAX_PICTURES : documents.length >= MAX_FILES) throw new Error(`Up to ${MAX_PICTURES} pictures and ${MAX_FILES} files fit in one message.`);
+      if (picture) pictures.push(await shrink(file).catch(() => { throw new Error(`${file.name} could not be read as a picture. Use PNG, JPEG or WebP.`); }));
+      else documents.push(await readDocument(file, can.images));
     } catch (e) {
-      return say(isPicture ? "That picture could not be read. Use PNG, JPEG or WebP." : e.message, true);
+      problems.push(e.message);
     }
   }
-  say(null);
+  reading -= 1;
+  if (problems.length > 0) return say([...new Set(problems)].join(" "), true);
+  say(moved ? "Files are read in Chat, so this is now a chat. Plan here, then build from it." : null, false, true);
+}
+
+/** The files of a drop. A folder has none to read: it can be added as a project. */
+function dropped(data) {
+  const entries = [...data.items].map((i) => (i.kind === "file" ? i.webkitGetAsEntry?.() : null));
+  const files = [...data.files].filter((_, i) => !entries[i]?.isDirectory);
+  if (files.length === 0) return say("That is a folder. Add it as a project to work with what is in it.", true);
+  void attach(files);
+}
+
+// --- files the user names in words ---
+
+/** Words that may name a file of this computer: a path, one of the usual folders, or a name with an ending. */
+const NAMES_FILE = /~[\\/]|\b[a-z]:[\\/]|\/(?:home|users|mnt|media|volumes|tmp)\/|\b(?:downloads|desktop|documents|pictures)\b|\w\.(?:pdf|docx|pptx|xlsx|csv|txt|md|html?|json|xml|log|svg|png|jpe?g|webp|gif)\b/i;
+const FIND_MS = 350;
+let byName = { text: "", files: [], answered: false }; // what was found for the words in the box
+let finding = null;
+
+async function findNamed() {
+  clearTimeout(finding);
+  const text = input().value;
+  if (REMOTE || mode !== "chat" || app.chat?.reminder || !NAMES_FILE.test(text)) {
+    byName = { ...byName, text, files: [] };
+    return;
+  }
+  if (byName.text === text) return;
+  const files = await post("/api/files/find", { text }).catch(() => []);
+  if (input().value !== text) return;
+  const same = files.map((f) => f.id).join() === byName.files.map((f) => f.id).join();
+  byName = { text, files, answered: same && byName.answered };
+  sync();
+}
+
+/** Whether a file the words name waits for the user's yes or no. */
+const waits = () => mode === "chat" && byName.text === input().value && !byName.answered && byName.files.length > 0;
+
+/** Files that were found, shown where attached files are, as ones that are not there yet. */
+const suggested = () => (waits() && $("asking").hidden ? byName.files.map((f) => el("span", { class: "chip maybe" },
+  el("button", { type: "button", class: "take", title: `Attach it from ${f.folder}`, onclick: () => void takeNamed([f]) }, icon("plus"), el("span", { class: "path", text: f.name })),
+  el("button", { type: "button", class: "icon-btn", "aria-label": `Do not attach ${f.name}`, onclick: () => {
+    byName.files = byName.files.filter((x) => x !== f);
+    sync();
+  } }, icon("x")))) : []);
+
+const sizeOf = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
+
+/** Words that mean more than one of the files found. */
+const MEANS_ALL = /\b(?:files|documents|pdfs|both|all|compare|them|these)\b/i;
+
+/** The model cannot open a file by itself, so the user is asked, once, before the words go without it. */
+function askAboutFiles() {
+  const { files, text } = byName;
+  const several = files.length > 1;
+  const taken = new Set(several && !MEANS_ALL.test(text) ? files.slice(0, 1) : files);
+  const inside = (f) => [icon(!several ? "file" : taken.has(f) ? "check" : "plus"), el("span", { class: "path", text: f.name }), el("small", { text: `${f.folder} · ${sizeOf(f.size)}` })];
+  const chips = files.map((f) => {
+    if (!several) return el("span", { class: "chip" }, inside(f));
+    const chip = el("button", { type: "button", class: "chip choice", "aria-pressed": String(taken.has(f)), onclick: () => {
+      if (!taken.delete(f)) taken.add(f);
+      chip.setAttribute("aria-pressed", String(taken.has(f)));
+      chip.replaceChildren(...inside(f));
+      yes.disabled = taken.size === 0;
+    } }, inside(f));
+    return chip;
+  });
+  const yes = button("Attach and send", () => takeNamed(files.filter((f) => taken.has(f)), send), { primary: true });
+  const no = button(several ? "Send without them" : "Send without it", () => {
+    byName.answered = true;
+    closeQuestion();
+    return send();
+  }, { quiet: true });
+  $("asking").replaceChildren(
+    el("h3", { id: "asking-title", text: several ? "Which files should I attach?" : "Attach this file?" }),
+    el("div", { class: "found" }, chips),
+    el("div", { class: "row" }, no, yes),
+  );
+  $("asking").hidden = false;
+  sync();
+  yes.focus({ focusVisible: false });
+}
+
+function closeQuestion() {
+  if ($("asking").hidden) return;
+  const inside = $("asking").contains(document.activeElement);
+  $("asking").hidden = true;
+  $("asking").replaceChildren();
+  if (inside) input().focus();
+}
+
+async function takeNamed(files, then = null) {
+  byName.answered = true;
+  closeQuestion();
+  const before = pictures.length + documents.length;
+  try {
+    await attach(await Promise.all(files.map(async (f) => new File([await post("/api/files/open", { id: f.id }, { bytes: true })], f.name))));
+  } catch (e) {
+    return say(e.message, true);
+  }
+  if (then && pictures.length + documents.length === before + files.length) await then();
 }
 
 function pickMcp(anchor = $("add"), { focus = true } = {}) {
@@ -696,8 +819,8 @@ function add() {
   };
   const p = project();
   menu($("add"), [
-    { label: "Picture", detail: "PNG, JPEG or WebP", icon: "image", action: () => mode === "build" ? say("Pictures and files work in Chat.", true) : can.images ? choose(".png,.jpg,.jpeg,.webp") : say("This model cannot see pictures. Choose another model for that.", true) },
-    { label: "Table or PDF", detail: "CSV, Excel or PDF", icon: "sheet", action: () => mode === "build" ? say("Pictures and files work in Chat.", true) : choose(".csv,.xlsx,.pdf") },
+    { label: "Picture", detail: "PNG, JPEG or WebP", icon: "image", action: () => can.images ? choose("image/*") : say(`${nameOf(model())} cannot see pictures. Choose another model for that.`, true) },
+    { label: "File", detail: "PDF, Word, Excel, slides or text", icon: "file", action: () => choose(DOCUMENTS) },
     mode === "chat" && app.state.skills?.length > 0 && { label: "Skill", detail: "Follow set instructions", icon: "list", action: pickSkill },
     { label: "Tool servers (/mcp)", detail: app.state.mcp?.length ? `${app.state.mcp.filter((s) => s.on).length} connected` : "Connect Figma or MCP tools", icon: "plug", action: () => pickMcp($("add")) },
     !REMOTE && app.state.configured && { line: true },
@@ -722,6 +845,8 @@ export function wireComposer() {
     remember(draftKey(), input().value);
     guess(about);
     say(null);
+    clearTimeout(finding);
+    finding = setTimeout(findNamed, FIND_MS);
     if (/^\/mcp$/i.test(input().value.trim()) && !document.querySelector(".menu")) pickMcp($("add"), { focus: false });
   });
   for (const off of ["blur", "pointerdown"]) input().addEventListener(off, dropGuess);
@@ -739,21 +864,36 @@ export function wireComposer() {
   });
   input().addEventListener("paste", (ev) => {
     const files = [...ev.clipboardData.files];
-    if (files.length === 0) return;
+    // A copied table or text comes with a picture of itself: the words are what is meant.
+    if (files.length === 0 || ev.clipboardData.getData("text/plain") !== "") return;
     ev.preventDefault();
     void attach(files);
   });
-  const box = $("composer");
-  box.addEventListener("dragover", (ev) => {
-    if (!ev.dataTransfer.types.includes("Files")) return;
-    ev.preventDefault();
-    box.classList.add("over");
+  $("asking").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    ev.stopPropagation();
+    closeQuestion();
+    sync();
   });
-  box.addEventListener("dragleave", (ev) => { if (!box.contains(ev.relatedTarget)) box.classList.remove("over"); });
-  box.addEventListener("drop", (ev) => {
+  // Files may be let go anywhere on the page. A part with a use of its own for them takes them first.
+  const box = $("composer");
+  const over = (on) => box.classList.toggle("over", on);
+  let leaving = null;
+  document.addEventListener("dragover", (ev) => {
+    if (ev.defaultPrevented || !ev.dataTransfer.types.includes("Files")) return over(false);
     ev.preventDefault();
-    box.classList.remove("over");
-    void attach([...ev.dataTransfer.files]);
+    const usable = !box.hidden && box.offsetParent !== null;
+    ev.dataTransfer.dropEffect = usable ? "copy" : "none";
+    over(usable);
+    // The browser says nothing when the files leave the window or the drag is given up: it only stops telling.
+    clearTimeout(leaving);
+    leaving = setTimeout(() => over(false), 400);
+  });
+  document.addEventListener("drop", (ev) => {
+    over(false);
+    if (ev.defaultPrevented || !ev.dataTransfer.types.includes("Files")) return;
+    ev.preventDefault();
+    if (!box.hidden && box.offsetParent !== null) dropped(ev.dataTransfer);
   });
 }
 

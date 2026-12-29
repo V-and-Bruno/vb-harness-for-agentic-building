@@ -171,8 +171,8 @@ export class Builds {
       }
       const key = JSON.stringify([run["status"], run["repo"], run["worktree"], run["setupNeeds"]]);
       if (key !== extrasFor) [extras, extrasFor] = [await (this.#o.extras?.(run) ?? {}), key];
-      const { status = null, questions, exitCode, branch, agentQuestion, mode, error: why, edits } = run;
-      const view = { status, questions, exitCode, branch, agentQuestion, mode, error: why, edits, tasks: tasksOf(store), stopping: running && job?.stopping === true, ...extras };
+      const { status = null, questions, questionOptions, exitCode, branch, agentQuestion, mode, error: why, edits } = run;
+      const view = { status, questions, questionOptions, exitCode, branch, agentQuestion, mode, error: why, edits, tasks: tasksOf(store), stopping: running && job?.stopping === true, ...extras };
       const text = JSON.stringify(view);
       if (text !== sent) {
         send("run", view);

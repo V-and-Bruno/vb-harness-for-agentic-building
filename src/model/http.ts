@@ -39,7 +39,7 @@ export interface HttpLike {
   get(url: string, options?: RequestOptions): Promise<HttpResponse>;
   post(url: string, payload: unknown, options?: RequestOptions): Promise<HttpResponse>;
   /** what a profile's model can do when that is known without asking; null when it must be probed */
-  capabilities?(profile: Profile): Capabilities | null;
+  capabilities?(profile: Profile): Promise<Capabilities | null>;
 }
 
 export function isOk(res: HttpResponse): boolean {

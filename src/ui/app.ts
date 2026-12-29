@@ -46,7 +46,8 @@ import { type Trusted, TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { VERSION } from "../version.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
-import { parseAttachments } from "./attachments.ts";
+import { NamedFiles } from "./named-files.ts";
+import { parseAttachments, roomForFiles } from "./attachments.ts";
 import { Builds } from "./builds.ts";
 import { ChatTools, SECRETS } from "./chat-tools.ts";
 import { type Chat, type ChatSummary, Chats, type ImportedChat, type ModelChoice } from "./chats.ts";
@@ -147,6 +148,7 @@ export class App {
   /** the last model check: probing, done or error */
   #probing: Json | null = null;
   #updateCache: { at: number; ttl: number; result: Json } | null = null;
+  readonly #files: NamedFiles;
   #missingTools: string[] | null = null;
 
   readonly #routes: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
@@ -157,7 +159,7 @@ export class App {
     ["POST", /^\/api\/update$/, async (r) => (r.remote ? errorReply(403, "updates are only available on this computer") : jsonReply(await this.#applyUpdate(bodyOf(r))))],
     ["GET", /^\/api\/probe$/, () => jsonReply(this.#probing ?? {})],
     ["GET", /^\/api\/context$/, async (r) => jsonReply(await this.#usage(r.query))],
-    ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#loaded?.conversation.abilities(this.#modelChoice(r.query)) ?? { images: false, tools: false })],
+    ["GET", /^\/api\/abilities$/, async (r) => jsonReply(await this.#abilities(r.query))],
     ["GET", /^\/api\/appearance$/, () => jsonReply(loadLook(this.#home))],
     ["POST", /^\/api\/appearance$/, (r) => jsonReply(saveLook(this.#home, bodyOf(r)))],
 
@@ -169,6 +171,11 @@ export class App {
       this.#loaded === null ? events.event("error", { error: "no model is set up" }) : this.#loaded.conversation.run(id, events, r.remote))],
     ["POST", /^\/api\/streams\/([0-9a-f]{16})\/stop$/, (_, [id = ""]) => jsonReply({ stopped: this.#loaded?.conversation.stop(id) ?? false })],
 
+    ["POST", /^\/api\/files\/find$/, (r) => (r.remote ? errorReply(403, "files are only available on this computer") : jsonReply(this.#files.find(String(bodyOf(r)["text"] ?? ""))))],
+    ["POST", /^\/api\/files\/open$/, (r) => {
+      if (r.remote) return errorReply(403, "files are only available on this computer");
+      return { status: 200, headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" }, body: this.#files.open(String(bodyOf(r)["id"] ?? "")).bytes };
+    }],
     ["POST", /^\/api\/suggest$/, async (r) => jsonReply({ text: await this.#suggest(bodyOf(r)) })],
 
     ["GET", /^\/api\/runs\/([\w-]+)\/events$/, (r, [id = ""]) => streamReply((events) => this.#buildsOf(id).events(id, Number(/^\d{1,9}$/.exec(r.query["after"] ?? "")?.[0] ?? 0), events))],
@@ -283,6 +290,7 @@ export class App {
     this.#assistants = new Assistants({ env: options.env, dir: join(this.#home, ".cache"), ...(options.assistantsFile === undefined ? {} : { file: options.assistantsFile }) });
     this.#http = new Gateway(options.http ?? new Http(), this.#assistants);
     this.#skills = new Skills(this.#home, options.env);
+    this.#files = new NamedFiles(options.env);
     this.#progress = new ProgressBook(this.#home);
     this.#notepad = new Notepad(this.#home);
     this.#trust = new TrustList(this.#home);
@@ -499,6 +507,11 @@ export class App {
     return jsonReply({ run });
   }
 
+  async #abilities(query: Request["query"]): Promise<{ images: boolean; tools: boolean }> {
+    const { images = false, tools = false } = await this.#loaded?.conversation.abilities(this.#modelChoice(query)) ?? {};
+    return { images, tools };
+  }
+
   async #sendChat(id: string, data: Json): Promise<Reply> {
     const text = String(data["text"] ?? "");
     const given = checkImages(data["images"]);
@@ -507,10 +520,10 @@ export class App {
     const { model } = this.#chats.get(id);
     const wanted = String(data["reads"] ?? "").trim();
     const reads = wanted === "" ? null : projects.find(wanted).name;
-    const can = given.length > 0 || reads !== null || listOf(data["files"]).length > 0 ? await conversation.abilities(model) : { images: false, tools: false };
+    const can = given.length > 0 || reads !== null || listOf(data["files"]).length > 0 ? await conversation.abilities(model) : { images: false, tools: false, contextTokens: null };
     if (reads !== null && !can.tools) throw new ParseError("this model cannot look things up: it does not call tools");
     if (given.length > 0 && !can.images) throw new ParseError("this model cannot see pictures");
-    const { files, images: taken } = parseAttachments(data["files"], { seesImages: can.images, checkImages });
+    const { files, images: taken } = parseAttachments(data["files"], { seesImages: can.images, checkImages, room: roomForFiles(can.contextTokens) });
     const images = checkImages([...given, ...taken]);
     const design = await conversation.design(text);
     const named = /^\/([\w-]+)(?=\s|$)/.exec(text.trim())?.[1];

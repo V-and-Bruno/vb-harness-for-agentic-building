@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CommandNotFoundError, ModelUnavailableError, ParseError, UnsafeArgumentError, messageOf } from "../errors.ts";
@@ -52,6 +53,22 @@ interface EventRule {
 export interface UsageRule { in: readonly string[]; out: readonly string[]; cached: readonly string[] }
 interface LimitsRule { argv: readonly string[]; send: readonly unknown[]; answer: Match; windows: readonly WindowRule[]; lines: readonly { minutes: number; match: RegExp }[] }
 
+/** How a tool is given pictures: inside its input, or as files in its working folder. */
+export interface ImageRule {
+  /** extra arguments when there are pictures */
+  argv: readonly string[];
+  /** a JSON line that takes the place of the words on its input: "{prompt}" is the words, "{images}" the pictures */
+  input: Json | null;
+  /** one picture in that line: "{type}" and "{data}" (base64) */
+  image: Json | null;
+  /** arguments for each file: "{file}" */
+  each: readonly string[];
+  /** how `end` names a file, for a tool that is told of its files in words */
+  say: string | null;
+  /** the last arguments when there are pictures, instead of the usual ones: "{files}" */
+  end: readonly string[] | null;
+}
+
 /** Where a tool keeps its sessions on this computer, one JSON value a line, and which lines were said by someone. */
 export interface SessionRule {
   dir: string;
@@ -87,9 +104,12 @@ export interface Assistant {
   /** model ids (or "*") auto-trusted for Taskmaster by owner decision; user may still untick */
   autoTrust: readonly string[];
   models: readonly { id: string; label: string }[];
-  listModels: { argv: readonly string[] } | null;
+  /** images: where the list says, below a model's name, whether it sees pictures */
+  listModels: { argv: readonly string[]; images: string | null } | null;
   status: { argv: readonly string[]; is: Match } | null;
   ask: Readonly<Record<"argv" | "model" | "read" | "noRead" | "mcp" | "end", readonly string[]>>;
+  /** null when it cannot be given pictures */
+  images: ImageRule | null;
   thinking: { levels: readonly string[]; default: string; argv: readonly string[] } | null;
   /** settings of this tool in the folder it works in: a project's own are taken away, as they could start programs */
   clear: readonly string[];
@@ -115,6 +135,8 @@ export interface AskOptions {
   /** thinking/reasoning effort level, when the tool supports one */
   thinking?: string | null;
   prompt: string;
+  /** pictures as data URLs, in the order the prompt speaks of them */
+  images?: readonly string[];
   /** a folder it may read; without one it works in an empty folder */
   readFrom?: string | null;
   /** MCP servers the user picked, in the common mcpServers form, and the tools of theirs it may use */
@@ -150,7 +172,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     return { minutes, used: parse.str(r["used"], `${at}[${i}].used`), resets: text(r, "resets", at), whole: parse.int(r["whole"] ?? 100, `${at}[${i}].whole`, 1) };
   });
   const ask = parse.object(h["ask"], `${id}.ask`);
-  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end", "clear", "settings", "onlyAnswers"], `${id}.ask`);
+  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end", "images", "clear", "settings", "onlyAnswers"], `${id}.ask`);
   const settings = parse.object(ask["settings"] ?? {}, `${id}.ask.settings`);
   const sessions = h["sessions"] == null ? null : parse.object(h["sessions"], `${id}.sessions`);
   const exported = h["export"] == null ? null : parse.object(h["export"], `${id}.export`);
@@ -160,7 +182,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
   });
   const status = h["status"] == null ? null : parse.object(h["status"], `${id}.status`);
   const listModelsRaw = h["listModels"] == null ? null : parse.object(h["listModels"], `${id}.listModels`);
-  if (listModelsRaw !== null) parse.knownKeys(listModelsRaw, ["argv"], `${id}.listModels`);
+  if (listModelsRaw !== null) parse.knownKeys(listModelsRaw, ["argv", "images"], `${id}.listModels`);
   const limits = h["limits"] == null ? null : parse.object(h["limits"], `${id}.limits`);
   const thinkingRaw = h["thinking"] == null ? null : parse.object(h["thinking"], `${id}.thinking`);
   let thinking: Assistant["thinking"] = null;
@@ -184,9 +206,10 @@ function parseAssistant(id: string, raw: unknown): Assistant {
       const o = parse.object(m, at);
       return { id: parse.str(o["id"], `${at}.id`), label: parse.str(o["label"], `${at}.label`) };
     }),
-    listModels: listModelsRaw === null ? null : { argv: list(listModelsRaw, "argv", `${id}.listModels`) },
+    listModels: listModelsRaw === null ? null : { argv: list(listModelsRaw, "argv", `${id}.listModels`), images: text(listModelsRaw, "images", `${id}.listModels`) },
     status: status === null ? null : { argv: list(status, "argv", `${id}.status`), is: match(status["is"], `${id}.status.is`) },
     ask: { argv: list(ask, "argv", id), model: list(ask, "model", id), read: list(ask, "read", id), noRead: list(ask, "noRead", id), mcp: list(ask, "mcp", id), end: list(ask, "end", id) },
+    images: ask["images"] == null ? null : imageRule(ask["images"], `${id}.ask.images`),
     thinking,
     onlyAnswers: ask["onlyAnswers"] === true, clear: list(ask, "clear", id).map(inFolder), settings: Object.fromEntries(Object.entries(settings).map(([path, value]) => [inFolder(path), parse.object(value, `${id}.ask.settings.${path}`)])),
     events: parse.array(h["events"], `${id}.events`).map((e, i) => {
@@ -217,6 +240,18 @@ function parseAssistant(id: string, raw: unknown): Assistant {
   };
 }
 
+function imageRule(raw: unknown, at: string): ImageRule {
+  const o = parse.object(raw, at);
+  parse.knownKeys(o, ["argv", "input", "image", "each", "say", "end"], at);
+  const json = (key: string): Json | null => (o[key] == null ? null : parse.object(o[key], `${at}.${key}`));
+  const rule = { argv: parse.strings(o["argv"] ?? [], `${at}.argv`), input: json("input"), image: json("image"), each: parse.strings(o["each"] ?? [], `${at}.each`),
+    say: o["say"] == null ? null : parse.str(o["say"], `${at}.say`), end: o["end"] == null ? null : parse.strings(o["end"], `${at}.end`) };
+  if ((rule.input === null) !== (rule.image === null) || (rule.end === null) !== (rule.say === null) || (rule.input === null && rule.each.length === 0 && rule.end === null)) {
+    throw new ParseError(`${at}: give "input" with "image", or "each", or "say" with "end"`);
+  }
+  return rule;
+}
+
 /** @returns the tool a profile's baseUrl names, or null when it is a server */
 export function toolOf(baseUrl: string): string | null { return TOOL_URL.exec(baseUrl)?.[1] ?? null; }
 
@@ -226,6 +261,8 @@ export class Assistants {
   readonly #dir: string;
   readonly #limits = new Map<string, Limits>();
   readonly #asking = new Map<string, Promise<Limits | null>>();
+  /** which models see pictures, for the tools that say so */
+  readonly #sight = new Map<string, ReadonlyMap<string, boolean>>();
   readonly #modelsCache = new Map<string, { at: number; ttl: number; list: readonly { id: string; label: string }[] }>();
   readonly #listing = new Map<string, Promise<readonly { id: string; label: string }[]>>();
 
@@ -281,6 +318,7 @@ export class Assistants {
             .slice(0, 40)
             .map((m) => ({ id: m, label: m }));
           const list = [...a.models, ...dynamic];
+          if (a.listModels?.images != null) this.#sight.set(id, sightOf(res.stdout, a.listModels.images));
           this.#modelsCache.set(id, { at: Date.now(), ttl: LIMITS_TTL_MS, list });
           return list;
         } catch {
@@ -291,6 +329,18 @@ export class Assistants {
       this.#listing.set(id, listing);
     }
     return listing;
+  }
+
+  /**
+   * Whether this model of a tool can be given pictures. Where the tool lists what its models can do, that decides; a model
+   * it does not list may be given them, and the tool itself says when that does not work.
+   */
+  async seesImages(id: string, model: string): Promise<boolean> {
+    const a = this.get(id);
+    if (a.images === null) return false;
+    if (a.listModels?.images == null) return true;
+    await this.modelsOf(id);
+    return this.#sight.get(id)?.get(model) ?? true;
   }
 
   /** @returns the last limits a tool reported in this session */
@@ -321,17 +371,23 @@ export class Assistants {
     const a = this.get(o.id);
     if (!ASSISTANT_MODEL.test(o.model)) throw new ParseError(`model name ${JSON.stringify(o.model.slice(0, 60))} is not allowed`);
     const mcp = o.mcp && o.mcp.tools.length > 0 && a.ask.mcp.length > 0 ? o.mcp : null;
-    const fill = (args: readonly string[], values: Record<string, string>): string[] => args.map((arg) => arg.replace(/\{(model|file|tools|thinking)\}/g, (all, key: string) => values[key] ?? all));
+    const fill = (args: readonly string[], values: Record<string, string>): string[] => args.map((arg) => arg.replace(/\{(model|files?|tools|thinking)\}/g, (all, key: string) => values[key] ?? all));
+    const pictures = a.images === null ? [] : (o.images ?? []).flatMap(pictureOf);
+    const inFiles = a.images !== null && a.images.input === null ? pictures : [];
+    const drop = `vb-pictures-${randomBytes(6).toString("hex")}`;
+    const names = inFiles.map((p, i) => `${drop}/${i + 1}.${p.type.slice("image/".length).replace("jpeg", "jpg")}`);
+    const shown = pictures.length === 0 ? null : a.images;
     const file = join(this.#dir, "mcp.json");
     if (mcp !== null) writeAtomic(file, JSON.stringify({ mcpServers: mcp.servers }));
     const wantThinking = a.thinking !== null && !this.#noThinking.has(a.id) && o.thinking != null && a.thinking.levels.includes(o.thinking);
     const buildArgs = (withThinking: boolean): string[] => {
       const thinkingArgs = withThinking && a.thinking !== null && o.thinking != null ? fill(a.thinking.argv, { thinking: o.thinking }) : [];
-      return [...a.ask.argv, ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...thinkingArgs, ...(o.readFrom ? a.ask.read : a.ask.noRead),
-        ...(mcp === null ? [] : fill(a.ask.mcp, { file, tools: mcp.tools.join(",") })), ...a.ask.end];
+      return [...a.ask.argv, ...(shown?.argv ?? []), ...names.flatMap((name) => fill(shown?.each ?? [], { file: name })), ...(o.model === "default" ? [] : fill(a.ask.model, { model: o.model })), ...thinkingArgs, ...(o.readFrom ? a.ask.read : a.ask.noRead),
+        ...(mcp === null ? [] : fill(a.ask.mcp, { file, tools: mcp.tools.join(",") })), ...(shown?.end == null ? a.ask.end : fill(shown.end, { files: names.map((name) => fill([shown.say ?? "{file}"], { file: name })[0]).join(" ") }))];
     };
     await this.#checkVersion(a);
     const folder = this.#workIn(a, o.readFrom ?? null);
+    const input = shown?.input == null ? o.prompt : `${JSON.stringify(filled(shown.input, { "{prompt}": o.prompt, "{images}": pictures.map((p) => filled(shown.image, { "{type}": p.type, "{data}": p.data })) }))}\n`;
     const runOnce = async (withThinking: boolean) => {
       let [text, failure] = ["", ""];
       let used = null as TokenUse | null;
@@ -357,14 +413,22 @@ export class Assistants {
         }
       };
       const lines = new Lines(take);
-      const r = await this.#run(a, buildArgs(withThinking), { cwd: folder, timeoutSec: o.timeoutSec, input: o.prompt, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
+      const r = await this.#run(a, buildArgs(withThinking), { cwd: folder, timeoutSec: o.timeoutSec, input, onOutput: (chunk) => lines.feed(chunk), env: mcp?.env ?? [], signal: o.signal });
       lines.end();
       return { r, text, failure, used };
     };
-    let attempt = await runOnce(wantThinking);
-    if (wantThinking && !o.signal?.aborted && !attempt.r.success && attempt.text.trim() === "" && /unrecognized (?:flag|option)|unknown (?:flag|option)/i.test(attempt.failure || attempt.r.stderr)) {
-      this.#noThinking.add(a.id);
-      attempt = await runOnce(false);
+    let attempt;
+    try {
+      // The files are there only while it answers. The folder is its own, or a copy of a project: never the user's.
+      if (names.length > 0) fs.mkdirSync(join(folder, drop), { recursive: true });
+      names.forEach((name, i) => fs.writeFileSync(join(folder, name), Buffer.from(inFiles[i]?.data ?? "", "base64")));
+      attempt = await runOnce(wantThinking);
+      if (wantThinking && !o.signal?.aborted && !attempt.r.success && attempt.text.trim() === "" && /unrecognized (?:flag|option)|unknown (?:flag|option)/i.test(attempt.failure || attempt.r.stderr)) {
+        this.#noThinking.add(a.id);
+        attempt = await runOnce(false);
+      }
+    } finally {
+      if (names.length > 0) fs.rmSync(join(folder, drop), { recursive: true, force: true });
     }
     const { r, text, failure, used } = attempt;
     if (o.signal?.aborted) return text;
@@ -541,6 +605,29 @@ class Lines {
     const event = jsonIn(line);
     if (event !== null) this.#take(event);
   }
+}
+
+/** @returns a data URL's parts; nothing for anything else */
+function pictureOf(url: string): { type: string; data: string }[] {
+  const [, type, data] = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(url) ?? [];
+  return type === undefined || data === undefined ? [] : [{ type, data }];
+}
+
+/** @returns value with each string that is a key of `values` replaced; a list put in a list becomes part of it */
+function filled(value: unknown, values: Json): unknown {
+  if (typeof value === "string") return Object.hasOwn(values, value) ? values[value] : value;
+  if (Array.isArray(value)) return value.flatMap((v) => filled(v, values));
+  return isObject(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, filled(v, values)])) : value;
+}
+
+/** Reads a list of models where each name is followed by what is known of it, as JSON. */
+function sightOf(output: string, path: string): Map<string, boolean> {
+  const parts = output.replaceAll("\r", "").split(/^(?=[\w.-]+\/[\w.:/-]+$)/m);
+  return new Map(parts.flatMap((part): [string, boolean][] => {
+    const end = part.indexOf("\n");
+    const sees = end < 0 ? undefined : at(jsonIn(part.slice(end)), path);
+    return typeof sees === "boolean" ? [[part.slice(0, end).trim(), sees]] : [];
+  }));
 }
 
 function jsonIn(text: string): Json | null {

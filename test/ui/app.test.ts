@@ -491,14 +491,17 @@ test("Check setup runs the doctor", async () => {
   })();
 });
 
-test("spreadsheets reach any model as text; a PDF needs one that sees", withChat({ llm: { chat: (b) => (b["stream"] ? streamed([{ content: "Parsed!" }]) : Array.isArray(b.messages.at(-1)?.content) ? error(400, "no pictures") : ok("OK")) } },
+test("files reach any model as text; pages that are only pictures need one that sees", withChat({ llm: { chat: (b) => (b["stream"] ? streamed([{ content: "Parsed!" }]) : Array.isArray(b.messages.at(-1)?.content) ? error(400, "no pictures") : ok("OK")) } },
   async ({ post, chat, say, streams }) => {
     const csv = { kind: "csv", name: "menu.csv", text: "Item,Price\nBread,5\n" };
     const xlsx = { kind: "xlsx", name: "hours.xlsx", sheets: [{ name: "Main", rows: [["Day", "Open"], ["Mon", "07:00"]] }] };
     assert.equal((await say("Summarize these", { files: [csv, xlsx] })).at(-1)?.[0], "done");
     for (const part of ["| Item | Price |", "### Sheet: Main", "Read-only parsed attachment"]) assert.ok(lastOf(streams().at(-1) as ChatBody).includes(part), part);
-    const refused = await post(`/api/chats/${chat}/send`, { text: "Read this", mode: "chat", files: [{ kind: "pdf", name: "brochure.pdf", pages: 1, text: "Bakery spec" }] });
-    assert.match(refused.json.error, /vision-capable model/);
+    const send = (file: object) => post(`/api/chats/${chat}/send`, { text: "Read this", mode: "chat", files: [file] });
+    await say("Read this", { files: [{ kind: "pdf", name: "brochure.pdf", pages: 1, text: "Bakery spec", images: [], left: 2 }, { kind: "text", name: "plan.docx", text: "We open on 3 March" }] });
+    for (const part of ["Bakery spec", "2 pictures in the PDF left out", "We open on 3 March"]) assert.ok(lastOf(streams().at(-1) as ChatBody).includes(part), part);
+    assert.match((await send({ kind: "pdf", name: "scan.pdf", pages: 1, text: "", images: [], left: 1 })).json.error, /cannot see pictures/);
+    assert.match((await send({ kind: "text", name: ".env", text: "KEY=1" })).json.error, /keys or passwords/);
     assert.match((await post(`/api/chats/${chat}/send`, { text: "Build", mode: "build", files: [csv] })).json.error, /read-only/);
     assert.equal((await post(`/api/chats/${chat}/send`, { text: "hi", mode: "chat", reads: "" })).status, 200, "blank reads means none");
   }));

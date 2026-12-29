@@ -27,14 +27,19 @@ before a release, with a model server running, and note the browser and date.
 - [ ] Replies stream; **Stop** ends them. Thoughts fold away and can be opened, also after a reload.
 - [ ] Headings, lists, tables and code blocks render; code can be copied.
 - [ ] A reply containing `<img src=x onerror=alert(1)>` or `<script>` shows the text literally and runs nothing.
-- [ ] A picture, a `.csv`, an `.xlsx` and a `.pdf` can be added; a text-only model says it cannot see pictures.
+- [ ] A picture, a `.csv`, `.xlsx`, `.pdf`, `.docx`, `.pptx` and a text file can be dropped anywhere on the page, pasted or chosen, and show
+      above the text and in the sent message; a text-only model says it cannot see pictures. A drop in **Build** moves to **Chat**.
+- [ ] A warning below the box fades away after about 12 seconds.
+- [ ] Naming a file ("the plan.docx in my Downloads") shows it with a dashed line. Sending asks in a card above the box: Enter
+      attaches it, Escape goes back.
 - [ ] **Build this** fills the text box and starts nothing.
 - [ ] `/compact` and `/clear` work; `/clear` asks first.
 
 ## Build
 
 - [ ] The card says in plain words what is happening and ticks off each piece. **Details** is folded.
-- [ ] A question from the planner or the agent is asked in the card, and answering it continues the build.
+- [ ] A question from the planner or the agent is asked in the card, and answering it continues the build. Answers to pick from
+      are shown where the planner gave some, and there is always room for your own words.
 - [ ] A failed build says why in one sentence and offers **Try again** or **Continue**.
 - [ ] Reloading the page during a build shows it without gaps or duplicates. Closing the app mid-build and opening it
       again shows it as stopped, with **Continue**.

@@ -1,5 +1,5 @@
 {
-  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask', 'thinking' and 'limits' are fixed arguments; only {model}, {thinking}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead, 'atLeast' is the first version that keeps to them (an older one is not used), 'onlyAnswers' says that it can run no commands, change no files and send nothing, which a reminder needs, 'usage' says where a tool counts its tokens ('in' lists every part of what was read, as some tools count reused tokens apart), and what a tool is asked goes to its standard input.",
+  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask', 'thinking' and 'limits' are fixed arguments; only {model}, {thinking}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead, 'atLeast' is the first version that keeps to them (an older one is not used), 'onlyAnswers' says that it can run no commands, change no files and send nothing, which a reminder needs, 'images' says how it is given pictures: in one JSON line instead of the words ('input', with '{prompt}' and '{images}'), or as files in its working folder, named in 'each' or in 'end'; 'listModels.images' is where a tool says which of its models see them, 'usage' says where a tool counts its tokens ('in' lists every part of what was read, as some tools count reused tokens apart), and what a tool is asked goes to its standard input.",
   "_skills": [".agents/skills", ".claude/skills"],
   "claude": {
     "label": "Claude",
@@ -28,6 +28,11 @@
       "read": ["--tools", "Read,Grep,Glob"],
       "noRead": ["--tools", ""],
       "mcp": ["--mcp-config", "{file}", "--allowedTools", "{tools}"],
+      "images": {
+        "argv": ["--input-format", "stream-json"],
+        "input": { "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "{prompt}" }, "{images}"] } },
+        "image": { "type": "image", "source": { "type": "base64", "media_type": "{type}", "data": "{data}" } }
+      },
       "onlyAnswers": true,
       "clear": [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".mcp.json"]
     },
@@ -80,6 +85,7 @@
       "argv": ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"],
       "model": ["--model", "{model}"],
       "end": ["-"],
+      "images": { "each": ["--image={file}"] },
       "clear": [".codex"]
     },
     "thinking": {
@@ -131,6 +137,7 @@
       "argv": ["--output-format", "stream-json", "--approval-mode", "plan", "--skip-trust"],
       "model": ["--model", "{model}"],
       "end": ["--prompt", "Answer the last message above."],
+      "images": { "say": "@{file}", "end": ["--prompt", "Answer the last message above. Its pictures, in order: {files}"] },
       "clear": [".gemini"]
     },
     "events": [
@@ -154,10 +161,11 @@
     "env": ["OPENCODE_CONFIG_DIR"],
     "contextTokens": 128000,
     "models": [{ "id": "default", "label": "The tool's own choice" }],
-    "listModels": { "argv": ["models"] },
+    "listModels": { "argv": ["models", "--verbose"], "images": "capabilities.input.image" },
     "ask": {
       "argv": ["run", "--format", "json", "--agent", "vb-reader"],
       "model": ["--model", "{model}"],
+      "images": { "each": ["--file={file}"] },
       "onlyAnswers": true,
       "clear": [".opencode", "opencode.json", "opencode.jsonc"],
       "settings": { ".opencode/opencode.json": { "permission": { "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "external_directory": "deny" }, "agent": { "vb-reader": { "mode": "primary", "description": "Reads this folder and answers", "permission": { "*": "deny", "read": "allow", "glob": "allow", "grep": "allow", "external_directory": "deny" } } } } }

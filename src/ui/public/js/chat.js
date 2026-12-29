@@ -84,7 +84,7 @@ function message(m, before, isLast, index) {
     );
     return el("div", { class: "msg-wrap user-wrap", "data-msg-index": String(index) },
       el("div", { class: "msg user" }, m.content && said(m.content), m.images?.length > 0 && el("div", { class: "row" }, m.images.map((src, i) => el("img", { src, alt: `Picture ${i + 1}` }))),
-        m.files?.length > 0 && el("div", { class: "row" }, m.files.map((f) => el("span", { class: "chip" }, icon("file"), f.name))), m.reads && el("p", { class: "note", text: `Could look at ${m.reads}` })),
+        m.files?.length > 0 && el("div", { class: "attached" }, m.files.map((f) => el("span", { class: "chip" }, icon(["csv", "xlsx"].includes(f.kind) ? "sheet" : "file"), el("span", { class: "path", text: f.name })))), m.reads && el("p", { class: "note", text: `Could look at ${m.reads}` })),
       actions);
   }
   const missed = missedHelper(before?.role === "user" ? before.content : null, m.helpers);
@@ -414,7 +414,7 @@ function starters() {
     } }, icon(sign), el("span", { text }));
     return b;
   };
-  const site = !REMOTE && !app.state.missing?.includes("npm") && card("globe", "Make a website", () => makeWebsite(), "Say what it is for. VB Scoot asks the rest and writes the code.", true);
+  const site = !REMOTE && !app.state.missing?.includes("npm") && card("globe", "Make a website", () => makeWebsite(), "With VB Scoot, Astro, Next.js, Vite or plain HTML.", true);
   if (REMOTE || app.projects.length === 0) return [site, !REMOTE && app.state.chats.length === 0 && card("chat", "Bring my old chats", () => go("settings", "import"), "From other apps on this computer or an export file"), card("play", "Watch a demo build", runDemo, "It touches none of your files")].filter(Boolean);
   const askAbout = (text) => () => {
     lookAtProject();

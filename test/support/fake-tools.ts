@@ -25,7 +25,8 @@ else if (mode === "serve") {
 } else {
   let prompt = "";
   for await (const d of process.stdin) prompt += d;
-  log({ args, prompt, cwd: process.cwd(), files: fs.readdirSync("."), secret: process.env.VBH_TEST_SECRET ?? null, key: process.env.TICKETS_KEY ?? null });
+  const pictures = args.filter((a) => a.startsWith("--see=")).map((a) => fs.readFileSync(a.slice(6)).toString("base64"));
+  log({ args, pictures, prompt, cwd: process.cwd(), files: fs.readdirSync("."), secret: process.env.VBH_TEST_SECRET ?? null, key: process.env.TICKETS_KEY ?? null });
   const last = prompt.trimEnd().split("\\n").at(-1);
   if (last.includes("LIMIT")) { say({ type: "end", bad: true, why: "You have hit your 5-hour limit" }); process.exit(1); }
   if (last.includes("SILENT")) process.exit(0);
@@ -47,7 +48,7 @@ const EVENTS = [
   { is: { type: "limits" }, limits: [{ minutes: 300, used: "five", resets: "at", whole: 1 }] }, { is: { type: "end", bad: true }, error: "why" }, { is: { type: "count" }, usage: { in: ["fresh", "reused"], out: ["wrote"], cached: ["reused"] } },
 ];
 
-export interface FakeTools { file: string; asked(): { args: string[]; prompt: string; cwd: string; files: string[]; secret: string | null; key: string | null }[] }
+export interface FakeTools { file: string; asked(): { args: string[]; pictures: string[]; prompt: string; cwd: string; files: string[]; secret: string | null; key: string | null }[] }
 
 /** Three tools: "one" does everything, "two" serves its limits as JSON requests, "gone" is not installed. */
 export function fakeTools(dir: string): FakeTools {

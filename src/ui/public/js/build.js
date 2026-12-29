@@ -228,7 +228,7 @@ function draw(card) {
 
   const question = running ? run.agentQuestion : null;
   redraw(parts.ask, [waiting ? run.questions : null, question, running && run.mode === "agent"], () =>
-    waiting ? questions(card, run.questions ?? []) : running && run.mode === "agent" ? noteBox(card, question) : null);
+    waiting ? questions(card, run.questions ?? [], run.questionOptions ?? []) : running && run.mode === "agent" ? noteBox(card, question) : null);
   if (over) void loadResult(card);
   const changed = over ? card.result?.files ?? [] : [];
   redraw(parts.results, changed.map((f) => [f.path, f.added, f.removed]), () => results(card, changed));
@@ -262,18 +262,33 @@ function results(card, files) {
     files.length > SHOWN && row(`${files.length - SHOWN} more`, "more", null, () => go("panel", card, "changes"))];
 }
 
-function questions(card, list) {
-  const inputs = list.map((q) => el("input", { class: "input", "aria-label": q }));
+/** The planner's questions: answers to pick from where it gave some, and always room for the user's own words. */
+function questions(card, list, options) {
+  const fields = list.map((q, i) => questionField(q, options[i] ?? [], `q-${card.runId}-${i}`));
   const answer = button("Continue", async () => {
-    const answers = inputs.map((i) => i.value.trim());
-    if (answers.includes("")) throw new Error("Please answer every question. A few words are enough.");
+    const answers = fields.map((f) => f.value());
+    if (answers.includes("")) {
+      fields[answers.indexOf("")].node.querySelector("input")?.focus();
+      throw new Error(list.length > 1 ? "Please answer every question. A few words are enough." : "Please pick an answer, or write one. A few words are enough.");
+    }
     await post(`/api/runs/${card.runId}/answer`, { answers });
     card.run = { ...card.run, status: "planning", questions: [] };
     follow(card);
     draw(card);
   }, { primary: true });
-  inputs.at(-1)?.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) answer.click(); });
-  return [...list.map((q, i) => el("label", {}, q, inputs[i])), el("div", { class: "row" }, answer)];
+  fields.at(-1)?.own.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.isComposing) answer.click(); });
+  return [...fields.map((f) => f.node), el("div", { class: "row" }, answer)];
+}
+
+function questionField(q, options, name) {
+  const own = el("input", { class: "input", "aria-label": options.length > 0 ? `Your own answer: ${q}` : q, placeholder: options.length > 0 ? "Or write your own answer" : "Your answer" });
+  if (options.length === 0) return { node: el("label", { class: "question" }, el("span", { text: q }), own), own, value: () => own.value.trim() };
+  const picks = options.map((o) => el("input", { type: "radio", name, value: o }));
+  // The user's own words take the place of a picked answer, and the other way round.
+  own.addEventListener("input", () => { if (own.value.trim() !== "") for (const p of picks) p.checked = false; });
+  for (const p of picks) p.addEventListener("change", () => { own.value = ""; });
+  const node = el("fieldset", { class: "question" }, el("legend", { text: q }), el("div", { class: "options" }, options.map((o, i) => el("label", { class: "option" }, picks[i], el("span", { text: o })))), own);
+  return { node, own, value: () => own.value.trim() || (picks.find((p) => p.checked)?.value ?? "") };
 }
 
 // Agent mode: a note to the agent, or the answer to its question.
