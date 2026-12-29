@@ -103,6 +103,8 @@ export interface Assistant {
   recommendedMode: string | null;
   /** model ids (or "*") auto-trusted for Taskmaster by owner decision; user may still untick */
   autoTrust: readonly string[];
+  /** in Agent, a command it wrote itself runs without asking the user each time; the user still sees it */
+  ownCommands: boolean;
   models: readonly { id: string; label: string }[];
   /** images: where the list says, below a model's name, whether it sees pictures */
   listModels: { argv: readonly string[]; images: string | null } | null;
@@ -162,7 +164,7 @@ export function readAssistants(file: string = ASSISTANTS_FILE): Map<string, Assi
 function parseAssistant(id: string, raw: unknown): Assistant {
   if (!TOOL_URL.test(`tool:${id}`)) parse.fail(`assistants.${id}`, "a name of lower-case letters, digits and -", id);
   const h = parse.object(raw, id);
-  parse.knownKeys(h, ["label", "command", "install", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "autoTrust", "models", "listModels", "status", "ask", "thinking", "events", "limits", "noLimits", "sessions", "export"], id);
+  parse.knownKeys(h, ["label", "command", "install", "places", "site", "atLeast", "signIn", "env", "contextTokens", "recommendedMode", "autoTrust", "ownCommands", "models", "listModels", "status", "ask", "thinking", "events", "limits", "noLimits", "sessions", "export"], id);
   const list = (from: Json, key: string, at: string): readonly string[] => parse.strings(from[key] ?? [], `${at}.${key}`);
   const text = (from: Json, key: string, at: string): string | null => (from[key] == null ? null : parse.str(from[key], `${at}.${key}`));
   const match = (value: unknown, at: string): Match => parse.object(value ?? {}, at);
@@ -200,7 +202,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     id, label: parse.str(h["label"], `${id}.label`), command: parse.str(h["command"], `${id}.command`), install: pkg, places: list(h, "places", id), site: parse.str(h["site"], `${id}.site`), atLeast: text(h, "atLeast", id),
     signIn: parse.str(h["signIn"], `${id}.signIn`), env: list(h, "env", id), contextTokens: parse.int(h["contextTokens"], `${id}.contextTokens`, 1024),
     recommendedMode: text(h, "recommendedMode", id),
-    autoTrust: list(h, "autoTrust", id),
+    autoTrust: list(h, "autoTrust", id), ownCommands: h["ownCommands"] === true,
     models: parse.array(h["models"], `${id}.models`).map((m, i) => {
       const at = `${id}.models[${i}]`;
       const o = parse.object(m, at);

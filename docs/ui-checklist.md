@@ -100,3 +100,5 @@ before a release, with a model server running, and note the browser and date.
 - [ ] The panel beside a chat shows Design, Diagram and Tasks, also before the first build; without a chat, Design and Diagram.
 - [ ] Taskmaster: type in a new list, rename it, and stay on it. A chat's Tasks tab shows only its own list, and All shows it too.
 - [ ] Design opens on a blank canvas when nothing was designed in the chat, and "Designs in other chats" is always listed.
+- [ ] Agent: sending without a folder asks which one. The answer names its files. An online model asks before files are sent.
+- [ ] Agent: a command the model wrote shows its purpose, effect and code above the text box; "Don't run it" lets the reply go on without it.

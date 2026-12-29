@@ -63,7 +63,7 @@ async function openChat(id, focusIndex = null) {
   $("view").removeAttribute("aria-busy");
   app.chat = chat;
   loadDraft();
-  setMode(chat.messages.at(-1)?.role === "build" ? "build" : "chat");
+  setMode(chat.messages.at(-1)?.role === "build" ? "build" : chat.messages.at(-1)?.mode === "agent" ? "agent" : "chat");
   drawChat(focusIndex);
   drawTop();
   await drawChats();

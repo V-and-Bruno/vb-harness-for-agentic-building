@@ -31,7 +31,7 @@ export interface Message {
   role: "user" | "assistant" | "note" | "build";
   at?: string;
   content?: string;
-  mode?: "chat" | "build";
+  mode?: "chat" | "build" | "agent";
   images?: string[];
   files?: AttachedFile[];
   /** the project the user let this message read */
@@ -46,6 +46,8 @@ export interface Message {
   /** asked again with thinking off */
   retried?: boolean;
   read?: ReadStep[];
+  /** Agent: numbers and quotes of the answer that are not in the files it was shown */
+  unfound?: string[];
   helpers?: HelperAnswer[];
   /** what the reply cost, only when the server counted it */
   usage?: TokenUse;
@@ -77,6 +79,8 @@ export interface Chat {
   reminder?: string;
   /** hidden from the main sidebar list, shown under Archived */
   archived?: boolean;
+  /** Agent: the folders the user opened in this chat, and the models that are not on this computer they agreed to send files to */
+  agent?: { folders: string[]; agreed: string[] };
   /** the name of this chat's own list on the Taskmaster page */
   tasks?: string;
 }
