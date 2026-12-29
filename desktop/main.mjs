@@ -103,8 +103,13 @@ function createWindow() {
   // Run from its source folder, the program file is Electron's own: without this the taskbar and the Dock show its icon.
   if (process.platform === "win32") win.setIcon(winIcon);
   if (!app.isPackaged) {
-    if (process.platform === "win32") win.setAppDetails({ appId: APP_ID, appIconPath: path.resolve(HERE, "icon.ico"), appIconIndex: 0, relaunchCommand: `"${process.execPath}" "${path.resolve(HERE)}"`, relaunchDisplayName: "VB Harness" });
-    else if (IS_MAC) app.dock?.setIcon(pngPath);
+    if (process.platform === "win32") {
+      try {
+        const shortcut = path.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", "VB Harness (Dev).lnk");
+        shell.writeShortcutLink(shortcut, { target: process.execPath, args: `"${path.resolve(HERE)}"`, cwd: path.resolve(HERE, ".."), icon: path.resolve(HERE, "icon.ico"), iconIndex: 0, appUserModelId: APP_ID, description: "VB Harness" });
+      } catch { /* taskbar still gets setAppDetails below */ }
+      win.setAppDetails({ appId: APP_ID, appIconPath: path.resolve(HERE, "icon.ico"), appIconIndex: 0, relaunchCommand: `"${process.execPath}" "${path.resolve(HERE)}"`, relaunchDisplayName: "VB Harness" });
+    } else if (IS_MAC) app.dock?.setIcon(pngPath);
   }
   if (maximized) win.maximize();
   win.on("resized", () => { isMoved = true; });
