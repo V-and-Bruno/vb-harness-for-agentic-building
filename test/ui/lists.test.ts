@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 V and Bruno LLC
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renamedList } from "../../src/taskmaster.ts";
+// @ts-expect-error a module of the page, in plain JavaScript
+import { cutList, freeName, listNames, renameList, shortName } from "../../src/ui/public/js/lists.js";
+import { withDir } from "../support/helpers.ts";
+import { withUi } from "../support/ui.ts";
+
+const PAGE = "- [ ] Buy flour\n\n# Website\n- [ ] Photos\n## Later\n- [ ] Map\n\n# Garden\n- [ ] Water the beds";
+
+test("a list is edited by itself: nothing else on the page changes", () => {
+  assert.deepEqual(listNames(PAGE), ["Website", "Garden"]);
+  const { body, whole, isNew } = cutList(PAGE, "Website");
+  assert.equal(isNew, false);
+  assert.equal(body, "- [ ] Photos\n## Later\n- [ ] Map");
+  assert.equal(whole(body), PAGE);
+  assert.equal(whole("- [x] Photos"), "- [ ] Buy flour\n\n# Website\n- [x] Photos\n\n# Garden\n- [ ] Water the beds");
+  assert.deepEqual(listNames(whole("")), ["Website", "Garden"]);
+  assert.deepEqual(listNames(whole("- [ ] a\n# Third\n- [ ] b")), ["Website", "Third", "Garden"]);
+  assert.equal(cutList(PAGE, "Garden").whole("- [ ] Rake"), PAGE.replace("Water the beds", "Rake"));
+});
+
+test("a new list comes last, and never takes another one's name", () => {
+  assert.equal(cutList("", "Oven").whole("- [ ] Clean"), "# Oven\n- [ ] Clean");
+  assert.equal(cutList("- [ ] Buy flour\n", "Oven").whole("- [ ] Clean"), "- [ ] Buy flour\n\n# Oven\n- [ ] Clean");
+  assert.equal(freeName(PAGE, "  Garden "), "Garden 2");
+  assert.equal(freeName(PAGE, ""), "New list");
+  assert.equal(renameList(PAGE, "Garden", "Yard"), PAGE.replace("# Garden", "# Yard"));
+});
+
+test("a tab shows about 20 characters of a name", () => {
+  assert.equal(shortName("Garden"), "Garden");
+  assert.equal(shortName("x".repeat(20)), "x".repeat(20));
+  assert.equal(shortName("In five short lines: the two colours"), "In five short lines:…");
+});
+
+test("a renamed list is told apart from one that was added, removed or moved", () => {
+  assert.deepEqual(renamedList(PAGE, PAGE.replace("# Garden", "# Yard")), { from: "Garden", to: "Yard" });
+  assert.equal(renamedList(PAGE, `${PAGE}\n# Third`), null);
+  assert.equal(renamedList(PAGE, "# Garden\n# Website"), null);
+  assert.equal(renamedList(PAGE, PAGE.replace("Photos", "Pictures")), null);
+});
+
+test("a chat keeps its own list when the list is renamed, and stays where it is in the sidebar", () => withDir((tmp) => withUi(tmp, {}, async ({ get, post }) => {
+  const chat = (await post("/api/chats", {})).json;
+  assert.equal((await post(`/api/chats/${chat.id}/tasks`, { list: "Garden" })).status, 200);
+  assert.equal((await post(`/api/chats/${chat.id}/tasks`, { list: " " })).status, 400);
+  const { version } = (await get("/api/taskmaster")).json;
+  const saved = (await post("/api/taskmaster", { text: PAGE, version })).json;
+  await post("/api/taskmaster", { text: PAGE.replace("# Garden", "# Yard"), version: saved.version });
+  const now = (await get(`/api/chats/${chat.id}`)).json;
+  assert.equal(now.tasks, "Yard");
+  assert.equal(now.updated, chat.updated);
+})));

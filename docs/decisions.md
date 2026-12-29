@@ -1444,3 +1444,12 @@ its last step. The harness now tries once more as the computer's user. A name th
 - **The planner gives answers to pick from.** `options` in a question is only an offer: a bad one is dropped and never costs the plan.
   `run.json` keeps `questions` as it was and gets `questionOptions` next to it.
 - **A question that holds up the next step is a card**, above the text box or in the chat. The line below the box is for hints and short warnings.
+
+## A task list for each chat, and a panel that always has its tabs (1.5.0)
+
+- **One page, many lists.** A list stays a `# Heading` on the one Taskmaster page, so other sessions, requests and reminders work as before.
+  The chat's record holds the name of its list (`tasks`); renaming the list takes the chat along. The list is made with the first task.
+- **A list is cut out while it is edited** (`src/ui/public/js/lists.js`). Before, the other lists were only hidden, so typing or deleting could
+  reach them, and a changed heading threw the user back to All.
+- **"Global" is gone:** it was the tasks without a list, which All shows anyway.
+- **Design starts blank.** It used to show a made-up page for the chosen project. A project's look is loaded when the user picks it there.

@@ -438,12 +438,15 @@ folder: all were refused. Older ones ignore the limits, so the harness does not 
 at the top make headings, bold and italic text, tickets to tick off, bullets and numbers. Typing `# `, `- `, `1. ` or
 `[] ` at the start of a line does the same.
 
+Every chat also has a list of its own: open **Design** beside the chat and pick the **Tasks** tab. It becomes a list on the same page with
+your first task. On the Taskmaster page, **All** shows everything, and each list has a tab.
+
 <img src="docs/media/taskmaster.png" alt="Taskmaster: requests of two other sessions with Approve and Decline, above the page they want to change" width="760">
 
 **On the start screen** you see your next four tasks, above your progress. Tick one off, add one, or click one to put it in the
 text box, ready to build. Your next reminder and the requests that wait for you show there too.
 
-Other AI sessions can use the same page. Click **Share**, then **Copy invitation**, and paste it into the other
+Other AI sessions can use the same page. Click **…**, **Share with another AI session**, then **Copy invitation**, and paste it into the other
 session. It can then read your page and ask for changes.
 
 **Others change nothing until you approve it.** Each request waits above the page, with who asks, why, and the exact lines that

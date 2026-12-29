@@ -185,6 +185,14 @@ function linesOf(old: string, now: string): Pick<Change, "line" | "before" | "af
   return { line, before: a.slice(line, a.length - same), after: b.slice(line, b.length - same) };
 }
 
+/** @returns the one list ("# Heading") that got another name between two pages, null when that is not what happened */
+export function renamedList(old: string, now: string): { from: string; to: string } | null {
+  const [a, b] = [old, now].map((t) => t.split("\n").flatMap((l) => /^#\s+(.*?)\s*$/.exec(l)?.[1] || [])) as [string[], string[]];
+  const at = a.flatMap((name, i) => (name === b[i] ? [] : [i]));
+  const [from, to] = [a[at[0]!], b[at[0]!]];
+  return a.length === b.length && at.length === 1 && from !== undefined && to !== undefined && !b.includes(from) && !a.includes(to) ? { from, to } : null;
+}
+
 const OPEN_TASK = /^(\s*[-*] )\[ \](?= )/;
 const MARKER = /^\s*[-*] (?:\[[ x]\] ?)?/i;
 

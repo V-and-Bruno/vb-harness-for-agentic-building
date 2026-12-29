@@ -3,7 +3,8 @@
 
 import { REMOTE, app, get, go, post } from "./api.js";
 import { nameOf } from "./composer.js";
-import { $, announce, button, confirmed, copy, dialog, el, icon, problem, redraw } from "./dom.js";
+import { $, announce, button, confirmed, copy, dialog, el, icon, menu, problem, redraw } from "./dom.js";
+import { cutList, freeName, listNames, renameList, shortName } from "./lists.js";
 import { merge } from "./merge.js";
 import { lineOf, pad } from "./pad.js";
 import { editReminder, nextReminder, onReminders, reminderList, unread, when } from "./reminders.js";
@@ -20,7 +21,7 @@ let home = null; // the block on the start page
 let unsaved = false;
 let timer = 0;
 let saving = Promise.resolve();
-let activeScope = "__all__"; // "__all__", "__global__", or a "# Heading" name
+let activeList = null; // the list that the Taskmaster page shows; null: all of them
 
 /** Group checklist items inside each top-level (# Heading) section into Due and Completed. */
 function organizeByStatus(markdown) {
@@ -58,26 +59,6 @@ function organizeByStatus(markdown) {
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
 }
 
-/** Parse top-level (# Heading) named task lists from the page. */
-function scopesOf(markdown) {
-  const names = [];
-  for (const l of markdown.split("\n")) {
-    const m = /^#\s+(.+?)\s*$/.exec(l);
-    if (m && !names.includes(m[1])) names.push(m[1]);
-  }
-  return names;
-}
-
-/** Apply scope visibility to lines in the editor without altering stored Markdown. */
-function applyScope(editorNode) {
-  let current = "__global__";
-  for (const line of editorNode.children) {
-    if (line.dataset.kind === "h1") current = line.textContent.trim() || "__global__";
-    const visible = activeScope === "__all__" || current === activeScope;
-    line.hidden = !visible;
-  }
-}
-
 /** Fetch what is new, and show it: the number in the sidebar always, the page while it is open. */
 export async function loadTaskmaster() {
   if (REMOTE) return;
@@ -90,10 +71,7 @@ export async function loadTaskmaster() {
   drawBadge();
   drawHomeTasks();
   if (!page?.node.isConnected) return;
-  if (isNew && !unsaved) {
-    page.pad.set(data.text);
-    page.drawScopes();
-  }
+  if (isNew && !unsaved) page.show(data.text);
   drawRequests();
 }
 
@@ -109,88 +87,158 @@ onReminders(() => {
   drawHomeTasks();
 });
 
-export async function drawTaskmaster() {
-  const asks = el("div", { class: "stack" });
-  const state = el("span", { class: "note", role: "status" });
-  const scopesBar = el("div", { class: "row tm-scopes", role: "tablist", "aria-label": "Task lists" });
+/**
+ * The page's editor, for the whole page or one list of it. A list is cut out while it is edited: what is typed there cannot
+ * reach another one.
+ * @param nameOfList () => the list to show, null for the whole page
+ * @param onwrite called before each save is planned
+ */
+function writer(nameOfList, state, onwrite = () => {}) {
+  let cut = null;
   const editor = pad({ label: "Taskmaster", placeholder: "Write what needs doing, one line each", onchange: () => {
     unsaved = true;
     state.textContent = "";
-    drawScopes();
+    onwrite();
     clearTimeout(timer);
     timer = setTimeout(() => void save(), 500);
   } });
-  const drawScopes = () => {
-    const named = scopesOf(editor.get());
-    if (activeScope !== "__all__" && activeScope !== "__global__" && !named.includes(activeScope)) activeScope = "__all__";
-    const items = [["__all__", "All"], ["__global__", "Global"], ...named.map((n) => [n, n])];
-    scopesBar.replaceChildren(
-      ...items.map(([id, label]) => el("button", {
-        type: "button",
-        role: "tab",
-        class: "tm-scope",
-        "aria-selected": String(activeScope === id),
-        onclick: () => { activeScope = id; drawScopes(); },
-      }, label)),
-      el("button", {
-        type: "button",
-        class: "tm-scope add",
-        title: "Add a named or session task list",
-        onclick: () => {
-          const input = el("input", { class: "input", placeholder: "e.g. Website launch, Session notes", maxlength: "60", "aria-label": "List name" });
-          const box = dialog("New task list", el("div", { class: "stack" }, el("p", { class: "note", text: "Creates a named section so these tasks stay separate from Global tasks." }), input), [
-            button("Cancel", () => box.close()),
-            button("Add list", () => {
-              const name = input.value.trim();
-              if (!name) return;
-              const cur = editor.get().trimEnd();
-              const next = `${cur ? `${cur}\n\n` : ""}# ${name}\n## Due\n- [ ] `;
-              activeScope = name;
-              editor.set(next);
-              unsaved = true;
-              drawScopes();
-              void save();
-              box.close();
-              editor.node.focus();
-            }, { primary: true }),
-          ]);
-          input.focus();
-        },
-      }, icon("plus"), "New list"),
-    );
-    applyScope(editor.node);
+  return {
+    editor,
+    get: () => {
+      const words = editor.get();
+      return cut === null ? words : cut.isNew && words === "" ? data.text : cut.whole(words);
+    },
+    show: (text) => {
+      const name = nameOfList(text);
+      cut = name === null ? null : cutList(text, name);
+      editor.set(cut === null ? text : cut.body);
+    },
   };
-  const tools = TOOLS.map((t) => t === null ? el("span", { class: "gap" }) :
+}
+
+/** The text buttons, the same for the whole page and for one chat's list. */
+function textTools(editor) {
+  const buttons = TOOLS.map((t) => t === null ? el("span", { class: "gap" }) :
     el("button", { type: "button", class: "icon-btn", "data-do": t[0], title: t[1], "aria-label": t[1], onmousedown: (ev) => ev.preventDefault(), onclick: () => {
       editor.do(t[0]);
       press();
     } }, icon(ICON[t[0]] ?? t[0])));
   const press = () => {
     const on = editor.state();
-    for (const b of tools) if (b.dataset.do in on) b.setAttribute("aria-pressed", String(on[b.dataset.do]));
+    for (const b of buttons) if (b.dataset.do in on) b.setAttribute("aria-pressed", String(on[b.dataset.do]));
   };
-  const bar = el("div", { class: "row tools", role: "toolbar", "aria-label": "Formatting" }, tools, el("span", { class: "grow" }), state,
-    button(el("span", { text: "Group Due / Done" }), () => {
-      const organized = organizeByStatus(editor.get());
-      editor.set(organized);
+  return { buttons, watch: (node) => {
+    const look = () => node.isConnected ? press() : document.removeEventListener("selectionchange", look);
+    document.addEventListener("selectionchange", look);
+  } };
+}
+
+export async function drawTaskmaster() {
+  await save();
+  const asks = el("div", { class: "stack" });
+  const state = el("span", { class: "note", role: "status" });
+  const scopesBar = el("div", { class: "row tm-scopes", role: "tablist", "aria-label": "Task lists" });
+  const { editor, get: whole, show } = writer((text) => {
+    if (!listNames(text).includes(activeList)) activeList = null;
+    return activeList;
+  }, state, () => drawScopes());
+  const put = (text, list) => {
+    activeList = list;
+    show(text);
+    drawScopes();
+    if (text === data.text) return;
+    unsaved = true;
+    void save();
+  };
+  const askName = (title, note, yes, name, then) => {
+    const input = el("input", { class: "input", value: name, placeholder: "e.g. Website launch", maxlength: "60", "aria-label": "List name" });
+    const done = () => {
+      if (input.value.trim() === "") return;
+      box.close();
+      then(input.value.trim());
+      editor.node.focus();
+    };
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" || ev.isComposing) return;
+      ev.preventDefault();
+      done();
+    });
+    const box = dialog(title, el("div", { class: "stack" }, note && el("p", { class: "note", text: note }), input), [button("Cancel", () => box.close()), button(yes, done, { primary: true })]);
+    input.select();
+  };
+  const drawScopes = () => {
+    const text = whole();
+    const tab = (id, label) => el("button", { type: "button", role: "tab", class: "tm-scope", "aria-selected": String(activeList === id), title: label, onclick: () => put(whole(), id) }, shortName(label));
+    scopesBar.replaceChildren(tab(null, "All"), ...listNames(text).map((n) => tab(n, n)),
+      el("button", { type: "button", class: "tm-scope add", title: "Add a task list", onclick: () => askName("New task list", "It gets a tab of its own. All shows every list.", "Add list", "", (name) => {
+        const now = whole();
+        const free = freeName(now, name);
+        put(cutList(now, free).whole("- [ ] "), free);
+      }) }, icon("plus"), "New list"),
+      activeList !== null && el("button", { type: "button", class: "tm-scope add", title: `Rename ${activeList}`, onclick: () => askName("Rename the list", "", "Rename", activeList, (name) => {
+        const now = whole();
+        if (name === activeList) return;
+        const free = freeName(now, name);
+        put(renameList(now, activeList, free), free);
+      }) }, icon("edit"), "Rename"));
+  };
+  const tools = textTools(editor);
+  const more = el("button", { type: "button", class: "icon-btn", title: "More", "aria-label": "More", "aria-haspopup": "menu", onclick: () => menu(more, [
+    { label: "Group Due / Done", icon: "checks", action: () => {
+      editor.set(organizeByStatus(editor.get()));
       unsaved = true;
       drawScopes();
       void save();
-    }, { icon: "checks", quiet: true, title: "Separate unchecked tasks under Due and checked tasks under Completed" }),
+    } },
+    { label: "Share with another AI session", icon: "plug", action: connect },
+  ]) }, icon("more"));
+  const bar = el("div", { class: "row tools", role: "toolbar", "aria-label": "Formatting" }, tools.buttons, el("span", { class: "grow" }), state,
     app.state.configured && el("button", { type: "button", class: "btn quiet", title: "Build the line you are on, or what you selected", onmousedown: (ev) => ev.preventDefault(), onclick: () => void build(editor) }, icon("build"), el("span", { text: "Build this" })),
     app.state.configured && button(el("span", { text: "Reminder" }), () => editReminder(), { icon: "bell", quiet: true, title: "Have a model read this page and write to you at set times" }),
     app.state.configured && button(el("span", { text: "Auto-accept" }), trust, { icon: "shield", quiet: true, title: "Choose models that may change this page without asking" }),
-    button(el("span", { text: "Share" }), connect, { icon: "plug", quiet: true, title: "Let another AI session use this page" }));
+    more);
   const node = el("div", { class: "taskmaster" }, asks, reminderList(), scopesBar, bar, editor.node);
-  page = { node, asks, state, pad: editor, drawScopes };
-  editor.set(data.text);
-  drawScopes();
+  page = { node, asks, state, get: whole, show: (text) => {
+    show(text);
+    drawScopes();
+  } };
+  page.show(data.text);
   $("view").replaceChildren(node);
-  const watch = () => node.isConnected ? press() : document.removeEventListener("selectionchange", watch);
-  document.addEventListener("selectionchange", watch);
+  tools.watch(node);
   editor.node.focus();
   drawRequests();
   await loadTaskmaster();
+}
+
+/** The list of one chat, for the panel beside it. It is a list on the Taskmaster page, made with the first task. */
+export async function chatTasks(chatId) {
+  await save();
+  await loadTaskmaster();
+  const chat = await get(`/api/chats/${chatId}`);
+  let list = chat.tasks ?? null;
+  if (list === null || !listNames(data.text).includes(list)) list = freeName(data.text, chat.title);
+  const asks = el("div", { class: "stack" });
+  const state = el("span", { class: "note", role: "status" });
+  let claimed = chat.tasks === list;
+  const { editor, get: whole, show } = writer(() => list, state, () => {
+    if (claimed || editor.get() === "") return;
+    claimed = true;
+    void post(`/api/chats/${chatId}/tasks`, { list }).catch((e) => state.replaceChildren(problem(e.message)));
+  });
+  const tools = textTools(editor);
+  const node = el("div", { class: "taskmaster" }, asks,
+    el("div", { class: "row tools", role: "toolbar", "aria-label": "Formatting" }, tools.buttons, el("span", { class: "grow" }), state,
+      button("All tasks", () => {
+        activeList = null;
+        return go("taskmaster");
+      }, { quiet: true, icon: "checks", title: "Open Taskmaster with the lists of every chat" })),
+    editor.node);
+  page = { node, asks, state, get: whole, show };
+  show(data.text);
+  drawRequests();
+  // The panel puts the list on the page after this.
+  setTimeout(() => tools.watch(node));
+  return [node];
 }
 
 /** Write what is unsaved now. One save at a time, each on top of the one before. */
@@ -199,7 +247,7 @@ export function save() {
   saving = saving.then(async () => {
     if (!unsaved || page === null) return;
     const { state } = page;
-    const text = page.pad.get();
+    const text = page.get();
     unsaved = false;
     try {
       data.version = (await post("/api/taskmaster", { text, version: data.version })).version;
@@ -221,11 +269,10 @@ async function join(mine) {
   const both = merge(data.text, mine, now.text);
   if (both === null) return clash(mine, now);
   data = { ...now, text: both, version: (await post("/api/taskmaster", { text: both, version: now.version })).version };
-  const typed = page.pad.get();
+  const typed = page.get();
   const all = merge(mine, typed, both);
   if (all === null) return clash(typed, data);
-  page.pad.set(all);
-  page.drawScopes();
+  page.show(all);
   unsaved = all !== both;
   if (unsaved) timer = setTimeout(() => void save(), 500);
   page.state.textContent = "Saved";
@@ -236,8 +283,7 @@ function clash(mine, now) {
     button("The other one", () => {
       unsaved = false;
       data = now;
-      page.pad.set(now.text);
-      page.drawScopes();
+      page.show(now.text);
       box.close();
     }),
     button("Mine", async () => {

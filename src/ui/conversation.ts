@@ -259,7 +259,7 @@ export class Conversation {
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
     const messages = await this.#fit(chat, profile, caps, reminder ? this.#reminderPrompt(chat, profile, caps, tools !== null, trusted, events) :
-      { reads: reading === null ? null : (last?.reads ?? null), tools: tools !== null && bench.definitions.some((d) => d.function.name === "figma_read"), more: [...(trusted ? [renderPrompt("chat_taskmaster", { tools: tools !== null })] : []), ...this.#instructions(profile, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null)], tail: this.#namedSkill(last) }, events);
+      { reads: reading === null ? null : (last?.reads ?? null), tools: tools !== null && bench.definitions.some((d) => d.function.name === "figma_read"), more: [...(trusted ? [renderPrompt("chat_taskmaster", { tools: tools !== null, list: listIn(this.#o.desk?.text() ?? "", chat.tasks) })] : []), ...this.#instructions(profile, tools !== null, assistant?.readFrom ? (last?.reads ?? null) : null)], tail: this.#namedSkill(last) }, events);
     const uses: TokenUse[] = [];
     const thinkingTime = new ThinkingTimer(this.#clock);
     let [text, thinking] = ["", ""];
@@ -672,4 +672,9 @@ function contentOf(m: Message, sees: boolean): unknown {
   if (!m.images?.length) return text;
   if (!sees) return `${text}\n\n${UNSEEN}`.trim();
   return [...(text.trim() === "" ? [] : [{ type: "text", text }]), ...m.images.map((url) => ({ type: "image_url", image_url: { url } }))];
+}
+
+/** @returns the chat's own list, when it is on the page */
+function listIn(page: string, list: string | undefined): string | null {
+  return list !== undefined && page.split("\n").some((l) => /^#\s/.test(l) && l.slice(1).trim() === list) ? list : null;
 }

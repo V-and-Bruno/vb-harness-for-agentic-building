@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 V and Bruno LLC
+
+// The task lists on the Taskmaster page. A list is a "# Heading" with everything below it, up to the next one.
+
+const HEAD = /^#\s+(.*?)\s*$/;
+const nameAt = (line) => HEAD.exec(line)?.[1] ?? "";
+
+/** @returns the names of the lists, in the order of the page */
+export const listNames = (text) => [...new Set(text.split("\n").map(nameAt).filter(Boolean))];
+
+/**
+ * One list, cut out of the page, so that it can be edited by itself and nothing else changes.
+ * @returns {{isNew: boolean, body: string, whole: (body: string) => string}} whole(body) is the page with that body in the list; a list that is not there yet comes last
+ */
+export function cutList(text, name) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => nameAt(l) === name);
+  if (at < 0) return { isNew: true, body: "", whole: (body) => `${text.trimEnd() === "" ? "" : `${text.trimEnd()}\n\n`}# ${name}\n${body}` };
+  const next = lines.findIndex((l, i) => i > at && nameAt(l) !== "");
+  const head = lines.slice(0, at + 1).join("\n");
+  const tail = next < 0 ? null : lines.slice(next).join("\n");
+  const body = lines.slice(at + 1, next < 0 ? undefined : next).join("\n").trimEnd();
+  return { isNew: false, body, whole: (now) => `${head}\n${now}${tail === null ? "" : `${now.endsWith("\n") || now === "" ? "" : "\n"}\n${tail}`}` };
+}
+
+/** @returns the name, or with a number when the page has a list called that */
+export function freeName(text, wanted) {
+  const name = wanted.replace(/\s+/g, " ").trim() || "New list";
+  const taken = listNames(text);
+  let free = name;
+  for (let n = 2; taken.includes(free); n += 1) free = `${name} ${n}`;
+  return free;
+}
+
+/** @returns the page with the list called something else */
+export const renameList = (text, name, now) => text.split("\n").map((l) => (nameAt(l) === name ? `# ${now}` : l)).join("\n");
+
+/** @returns the name as a tab shows it: about 20 characters */
+export function shortName(name) {
+  const all = [...name];
+  return all.length <= 20 ? name : `${all.slice(0, 20).join("").trimEnd().replace(/[.…]+$/, "")}…`;
+}
