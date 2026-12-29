@@ -12,8 +12,10 @@ export interface Mode {
   label: string;
   /** what it means, in one sentence */
   text: string;
-  /** marks a canary/experimental preset with a warning badge */
+  /** marks a canary/experimental preset not yet shown in menus */
   experimental?: boolean;
+  /** true when hidden from user-facing menus until all checks are wired into runs */
+  hidden?: boolean;
   /** the settings it writes */
   settings: Readonly<Json>;
 }
@@ -21,8 +23,9 @@ export interface Mode {
 export const MODES: ReadonlyMap<string, Mode> = new Map([
   ["extreme", {
     label: "Extreme",
-    text: "reviews every piece, plus role-leak canaries, boundary and race checks, and live screen physics checks",
+    text: "experimental placeholder; probe modules are not wired into runs yet (runs full review)",
     experimental: true,
+    hidden: true,
     settings: { review: "extreme", requireGreenBaseline: true, maxFixRounds: 3 },
   }],
   ["careful", {

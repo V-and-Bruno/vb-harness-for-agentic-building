@@ -25,6 +25,8 @@ test("extreme review mode is registered in config, modes, and UI icons", () => {
 
   assert.equal([...MODES.keys()][0], "extreme", "Extreme should appear above Careful");
   assert.equal(MODES.get("extreme")?.experimental, true, "Extreme should be flagged as experimental");
+  assert.equal(MODES.get("extreme")?.hidden, true, "Extreme stays hidden until checks are wired into runs");
+  assert.doesNotMatch(MODES.get("extreme")?.text ?? "", /race/i, "do not describe race checks that do not exist");
   assert.equal(currentMode({ review: "extreme", requireGreenBaseline: true, maxFixRounds: 3 }), "extreme");
 
   const icons = fs.readFileSync(new URL("../../src/ui/public/js/icons.js", import.meta.url), "utf8");

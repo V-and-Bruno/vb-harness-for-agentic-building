@@ -1244,7 +1244,7 @@ export class App {
   }
 }
 
-function modeList(): Json[] { return [...MODES].map(([id, { label, text, experimental }]) => ({ id, label, text, ...(experimental ? { experimental: true } : {}) })); }
+function modeList(): Json[] { return [...MODES].filter(([, m]) => !m.hidden).map(([id, { label, text, experimental }]) => ({ id, label, text, ...(experimental ? { experimental: true } : {}) })); }
 
 function askFirst(plan: ProjectPlan, note: string | null = null): Reply { return jsonReply({ confirm: { ...plan, ...(note === null ? {} : { note }) } }, 409); }
 

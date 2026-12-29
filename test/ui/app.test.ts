@@ -59,8 +59,7 @@ test("chats: rename, switch the model, clear, delete", withChat({ llm: { models:
   const state = (await get("/api/state")).json;
   assert.deepEqual(state.models.map((m: any) => m.label), ["default · model-a", "default · model-b"]);
   assert.equal(state.reasons["verify.refuted_by_code"], "claim refuted by code");
-  assert.deepEqual(state.efforts.map((e: any) => e.id), ["extreme", "careful", "balanced", "quick"]);
-  assert.equal(state.efforts.find((e: any) => e.id === "extreme")?.experimental, true);
+  assert.deepEqual(state.efforts.map((e: any) => e.id), ["careful", "balanced", "quick"]);
   const { id, model } = (await post("/api/chats", { model: { profile: "default", model: "model-a" } })).json;
   assert.deepEqual(model, { profile: "default", model: "model-a" });
   assert.equal((await post(`/api/chats/${id}/rename`, { title: " Pricing " })).json.title, "Pricing");
@@ -437,7 +436,7 @@ test("settings: the mode and the planning model", () => withDir((tmp) => withLlm
     await use("small:7b");
     let s = (await get("/api/settings")).json;
     assert.deepEqual([s.mode, s.review, s.first, s.second], ["balanced", "light", "ollama", null]);
-    assert.deepEqual(s.modes.map((m: any) => m.id), ["extreme", "careful", "balanced", "quick"]);
+    assert.deepEqual(s.modes.map((m: any) => m.id), ["careful", "balanced", "quick"]);
     assert.ok(!JSON.stringify(s).includes("apiKeyEnv"));
     s = (await post("/api/settings", { mode: "careful" })).json;
     assert.deepEqual([s.mode, s.review, config().requireGreenBaseline, config().maxFixRounds], ["careful", "full", true, 3]);

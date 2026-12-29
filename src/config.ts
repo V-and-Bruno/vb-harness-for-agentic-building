@@ -53,7 +53,7 @@ export interface Config {
   /** folders linked in the app: name -> absolute path; they live only in the local config.json */
   projects: ReadonlyMap<string, string>;
   /**
-   * "extreme" adds deterministic canary, metamorphic, and UI physics anomaly checks on top of "full";
+   * "extreme" is reserved for experimental probe integration (not wired into runs yet; behaves like "full");
    * "full" reviews every task and the whole run; "light" skips the per-task review of a small change whose gates passed
    * first time; "off" skips review
    */

@@ -84,13 +84,13 @@ test("a new config is Balanced with one model; a mode can be chosen and is recog
   const settings = () => [config().review, config().requireGreenBaseline, config().maxFixRounds];
   const [code, out] = await init([url, "", "1", "probe", "", "", "", "y"]);
   assert.equal(code, 0, out);
-  assert.ok(out.includes("  1) Extreme (Experimental): ") && out.includes("  3) Balanced: ") && out.includes("Mode [3]") && out.includes("Balanced (review light)"));
+  assert.ok(!out.includes("Extreme") && out.includes("  2) Balanced: ") && out.includes("Mode [2]") && out.includes("Balanced (review light)"));
   assert.deepEqual([settings(), [...new Set(Object.values(config().roles))], Object.keys(config().profiles)], [["light", false, 3], ["default"], ["default"]]);
-  await init(["y", "", "", "", "", "4", "", "", "y"]);
+  await init(["y", "", "", "", "", "3", "", "", "y"]);
   assert.deepEqual(settings(), ["off", false, 2]);
   const [, again] = await init(["y", "", "", "", "", "", "", "", "y"]);
-  assert.ok(again.includes("Mode [4]") && !again.includes("Keep the current settings"));
-  await init(["y", "", "", "", "", "2", "", "", "y"]);
+  assert.ok(again.includes("Mode [3]") && !again.includes("Keep the current settings"));
+  await init(["y", "", "", "", "", "1", "", "", "y"]);
   assert.deepEqual(settings(), ["full", true, 3]);
 }));
 
@@ -98,7 +98,7 @@ test("settings that match no mode can be kept", withInit(["m"], async ({ path, i
   fs.writeFileSync(path, JSON.stringify({ ...example(), review: "light", maxFixRounds: 5 }));
   const [code, out] = await init(["y", "http://127.0.0.1:9/v1", "", "m", "", "", "", "", "y"]);
   assert.equal(code, 0, out);
-  assert.ok(out.includes("  5) Keep the current settings (review light)") && out.includes("Mode [5]"));
+  assert.ok(out.includes("  4) Keep the current settings (review light)") && out.includes("Mode [4]"));
   assert.deepEqual([config().review, config().maxFixRounds], ["light", 5]);
 }));
 
