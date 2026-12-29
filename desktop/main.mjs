@@ -4,7 +4,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, Menu, app, dialog, nativeImage, nativeTheme, screen, session, shell, utilityProcess } from "electron";
+import { BrowserWindow, Menu, app, dialog, nativeTheme, screen, session, shell, utilityProcess } from "electron";
 
 // VB Harness as a desktop app: one window that shows the harness's own page, and the harness in a helper process beside
 // it. The page gets no special powers here: it is sandboxed as in a browser, and links open in the user's own browser.
@@ -90,22 +90,21 @@ function createWindow() {
   const { width: w, height: h } = (bounds.x === undefined ? screen.getPrimaryDisplay() : screen.getDisplayMatching(bounds)).workAreaSize;
   const width = Math.min(bounds.width ?? 1360, w); // never larger than the screen, or its lower edge is out of sight
   const height = Math.min(bounds.height ?? 860, h - 8);
-  const icoPath = path.join(HERE, "icon.ico");
-  const pngPath = path.join(HERE, "icon.png");
+  const icoPath = path.resolve(HERE, "icon.ico");
+  const pngPath = path.resolve(HERE, "icon.png");
   const winIcon = process.platform === "win32" && fs.existsSync(icoPath) ? icoPath : pngPath;
-  const iconImage = nativeImage.createFromPath(winIcon);
   win = new BrowserWindow({
-    ...bounds, width, height, minWidth: 420, minHeight: 480, show: false, title: "VB Harness", icon: iconImage.isEmpty() ? winIcon : iconImage,
+    ...bounds, width, height, minWidth: 420, minHeight: 480, show: false, title: "VB Harness", icon: winIcon,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#171717" : "#ffffff",
     titleBarStyle: "hidden", trafficLightPosition: { x: 16, y: 16 },
     ...(IS_MAC ? {} : { titleBarOverlay: { color: "#00000000", symbolColor: "#8a8a8a", height: BAR - 1 } }),
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   // Run from its source folder, the program file is Electron's own: without this the taskbar and the Dock show its icon.
-  if (process.platform === "win32" && !iconImage.isEmpty()) win.setIcon(iconImage);
+  if (process.platform === "win32") win.setIcon(winIcon);
   if (!app.isPackaged) {
-    if (process.platform === "win32") win.setAppDetails({ appId: APP_ID, appIconPath: path.join(HERE, "icon.ico"), appIconIndex: 0, relaunchCommand: `"${process.execPath}" "${HERE}"`, relaunchDisplayName: "VB Harness" });
-    else if (IS_MAC) app.dock?.setIcon(path.join(HERE, "icon.png"));
+    if (process.platform === "win32") win.setAppDetails({ appId: APP_ID, appIconPath: path.resolve(HERE, "icon.ico"), appIconIndex: 0, relaunchCommand: `"${process.execPath}" "${path.resolve(HERE)}"`, relaunchDisplayName: "VB Harness" });
+    else if (IS_MAC) app.dock?.setIcon(pngPath);
   }
   if (maximized) win.maximize();
   win.on("resized", () => { isMoved = true; });

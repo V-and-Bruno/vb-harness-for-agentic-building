@@ -32,6 +32,7 @@
       "main.mjs",
       "server.mjs",
       "icon.png",
+      "icon.ico",
       "package.json"
     ],
     "extraResources": [
@@ -69,6 +70,7 @@
     ],
     "icon": "icon.png",
     "win": {
+      "icon": "icon.ico",
       "target": [
         {
           "target": "nsis",

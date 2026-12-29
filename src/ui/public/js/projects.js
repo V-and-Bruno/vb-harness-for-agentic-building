@@ -19,11 +19,11 @@ async function chosen(project) {
 /** What a command will do; shown before it runs. */
 const plan = ({ command, target, note }) => el("div", { class: "plan" }, el("p", { text: note ?? `This will happen in ${target}:` }), el("pre", { text: command }));
 
-/** A new website: a name, and whether people sign in. Nothing else to decide. name: what to suggest. */
+/** A new website: VB Scoot (with or without sign-in) or Astro. name: what to suggest. */
 export function makeWebsite(name = "") {
   const body = el("div", { class: "stack" });
   const box = dialog("Make a website", body, [], () => {});
-  const form = create(box, TEMPLATES.slice(0, 2), name);
+  const form = create(box, TEMPLATES.filter(([id]) => id === "scoot" || id === "scoot-web" || id === "astro"), name);
   body.replaceChildren(...form.fields);
   box.actions.replaceChildren(form.submit);
   form.fields[0].focus();
