@@ -357,6 +357,7 @@ function next(card, { running, done, all }) {
   }, { icon: "play", primary: run.status === "stopped" });
   const see = done > 0 && button(REMOTE ? "Read the summary" : "Review changes", () => go("panel", card, REMOTE ? "summary" : "changes"), { primary: run.status === "done" });
   const show = run.canPreview && !REMOTE && done > 0 && button("Preview", () => preview({ run: card.runId }), { icon: "play" });
+  const book = !REMOTE && !card.demo && done > 0 && run.status === "done" && button("Write its documentation", () => go("docs", { project: card.project, blank: true, chat: app.chat?.id ?? null }), { icon: "book" });
   const putOnline = run.isScoot && !REMOTE && !card.demo && done > 0 && run.status === "done" && button(
     run.kept ? (run.online ? "Update the live site" : "Put it online") : "Keep and put online",
     () => publishSite({ project: card.project, runId: card.runId, branch: run.branch, kept: run.kept === true, online: run.online ?? null }),
@@ -367,7 +368,7 @@ function next(card, { running, done, all }) {
     return [el("p", { text: "The plan had no pieces to build, so nothing changed. Try describing what you want changed." }),
       row(card.demo ? null : button("Try again", () => again(card), { primary: true }), planWith(), report)];
   }
-  if (run.status === "done") return [el("p", { text: "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(see, show, putOnline, report)];
+  if (run.status === "done") return [el("p", { text: "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(see, show, putOnline, book, report)];
   if (run.status === "stopped") return [el("p", { text: "What was finished is saved. You can continue any time." }), row(resume(), see, show)];
   if (run.status === "plan_rejected") return [el("p", { text: "The model's plan did not pass the checks. A smaller or clearer request often helps." }), row(button("Try again", () => again(card), { primary: true }), planWith(), report)];
 

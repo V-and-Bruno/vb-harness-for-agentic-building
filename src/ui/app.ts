@@ -46,6 +46,7 @@ import { type Trusted, TrustList } from "../trust.ts";
 import { REASON_TEXT } from "../state/reasons.ts";
 import { VERSION } from "../version.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
+import { Documentation } from "./documentation.ts";
 import { type FolderPlace, MAX_FOLDERS, openable } from "./folders.ts";
 import { NamedFiles } from "./named-files.ts";
 import { parseAttachments, roomForFiles } from "./attachments.ts";
@@ -141,6 +142,7 @@ export class App {
   /** the demo has its own folder and config, so the user's config and runs are never touched */
   readonly #demos: Builds;
   readonly #previews = new Previews();
+  readonly #docs: Documentation;
   readonly #publisher: Publisher;
   readonly #directions: DesignDirections;
   readonly #designStore: DesignStore;
@@ -172,6 +174,7 @@ export class App {
       this.#loaded === null ? events.event("error", { error: "no model is set up" }) : this.#loaded.conversation.run(id, events, r.remote))],
     ["POST", /^\/api\/streams\/([0-9a-f]{16})\/stop$/, (_, [id = ""]) => jsonReply({ stopped: this.#loaded?.conversation.stop(id) ?? false })],
 
+    ...this.#docsRoutes(),
     ["GET", /^\/api\/agent\/folders$/, (r) => (r.remote ? errorReply(403, "Agent is only available on this computer") : jsonReply({ folders: this.#usualFolders() }))],
     ["POST", /^\/api\/agent\/commands\/([0-9a-f]{16})$/, (r, [id = ""]) => (r.remote ? errorReply(403, "Agent is only available on this computer") : jsonReply({ taken: this.#ready().conversation.answerCommand(id, bodyOf(r)["allow"] === true) }))],
     ["POST", /^\/api\/agent\/folder$/, (r) => {
@@ -313,6 +316,9 @@ export class App {
     this.#progress = new ProgressBook(this.#home);
     this.#notepad = new Notepad(this.#home);
     this.#trust = new TrustList(this.#home);
+    this.#docs = new Documentation({ home: this.#home, env: gateEnv(options.env), author: (chat, signal) => this.#ready().conversation.author(this.#chats.list().some((c) => c.id === chat) ? this.#chats.get(chat) : { model: null }, signal), copy: (name) => this.#readingCopy(name),
+      // A book outlives its chat, and the harness's own book never had one.
+      talk: (chat) => (this.#chats.list().some((c) => c.id === chat) ? this.#chats.get(chat).messages : []).flatMap((m) => (m.role === "user" || m.role === "assistant" ? [`${m.role === "user" ? "User" : "Model"}: ${m.content}`] : [])).join("\n\n").slice(-40_000) });
     this.#publisher = new Publisher(options.publishRunner);
     this.#directions = new DesignDirections(this.#home);
     this.#designStore = new DesignStore(this.#home);
@@ -347,7 +353,7 @@ export class App {
 
   /** Stop what the app started that outlives a request. */
   async close(): Promise<void> {
-    await Promise.all([this.#publisher.stopAll(), this.#previews.stopAll(), this.reminding.stop()]);
+    await Promise.all([this.#publisher.stopAll(), this.#previews.stopAll(), this.#docs.stopAll(), this.reminding.stop()]);
   }
 
   // --- the page and its state ---
@@ -551,6 +557,57 @@ export class App {
     this.#chats.append(id, { role: "user", content: text, mode: "chat", ...skill, ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}), ...(reads === null ? {} : { reads }), ...design });
     conversation.stopChat(id);
     return jsonReply({ stream: conversation.prepare(id) });
+  }
+
+  // Documentation is made on this computer only: a phone starts no downloads and no programs.
+  #docsRoutes(): (readonly [method: string, path: RegExp, handler: Handler])[] {
+    const here = (run: (r: Request, id: string) => Promise<Reply> | Reply) => (r: Request, [id = ""]: string[]) => (r.remote ? errorReply(403, "Documentation is only available on this computer") : run(r, id));
+    const file = (type: string, bytes: Uint8Array, more: Record<string, string> = {}): Reply => ({ status: 200, headers: { "Content-Type": type, "Cache-Control": "no-store", ...more }, body: bytes });
+    return [
+      ["GET", /^\/api\/docs$/, here(() => jsonReply(this.#docs.state()))],
+      ["POST", /^\/api\/docs$/, here(async (r) => {
+        const data = bodyOf(r);
+        const project = typeof data["project"] === "string" && data["project"] !== "" ? data["project"] : null;
+        if (project !== null) this.#ready().projects.find(project);
+        let chat = String(data["chat"] ?? "");
+        if (chat === "") {
+          chat = this.#chats.create().id;
+          this.#chats.rename(chat, `Documentation${project === null ? "" : ` of ${project}`}`);
+        }
+        if (project === null && !this.#chats.get(chat).messages.some((m) => m.role === "user")) throw new ParseError("choose a project first");
+        return jsonReply(await this.#docs.create(data, this.#chats.get(chat).id, project));
+      })],
+      ["GET", /^\/api\/docs\/([0-9a-f]{12})$/, here((_, id) => jsonReply(this.#docs.get(id)))],
+      ["GET", /^\/api\/docs\/([0-9a-f]{12})\/events$/, here((_, id) => streamReply((events) => this.#docs.events(id, events)))],
+      ["GET", /^\/api\/docs\/([0-9a-f]{12})\/page$/, here((r, id) => jsonReply({ text: this.#docs.pageText(id, r.query["name"] ?? "") }))],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/page$/, here(async (r, id) => jsonReply(await this.#docs.write(id, String(bodyOf(r)["name"]), bodyOf(r)["text"])))],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/go$/, here((r, id) => jsonReply(this.#docs.goOn(id, bodyOf(r))))],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/stop$/, here((_, id) => jsonReply({ stopped: this.#docs.stop(id) }))],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/style$/, here(async (r, id) => jsonReply(await this.#docs.restyle(id, bodyOf(r))))],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/open$/, here(async (r, id) => jsonReply(await this.#docs.open(id, bodyOf(r)["install"] === true)))],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/pdf$/, here(async (_, id) => {
+        const { name, bytes } = await this.#docs.pdf(id);
+        return file("application/pdf", bytes, { "X-File-Name": encodeURIComponent(name) });
+      })],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/folder$/, here(async (_, id) => {
+        await openProjectFolder(this.#docs.folder(id), this.#o.env);
+        return jsonReply({ ok: true });
+      })],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/delete$/, here(async (_, id) => {
+        await this.#docs.delete(id);
+        return jsonReply({ deleted: id });
+      })],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/pictures$/, here(async (r, id) => jsonReply(await this.#docs.addPicture(id, bodyOf(r))))],
+      ["POST", /^\/api\/docs\/([0-9a-f]{12})\/pictures\/change$/, here(async (r, id) => {
+        const data = bodyOf(r);
+        const name = String(data["name"] ?? "");
+        return jsonReply(data["remove"] === true ? await this.#docs.removePicture(id, name) : this.#docs.describePicture(id, name, data["alt"]));
+      })],
+      ["GET", /^\/api\/docs\/([0-9a-f]{12})\/picture$/, here((r, id) => {
+        const { type, bytes } = this.#docs.picture(id, r.query["name"] ?? "");
+        return file(type, bytes, { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
+      })],
+    ];
   }
 
   #folderPlace(): FolderPlace { return { env: this.#o.env, own: this.#home }; }

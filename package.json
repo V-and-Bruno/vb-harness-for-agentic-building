@@ -1,13 +1,13 @@
 {
   "name": "vb-harness",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "Get real coding work out of local models: small planned tasks, your project's own checks, and an evidence-gated review.",
   "license": "Apache-2.0",
   "author": "V and Bruno LLC (https://vandbruno.net/)",
   "type": "module",
   "engines": { "node": ">=22.18" },
   "bin": { "harness": "dist/cli/main.js", "vb-harness": "dist/cli/main.js" },
-  "files": ["dist/", "prompts/", "config.example.json", "assistants.json", "LICENSE", "NOTICE"],
+  "files": ["dist/", "documentation/", "prompts/", "config.example.json", "assistants.json", "LICENSE", "NOTICE"],
   "scripts": {
     "start": "node scripts/start.js",
     "desktop": "npm install --prefix desktop --no-fund --no-audit && npm start --prefix desktop",
