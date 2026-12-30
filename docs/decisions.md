@@ -1697,3 +1697,13 @@ An add-on's knowledge was locked in its page. To let a chat use it, people had t
   address was not used: it demands the page's token and Origin, and an exception there would weaken every other route.
 - **The same way in.** Its calls go through the same checks as those of any model: the user is asked before an online model sees anything, and what a tool answered counts as seen.
 - Its name holds a "_", which the name of a user's own tool server cannot, so the two never clash.
+
+## What a bug hunt changed (1.14.1)
+
+- **Replies are read first and drawn after.** `blocks.js` turns Markdown into data without a browser, so it has tests;
+  `markdown.js` only draws. Lists keep their numbers around what is inside them, and quotes, tickets, rules and tables
+  are shown as such. A star between numbers or letters stays a star: models write sums.
+- **A project's name is what the user calls it.** The folder gets the nearest name that works everywhere, instead of a
+  refusal that lists the allowed characters. A path is still refused.
+- **An error says what it means first**, in chat as in a build, and the exact words follow it, smaller.
+- **Ticks on the start page wait for each other**, and look for their line by its words: the tick before may have moved it.

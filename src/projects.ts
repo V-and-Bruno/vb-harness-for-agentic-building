@@ -41,8 +41,6 @@ export interface ProjectPlan { action: string; command: string; target: string }
 
 export const TEMPLATES = ["scoot", "scoot-web", "astro", "nextjs", "vite", "blank"] as const;
 export type Template = (typeof TEMPLATES)[number];
-/** What its starter takes: no dots, and shorter than other projects' names. */
-const SCOOT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,60}$/;
 const CREATE: Record<Exclude<Template, "blank">, (name: string) => string[]> = {
   scoot: (name) => ["npm", "create", "vb-scoot@latest", name, "--", "--mode", "static"],
   "scoot-web": (name) => ["npm", "create", "vb-scoot@latest", name, "--", "--mode", "web"],
@@ -121,6 +119,13 @@ export interface ProjectsOptions {
   configPath: string;
   config: Config | null;
   env: exec.Env;
+}
+
+/** The folder's name for what the user calls a project: "Bäckerei Müller & Söhne" is "Backerei-Muller-Sohne". A path is no name. */
+export function folderName(said: string): string {
+  const name = said.trim();
+  if (/[\\/]|^\./.test(name)) return "";
+  return name.replaceAll("ß", "ss").normalize("NFKD").replace(/\p{M}/gu, "").replace(/['’]/g, "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[._-]+|[.-]+$/g, "").slice(0, 60).replace(/[.-]+$/, "");
 }
 
 /**
@@ -299,11 +304,11 @@ export class Projects {
 
   /** @throws ParseError */
   createPlan(name: string, template: string = "scoot"): ProjectPlan {
-    const n = this.#newName(name);
     const kind = TEMPLATES.find((t) => t === template);
     if (kind === undefined) throw new ParseError(`unknown template ${JSON.stringify(template)}`);
     const isScootKind = kind === "scoot" || kind === "scoot-web";
-    if (isScootKind && !SCOOT_NAME.test(n)) throw new ParseError("a website's name has letters, digits, _ and - only (up to 61)");
+    // VB Scoot takes no dot in a name, Next.js no capital letter.
+    const n = this.#newName(isScootKind ? name.trim().replace(/(?<=\w)\.(?=\w)/g, "-") : kind === "nextjs" ? name.toLowerCase() : name);
     const fix = kind === "blank" ? null : AFTER[kind].fix;
     const install = fix === null ? "" : `${fixCommand(fix)}, `;
     const command = kind === "blank"
@@ -360,8 +365,8 @@ export class Projects {
   }
 
   #newName(name: string): string {
-    const n = name.trim();
-    if (!PROJECT_NAME.test(n)) throw new ParseError("a project name of letters, digits, . _ - (up to 64)");
+    const n = folderName(name);
+    if (!PROJECT_NAME.test(n) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(n)) throw new ParseError("give it a name with letters from a to z or digits");
     if (this.list().some((p) => p.name === n) || fs.existsSync(join(this.#dir, n))) throw new ParseError(`a project named ${n} already exists`);
     return n;
   }

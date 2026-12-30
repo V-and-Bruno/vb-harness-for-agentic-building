@@ -321,7 +321,7 @@ function drawRequests() {
 function card(ask, isOnly) {
   const { effect } = ask;
   const shown = (cls, text) => text !== "" && el("div", { class: `pad ${cls}` }, text.split("\n").map(lineOf));
-  return el("div", { class: "ask" },
+  return el("div", { class: "offer" },
     el("div", { class: "row" }, el("p", { class: "grow" }, el("strong", { text: ask.from }), ` ${VERB[ask.action]}`, ask.under !== "" && ` under “${ask.under}”`),
       button("Decline", () => answer(ask, "decline"), { quiet: true }), effect && button("Approve", () => answer(ask, "approve"), { primary: isOnly })),
     effect ? [shown("out", effect.before), shown("in", effect.after)] : el("p", { class: "note", text: "This does not fit the page any more: the text it was about has changed." }),
@@ -337,7 +337,7 @@ function done(changes) {
       await post("/api/taskmaster/seen", { ids: changes.map((c) => c.id) });
       await loadTaskmaster();
     }, { quiet: true })),
-    changes.toReversed().map((c) => el("div", { class: "ask" },
+    changes.toReversed().map((c) => el("div", { class: "offer" },
       el("div", { class: "row" }, el("p", { class: "grow" }, el("strong", { text: c.from }), c.why && ` · ${c.why}`), button("Undo", () => undo(c), { icon: "again" })),
       lines("out", c.before), lines("in", c.after))));
 }
@@ -348,7 +348,7 @@ async function undo(change) {
     await post(`/api/taskmaster/${change.id}/undo`);
     announce("Undone");
   } catch (e) {
-    dialog("That did not work", el("p", { text: `${e.message[0].toUpperCase()}${e.message.slice(1)}.` }));
+    dialog("That did not work", el("p", { text: e.message }));
   }
   await loadTaskmaster();
 }
@@ -416,7 +416,7 @@ function drawHomeTasks() {
   redraw(home, [open, next, asks, unread()], () => [
     el("button", { type: "button", class: "tasks-head", title: "Open Taskmaster", onclick: () => go("taskmaster") }, icon("checks"), el("strong", { text: "Taskmaster" }),
       el("span", { class: "note", text: open.length === 0 ? "Nothing to do" : `${open.length} to do` }), el("span", { class: "grow" }),
-      asks + unread() > 0 ? el("span", { class: "count", text: asks > 0 ? `${asks} ${asks === 1 ? "needs" : "need"} your OK` : `${unread()} new` }) : next && el("span", { class: "note next" }, icon("bell"), `${next.title} · ${when(next.next)}`), icon("right")),
+      asks + unread() > 0 ? el("span", { class: "count", text: asks > 0 ? `${asks} ${asks === 1 ? "needs" : "need"} your OK` : `${unread()} new` }) : next && el("span", { class: "note next" }, icon("bell"), el("span", { class: "path", text: `${next.title} · ${when(next.next)}` })), icon("right")),
     ...open.slice(0, HOME_TASKS).map((t, i) => {
       const row = el("div", { class: "todo" });
       const box = el("input", { type: "checkbox", "aria-label": `Done: ${t.words}`, onchange: () => {

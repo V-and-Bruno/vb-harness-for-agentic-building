@@ -332,6 +332,8 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
   #care { display: none; } /* it is also in Settings */
   .bar { flex-wrap: wrap; row-gap: 4px; } /* on a phone the names go below when they do not fit */
   .pick .path { max-width: 88px; }
+  .switch button { padding: 0 8px; }
+  .send { margin-left: auto; }
 }
 
 /* A build in the chat */
@@ -554,16 +556,16 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .pad.blank::before { content: attr(data-hint); position: absolute; margin: 2px 0 0 32px; color: var(--faint); pointer-events: none; }
 .pad.blank:has([data-kind="p"])::before { margin: 0; }
 .asks { padding: 14px 16px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
-.ask { margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
-.ask p { margin: 0; overflow-wrap: anywhere; }
-.ask .why { margin-top: 6px; color: var(--faint); font-size: 13px; }
-.ask > .pad { max-height: 300px; margin-top: 6px; padding: 5px 10px; overflow: auto; border-radius: 6px; background: color-mix(in srgb, var(--success) 10%, transparent); }
-.ask > .pad.out { background: color-mix(in srgb, var(--danger) 10%, transparent); }
-.ask .link::after { content: " (" attr(data-url) ")"; }
+.offer { margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.offer p { margin: 0; overflow-wrap: anywhere; }
+.offer .why { margin-top: 6px; color: var(--faint); font-size: 13px; }
+.offer > .pad { max-height: 300px; margin-top: 6px; padding: 5px 10px; overflow: auto; border-radius: 6px; background: color-mix(in srgb, var(--success) 10%, transparent); }
+.offer > .pad.out { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.offer .link::after { content: " (" attr(data-url) ")"; }
 .done { padding: 0 6px 0 16px; }
 .done > summary { display: flex; align-items: center; gap: 10px; min-height: 42px; cursor: pointer; }
 .done > summary > .icon { color: var(--success); transform: none !important; }
-.done > .ask { margin: 0 10px 0 0; }
+.done > .offer { margin: 0 10px 0 0; }
 .trust { display: grid; gap: 8px; max-height: min(52vh, 460px); overflow: auto; }
 .provider { padding: 4px 14px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--raised); }
 .provider[data-on="true"] { border-color: var(--accent); }
@@ -580,6 +582,8 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .today-tasks { width: calc(100% - 20px); max-width: 100%; overflow: hidden; margin-top: 8px; padding: 4px 6px 6px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
 .tasks-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 8px 0 10px; border: 0; border-radius: 7px; background: none; text-align: left; }
 .tasks-head:hover, .todo:hover { background: var(--hover); }
+.tasks-head > * { flex: none; }
+.tasks-head > .next { flex: 0 1 auto; }
 .tasks-head > .icon { flex: none; color: var(--faint); }
 .tasks-head .next { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .tasks-head .count { padding: 1px 8px; }

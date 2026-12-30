@@ -4,9 +4,9 @@
 import { runTool, stopTool } from "./addon-tools.js";
 import { runNow, when } from "./reminders.js";
 import { REMOTE, app, assistantNames, get, go, loadState, post, probed } from "./api.js";
-import { buildCard } from "./build.js";
+import { buildCard, inPlainWords } from "./build.js";
 import { askCommand, guessNext, handOver, loadDraft, lookAtProject, nameOf, others, say } from "./composer.js";
-import { $, alive, announce, button, copy, copyButton, el, icon, menu, problem, working } from "./dom.js";
+import { $, alive, announce, button, copy, copyButton, el, icon, menu, problem, sentence, working } from "./dom.js";
 import { changesCard } from "./changes.js";
 import { takeLimits } from "./limits.js";
 import { actionOf, mascot } from "./mascot.js";
@@ -420,10 +420,11 @@ export function streamReply(id, chat, again) {
   on("error", (d) => {
     const why = d.error ?? "The connection was lost.";
     if (text) paint();
-    node.append(problem(why), el("div", { class: "row" }, button("Try again", again, { primary: true }), others().slice(0, 3).map((m) => button(`Hand over to ${nameOf(m)}`, async () => {
+    const plain = inPlainWords(why);
+    node.append(problem(plain ?? sentence(why)), ...(plain === null ? [] : [el("p", { class: "note", text: why })]), el("div", { class: "row" }, button("Try again", again, { primary: true }), others().slice(0, 3).map((m) => button(`Hand over to ${nameOf(m)}`, async () => {
       await handOver(m);
       await again();
-    }, { icon: "people" })), !REMOTE && /connect|refused|unreachable|no model|not listed/i.test(why) && button("Open Models", () => go("settings", "models"))));
+    }, { icon: "people" })), !REMOTE && /connect|refused|unreachable|ECONN|no model|not listed/i.test(why) && button("Open Models", () => go("settings", "models"))));
     void end();
   });
   toEnd();

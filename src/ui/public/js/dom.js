@@ -99,6 +99,13 @@ export function announce(text) { $("status").textContent = text; }
 export const working = (text) => el("p", { class: "working" }, el("span", { class: "spin" }), alive(text));
 /** Text that shimmers while something goes on. */
 export const alive = (text) => el("span", { class: "alive", text });
+/** An error is written as part of a line; alone on the page it is a sentence. */
+export function sentence(text) {
+  const s = String(text).trim();
+  if (s.includes("\n")) return s;
+  return `${s.replace(/^[a-z][a-z']*(?= )/, (w) => w[0].toUpperCase() + w.slice(1))}${/[\p{L}\p{N})"”%]$/u.test(s) ? "." : ""}`;
+}
+
 export const problem = (text) => el("p", { class: "problem", role: "alert", text });
 
 /** A menu below or above an element. items: {label, detail, icon, action, checked, danger, disabled} or {heading, extra} */

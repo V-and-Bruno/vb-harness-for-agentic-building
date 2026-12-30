@@ -8,6 +8,8 @@ import { renamedList } from "../../src/taskmaster.ts";
 import { cutList, dropList, freeName, listNames, renameList, shortName, tickOff } from "../../src/ui/public/js/lists.js";
 // @ts-expect-error the same
 import { partsOf } from "../../src/ui/public/js/pad.js";
+// @ts-expect-error the same
+import { sentence } from "../../src/ui/public/js/dom.js";
 import { withDir } from "../support/helpers.ts";
 import { withUi } from "../support/ui.ts";
 
@@ -61,6 +63,13 @@ test("an empty bullet, number, ticket or heading is one, and other text is not",
   assert.deepEqual(["-", "- ", "*", "1.", "- [ ]", "#", "##", "  -"].map(kind), ["bullet", "bullet", "bullet", "number", "check", "h1", "h2", "bullet"]);
   assert.deepEqual(["2026.", "-5 degrees", "#tag", "1.5 kg", "--", "**bold**", ""].map(kind), ["p", "p", "p", "p", "p", "p", "p"]);
   assert.deepEqual([partsOf("1. a").rest, partsOf("12) b").rest, partsOf("- [x] c").box], ["a", "b", "x"]);
+});
+
+test("an error alone on the page is a sentence, and code in it stays as it is", () => {
+  assert.equal(sentence("give it a name"), "Give it a name.");
+  assert.equal(sentence("the title: 1 to 80 characters"), "The title: 1 to 80 characters.");
+  for (const same of ["Done.", "config.json is not valid JSON.", "Is it running?", "npm: not found!"]) assert.equal(sentence(same), same);
+  assert.equal(sentence("one\ntwo"), "one\ntwo");
 });
 
 test("a renamed list is told apart from one that was added, removed or moved", () => {
