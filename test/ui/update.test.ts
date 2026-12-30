@@ -83,23 +83,37 @@ test("POST /api/update requires confirmation, refuses dirty checkouts, and fast-
     // Missing confirmation is refused
     assert.equal((await post("/api/update", {})).status, 400);
 
-    // Dirty working tree is refused
-    fs.writeFileSync(join(clone, "dirty.txt"), "unsaved\n");
+    // A changed file of VB Harness is refused
+    fs.writeFileSync(join(clone, "version.txt"), "mine\n");
     const dirty = await post("/api/update", { confirm: true });
     assert.equal(dirty.status, 400);
     assert.match(String(dirty.json.error), /local changes/i);
-    fs.rmSync(join(clone, "dirty.txt"));
+    assert.equal(fs.readFileSync(join(clone, "version.txt"), "utf8"), "mine\n");
+    await runGit(["checkout", "--", "version.txt"], clone);
 
-    // Clean checkout fast-forwards cleanly
+    // The user's own files do not stand in the way, and stay as they are
+    fs.mkdirSync(join(clone, "documentation/books/one"), { recursive: true });
+    fs.writeFileSync(join(clone, "documentation/books/one/book.json"), "my book\n");
     const ok = await post("/api/update", { confirm: true });
     assert.equal(ok.status, 200, ok.body);
     assert.equal(ok.json.updated, true);
     assert.equal(ok.json.alreadyUpToDate, false);
     assert.equal(fs.readFileSync(join(clone, "version.txt"), "utf8").trim(), "1.3.2");
 
+    assert.equal(fs.readFileSync(join(clone, "documentation/books/one/book.json"), "utf8"), "my book\n");
+
     // Second call reports already up to date
     const again = await post("/api/update", { confirm: true });
     assert.equal(again.status, 200);
     assert.equal(again.json.alreadyUpToDate, true);
+
+    // An update that would write over a file of the user stops, and the file stays
+    fs.writeFileSync(join(seed, "notes.txt"), "theirs\n");
+    await runGit(["add", "notes.txt"], seed);
+    await runGit(["commit", "-m", "v1.3.3"], seed);
+    await runGit(["push"], seed);
+    fs.writeFileSync(join(clone, "notes.txt"), "mine\n");
+    assert.equal((await post("/api/update", { confirm: true })).status, 400);
+    assert.equal(fs.readFileSync(join(clone, "notes.txt"), "utf8"), "mine\n");
   });
 }));
