@@ -1520,3 +1520,13 @@ The owner asked for a run through the app from an empty start, with a free onlin
 - **A chosen model stays chosen,** also after a restart.
 - **A sum that is written out and right is not marked for checking.** Every other number that is in no file still is.
 - **The starter page** drew round and square choices as wide as the page. Every model had to work around it.
+
+## Done means something changed (1.8.2)
+
+In a benchmark with a small model, 14 of 28 runs ended "done" without a changed byte, and one passed every check with a page script no browser can read.
+
+- **A plan without tasks is refused** (`plan.empty`) and goes back to the planner like any failed check. After the last round the run ends as "no usable plan", and the
+  app says that nothing changed. Only a question the plan cannot go on without is a reason to have no tasks.
+- **Changed `.js` and `.json` files must be readable** (`src/gates/syntax.ts`), whatever checks the project has. Only what is certain counts: not JSX, Flow, decorators or
+  JSON with comments, and not a file that was broken before. 412 files of real packages gave no false alarm. A project's own check named `syntax` takes its place.
+- **Both are for every mode.** Extreme will only add what costs time.

@@ -35,7 +35,7 @@ export function parseDiff(text: string): DiffFile[] {
   for (const raw of text.replaceAll("\r\n", "\n").split("\n")) {
     const inHunk = oldLeft > 0 || newLeft > 0;
     if (!inHunk && raw.startsWith("diff --git ")) {
-      const path = /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/.exec(raw)?.[2] ?? raw.slice(11);
+      const path = samePath(raw.slice(11)) ?? /^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/.exec(raw)?.[2] ?? raw.slice(11);
       cur = { path, oldPath: null, lines: [], binary: false, added: false, deleted: false, truncated: 0 };
       files.push(cur);
     } else if (cur === undefined) continue;
@@ -57,6 +57,14 @@ export function parseDiff(text: string): DiffFile[] {
     } else if (/^(?:Binary files|GIT binary patch)/.test(raw)) cur.binary = true;
   }
   return files;
+}
+
+// "a/x b/x" names one path twice, and the path itself may hold " b/": so compare the two halves instead of searching.
+// @returns the path, or null when the halves differ (a rename)
+function samePath(names: string): string | null {
+  const half = (names.length - 1) / 2;
+  const [a, b] = [names.slice(0, half), names.slice(half + 1)].map((n) => n.replace(/^"(.*)"$/, "$1"));
+  return names[half] === " " && a?.startsWith("a/") && b?.startsWith("b/") && a.slice(2) === b.slice(2) ? a.slice(2) : null;
 }
 
 function readHeader(cur: DiffFile, raw: string): void {

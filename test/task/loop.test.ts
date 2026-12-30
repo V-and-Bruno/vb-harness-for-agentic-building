@@ -39,6 +39,15 @@ test("a failing check gets a fix round, then the task is committed", () => withR
     assert.equal(user.match(/<\/?untrusted-data id=/g)?.length, 3 * 2 + 2, "task, diagnostics, diff and one file, each fenced");
   }));
 
+test("a page script that cannot be read goes back, although every check of the project passed", () => withRun(
+  [task("T1", "Add an icon", ["public/icons.js"])], { files: { "public/icons.js": "export const icons = {};\n" }, script: {
+    "T1 implement": replace("public/icons.js", "export const icons = {};", "export const icons: Icons = {};"), "T1 fix": replace("public/icons.js", "icons: Icons = {}", "icons = { a: 1 }") } }, (r) => {
+    assert.deepEqual(r.tasks.map((t) => [t.status, t.fixRounds]), [["done", 1]]);
+    assert.equal(r.read("public/icons.js"), "export const icons = { a: 1 };\n");
+    assert.ok(r.events.some((e) => e.reason === "gate.failed:syntax"));
+    assert.match(lastOf(r.asked("T1 fix")[0]!), /public\/icons\.js:1.*not valid JavaScript/);
+  }));
+
 test("a blocked task leaves a patch, is reverted, and stops only its dependants", () => withRun(
   [T1, task("T2", "Use the price", [TAX], { dependsOn: ["T1"] }), task("T3", "Raise the tax", [TAX])],
   { script: { "T1 implement": BROKEN, "T1 fix": replace(PRICE, "  return n * 2; // BROKEN", "  return n * 3; // BROKEN"), "T3 implement": RAISE } }, async (r) => {

@@ -20,6 +20,7 @@ export const REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["agent.stuck", "the agent kept repeating one step that did not work"],
   ["agent.no_finish", "the agent stopped without finishing"],
   ["agent.no_acceptance_test", "the acceptance test was not written"],
+  ["plan.empty", "plan has no tasks"],
   ["plan.too_many_files", "task touches too many files"],
   ["plan.missing_path", "plan names a file that does not exist"],
   ["plan.path_exists", "plan creates a file that already exists"],

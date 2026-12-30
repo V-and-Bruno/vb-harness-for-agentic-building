@@ -6,6 +6,7 @@ import * as fs from "node:fs";
 import { GitError, PathError, messageOf } from "../errors.ts";
 import { absolute, basename, dirname, isDir, isFile, isSymlink, join, realpath } from "../fsx.ts";
 import { linesOf } from "../text.ts";
+import { parseDiff } from "./diff.ts";
 import type { Git } from "./git.ts";
 import { resolveInWorktree } from "./paths.ts";
 
@@ -141,6 +142,13 @@ export class Worktree {
 
   /** @returns everything the run committed, from the base commit to HEAD */
   async rangePatch(context = 3): Promise<string> { return this.#git.run(["diff", `-U${context}`, `${this.baseSha}..HEAD`], this.root); }
+
+  /** @returns a text file as the last commit has it, read from its diff with every line; null when it is not in there */
+  async committed(rel: string): Promise<string | null> {
+    const file = parseDiff(await this.#git.run(["diff", "-U1000000", "HEAD", "--", `:(literal)${rel}`], this.root))[0];
+    if (file === undefined) return (await this.trackedFiles()).includes(rel) ? fs.readFileSync(resolveInWorktree(this.root, rel), "utf8") : null;
+    return file.added ? null : file.lines.filter((l) => l.kind === " " || l.kind === "-").map((l) => l.text).join("\n");
+  }
 
   /** Remove the worktree folder; the branch and its commits stay. @param force also with uncommitted changes */
   async remove(force = false): Promise<void> {

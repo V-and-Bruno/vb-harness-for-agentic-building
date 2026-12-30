@@ -99,6 +99,11 @@ export class Runner {
     this.#signal = signal;
   }
 
+  /** @returns a runner that starts the harness's own program as Node, which it is not by itself in the desktop app */
+  asNode(): Runner {
+    return process.versions["electron"] === undefined ? this : new Runner(this.#root, { ...this.#env, ELECTRON_RUN_AS_NODE: "1" }, this.#maxOutput, this.#signal);
+  }
+
   async run(gate: Gate, which: GateFiles = {}): Promise<GateResult> {
     return (await this.runWithOutput(gate, which)).result;
   }
