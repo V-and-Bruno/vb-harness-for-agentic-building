@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
-// The check before every commit: types, the page's syntax, the guardrails, then all tests. Prints three lines when all is
+// The check before every commit: types (also of the page's scripts), the guardrails, then all tests. Prints three lines when all is
 // well; they go into the pull request.
 
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,7 @@ function report(name: string, results: readonly exec.ExecResult[], detail: strin
 }
 
 // Types and guardrails take seconds; the tests start with them, and each result is printed in this order.
-const types = Promise.all([node("node_modules/typescript/bin/tsc", "--noEmit"), ...page.map((f) => node("--check", f))]);
+const types = Promise.all([node("node_modules/typescript/bin/tsc", "--noEmit"), node("node_modules/typescript/bin/tsc", "-p", "tsconfig.page.json"), ...page.map((f) => node("--check", f))]);
 const guardrails = node("scripts/test.ts", "guardrails");
 const tests = types.then(() => node("scripts/test.ts", "--skip=guardrails"));
 report("types", await types, `${page.length} page scripts`);

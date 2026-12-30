@@ -1574,3 +1574,15 @@ history itself is not rewritten, as that would break Update for everybody who ha
 - **What the guardrail tests watch stayed in `app.ts`**: Keep, Update, installing an assistant, Agent's changes, trust and Taskmaster. Progress gets the text of the
   Taskmaster page and not the page itself.
 - Nothing a user sees changed.
+
+## Types for the page's scripts (1.8.7)
+
+The page stays plain JavaScript without a build. `tsconfig.page.json` lets the type checker read it all the same, and `npm run check` runs that.
+
+- **It finds wrong names, wrong arguments and unused parts.** The shared helpers in `dom.js` and `api.js` say their types in comments; most of the rest follows from those.
+- **It does not report what may be null.** That gave some 250 reports, and those looked at were parts of the page that are always there. A test holds that every part a script
+  asks for by name exists.
+- **It found one accident:** a click on Stop passed the click on as `immediate`, so it always stopped at once. That is also the better way, as the text written so far stays; it
+  now says so.
+- **A long command** (up to 2,000 characters) scrolls in its card, and could hide its worst part below the edge. The warning now stands above the code, and "Run it once" is off
+  until the end of the command was on the screen.

@@ -6,7 +6,7 @@ import { appearanceTab } from "./appearance.js";
 import { careChoices } from "./build.js";
 import { assistantsTab, toolsTab } from "./connections.js";
 import { MOD, enterSends, project } from "./composer.js";
-import { $, button, choices, confirmed, copy, copyButton, dialog, dropdown, el, icon, problem, remember, remembered, working } from "./dom.js";
+import { $, button, choices, copy, copyButton, dialog, dropdown, el, icon, problem, remember, remembered, working } from "./dom.js";
 import { progressTab } from "./progress.js";
 import { projectsTab } from "./projects.js";
 import { importTab } from "./import.js";

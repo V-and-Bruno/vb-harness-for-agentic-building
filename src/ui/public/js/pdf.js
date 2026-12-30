@@ -363,6 +363,7 @@ async function fontOf(pdf, ref) {
   return { wide, map, widthOf: (code) => (widths.get(code) ?? usual) / 1000 };
 }
 
+/** @type {(m: number[], n: number[]) => number[]} */
 const times = ([a, b, c, d, e, f], [A, B, C, D, E, F]) => [a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F];
 const SAME = [1, 0, 0, 1, 0, 0];
 
@@ -384,6 +385,7 @@ class Page {
     const reader = new Reader(content);
     let [args, all, state] = [[], outer, { font: null, size: 1, chars: 0, words: 0, lead: 0 }];
     let [line, at] = [SAME, SAME];
+    /** @type {[number[], any][]} */
     const saved = [];
     const move = (x, y) => { at = line = times([1, 0, 0, 1, x, y], line); };
     const show = (s) => { at = this.#show(String(s), state, at, all); };

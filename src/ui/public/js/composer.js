@@ -342,10 +342,25 @@ function drawCommand() {
     closeQuestion();
     await post(`/api/agent/commands/${d.id}`, { allow }).catch((e) => say(e.message, true));
   };
-  ask(`command ${d.id}`, "Run a command the model wrote?", [el("p", { text: d.description }), el("p", {}, el("strong", { text: "What it does, says the model: " }), d.action), codeBlock(d.writtenFor, d.command),
+  // The warning stands above the code, and what is approved was seen: a long command must be read to its end first.
+  const code = codeBlock(d.writtenFor, d.command);
+  const text = code.querySelector("pre");
+  const more = el("span", { class: "note", text: "Scroll to the end of the command first." });
+  const run = button("Run it once", () => answer(true), { quiet: true });
+  ask(`command ${d.id}`, "Run a command the model wrote?", [el("p", { text: d.description }), el("p", {}, el("strong", { text: "What it does, says the model: " }), d.action),
     d.standsOut?.length > 0 && el("p", {}, el("strong", { text: "It may: " }), `${d.standsOut.join(", ")}.`),
-    el("p", { class: "note", text: `${d.hasRead ? "The model has read things that others may have written, and those can try to trick it. Run this only if you asked for it. " : ""}Nobody checked it, and it cannot be undone here.` })].filter(Boolean),
-  button("Run it once", () => answer(true), { quiet: true }), button("Don't run it", () => answer(false), { primary: true }));
+    el("p", { class: "note", text: `${d.hasRead ? "The model has read things that others may have written, and those can try to trick it. Run this only if you asked for it. " : ""}Nobody checked it, and it cannot be undone here.` }), code].filter(Boolean),
+  more, run, button("Don't run it", () => answer(false), { primary: true }));
+  let isRead = false;
+  const look = () => {
+    const [end, shown] = [text.getBoundingClientRect().bottom, code.parentElement.getBoundingClientRect().bottom]; // in a low window the code itself may be cut off
+    isRead ||= text.clientHeight > 0 && text.scrollHeight - text.scrollTop - text.clientHeight < 8 && end <= shown + 8;
+    [run.disabled, more.hidden] = [!isRead, isRead];
+  };
+  text.tabIndex = 0;
+  for (const box of [text, code.parentElement]) box.addEventListener("scroll", look, { passive: true });
+  new ResizeObserver(look).observe(text); // a larger window may show all of it
+  look();
 }
 
 /** @returns whether the user must first agree that files leave this computer */
@@ -549,7 +564,7 @@ export function pickModel(anchor = $("model")) {
     const target = document.activeElement;
     if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
       const tabBtns = [...box.querySelectorAll(".mp-tab")];
-      const ti = tabBtns.indexOf(target);
+      const ti = tabBtns.indexOf(/** @type {any} */ (target));
       if (ti >= 0) {
         ev.preventDefault();
         const nextIdx = (ti + (ev.key === "ArrowRight" ? 1 : -1) + tabBtns.length) % tabBtns.length;
@@ -559,7 +574,7 @@ export function pickModel(anchor = $("model")) {
         return;
       }
       const cellBtns = [...box.querySelectorAll(".mp-cells button:not(:disabled)")];
-      const ci = cellBtns.indexOf(target);
+      const ci = cellBtns.indexOf(/** @type {any} */ (target));
       if (ci >= 0) {
         ev.preventDefault();
         const nextCell = cellBtns[(ci + (ev.key === "ArrowRight" ? 1 : -1) + cellBtns.length) % cellBtns.length];
@@ -571,7 +586,7 @@ export function pickModel(anchor = $("model")) {
       const rowBtns = [...box.querySelectorAll(".mp-row:not(:disabled)")];
       if (rowBtns.length === 0) return;
       ev.preventDefault();
-      const ri = rowBtns.indexOf(target);
+      const ri = rowBtns.indexOf(/** @type {any} */ (target));
       const next = ri === -1
         ? (ev.key === "ArrowDown" ? 0 : rowBtns.length - 1)
         : (ri + (ev.key === "ArrowDown" ? 1 : -1) + rowBtns.length) % rowBtns.length;
@@ -645,7 +660,7 @@ export function pickModel(anchor = $("model")) {
         : THINKING_SAY[hoverLevel ?? curLevel] ?? "";
       for (const btn of cellsWrap.children) {
         const idx = Number(btn.dataset.idx);
-        const ok = !btn.disabled;
+        const ok = !/** @type {HTMLButtonElement} */ (btn).disabled;
         btn.classList.toggle("lit", ok && curIdx >= 0 && idx <= curIdx);
         btn.classList.toggle("maybe", ok && hIdx >= 0 && idx > curIdx && idx <= hIdx);
       }
@@ -993,12 +1008,12 @@ export function wireComposer() {
     if (app.chat === null) remember("homeMode", now); // how the next new chat begins
     setMode(now);
   });
-  $("send").addEventListener("click", send);
-  $("stop").addEventListener("click", stop);
-  for (const [id, open] of [["add", add], ["project", pickProject], ["care", pickCare], ["model", pickModel]]) $(id).addEventListener("click", () => open());
-  $("file").addEventListener("change", (ev) => {
-    void attach([...ev.target.files]);
-    ev.target.value = "";
+  $("send").addEventListener("click", () => send());
+  $("stop").addEventListener("click", () => stop(true)); // at once: what was written stays
+  for (const [id, open] of /** @type {[string, () => void][]} */ ([["add", add], ["project", pickProject], ["care", pickCare], ["model", pickModel]])) $(id).addEventListener("click", () => open());
+  $("file").addEventListener("change", () => {
+    void attach([...$("file").files]);
+    $("file").value = "";
   });
   input().addEventListener("input", () => {
     remember(draftKey(), input().value);

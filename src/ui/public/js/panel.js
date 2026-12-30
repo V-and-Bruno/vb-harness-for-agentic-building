@@ -17,7 +17,8 @@ import { chatTasks } from "./taskmaster.js";
 const TABS = [["changes", "Changes"], ["files", "Files"], ["summary", "Summary"], ["design", "Design"], ["diagram", "Diagram"], ["tasks", "Tasks"]];
 const MIN_WIDTH = 360;
 let open = null; // {card, tab, file, changes, designOpts}
-let editor = null; // {path, version, saved, text(), saving: a promise while a save runs}
+/** @type {{path: string, version: any, saved: string, text: () => string, start: () => void, saving?: Promise<any> | null} | null} */
+let editor = null; // saving: a promise while a save runs
 let pendingCanvas = null;
 let pendingDiagram = null;
 const TOOLS = ["design", "diagram", "tasks"]; // the tabs that need no build
@@ -237,7 +238,7 @@ async function diagram(here) {
   return renderDiagram({ ...(here.designOpts ?? {}), chatId: here.designOpts?.chatId ?? null });
 }
 
-async function design(here, verdict, count) {
+async function design(here, _verdict, count) {
   const { card, designOpts } = here;
   const project = designOpts?.project || card?.project || undefined;
   const runId = designOpts?.runId || card?.runId || undefined;
@@ -316,7 +317,7 @@ async function showFile(here, path) {
   }
   if (open !== here || here.file !== path) return;
   side.replaceChildren(...shown);
-  editor?.start();
+  /** @type {any} */ (editor)?.start(); // set by edit() above, which the checker does not see
 }
 
 const bar = (here, path, ...more) => el("div", { class: "row" }, el("button", { type: "button", class: "icon-btn back", title: "All files", "aria-label": "All files", onclick: () => showFile(here, null) }, icon("back")), el("span", { class: "path grow", text: path, title: path }), more);
@@ -340,7 +341,7 @@ function edit(here, path, file) {
     save.disabled = !isEdited();
     follow();
   };
-  const mine = editor = { path, version: file.version, saved: area.value, text: () => area.value, start: sync }; // the text box has only \n line ends
+  const mine = editor = { path, version: file.version, saved: area.value, text: () => area.value, start: sync, saving: null }; // the text box has only \n line ends
   const save = button("Save", async () => {
     const text = area.value;
     state.textContent = "Saving…";

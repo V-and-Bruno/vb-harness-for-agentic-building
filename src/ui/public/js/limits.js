@@ -17,7 +17,7 @@ const nameOf = (minutes) => minutes % 1440 === 0 ? `${minutes / 1440} days` : `$
 const toneOf = (used) => used >= 90 ? "full" : used >= 70 ? "near" : "fine";
 
 /** A bar in the lean of the logo. value: 0 to 100, or null when unknown */
-export function slant(value, { tone = "fine", label, big = false } = {}) {
+export function slant(value, { tone = "fine", label = undefined, big = false } = {}) {
   const fill = el("i");
   fill.style.width = `${value === null ? 0 : value > 0 ? Math.max(4, value) : 0}%`; // not an attribute: the page's security policy refuses those
   return el("span", { class: `slant${big ? " big" : ""}`, "data-tone": value === null ? "unknown" : tone, role: "meter", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": value ?? false, "aria-valuetext": value === null ? "not reported" : `${value}%` }, fill);

@@ -95,7 +95,7 @@ export function pad({ label, placeholder, onchange }) {
 
   const lines = () => [...node.children];
   const get = () => (isBlank() ? "" : markdownOf(lines()));
-  const isBlank = () => node.children.length === 1 && node.textContent.trim() === "" && ["p", "check"].includes(node.firstChild.dataset?.kind);
+  const isBlank = () => node.children.length === 1 && node.textContent.trim() === "" && ["p", "check"].includes(/** @type {HTMLElement} */ (node.firstChild).dataset?.kind);
   const lineAt = (n) => (n === node ? null : lines().find((l) => l.contains(n)) ?? null);
 
   function range() {
@@ -116,8 +116,10 @@ export function pad({ label, placeholder, onchange }) {
     if (!target) return;
     const walk = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
     let left = offset;
+    /** @type {Text | null} */
     let last = null;
-    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    const nextText = () => /** @type {Text | null} */ (walk.nextNode());
+    for (let t = nextText(); t; t = nextText()) {
       last = t;
       if (left <= t.length) break;
       left -= t.length;
@@ -136,9 +138,9 @@ export function pad({ label, placeholder, onchange }) {
 
   // The browser may leave text or its own elements beside the lines, e.g. after everything was deleted.
   function tidy() {
-    if ([...node.childNodes].every((n) => n.classList?.contains("line")) && node.children.length > 0) return;
+    if (/** @type {HTMLElement[]} */ ([...node.childNodes]).every((n) => n.classList?.contains("line")) && node.children.length > 0) return;
     const spot = caret();
-    const kept = [...node.childNodes].filter((n) => n.nodeName !== "BR").map((n) => (n.classList?.contains("line") ? n : lineOf(marked(n))));
+    const kept = /** @type {HTMLElement[]} */ ([...node.childNodes]).filter((n) => n.nodeName !== "BR").map((n) => (n.classList?.contains("line") ? n : lineOf(marked(n))));
     node.replaceChildren(...(kept.length > 0 ? kept : [lineOf("")]));
     if (document.activeElement === node) place(spot);
   }
@@ -294,7 +296,7 @@ export function pad({ label, placeholder, onchange }) {
     const r = range();
     const line = r?.collapsed ? lineAt(r.startContainer) : null;
     if (!line || !["p", "bullet"].includes(line.dataset.kind)) return;
-    const [all, head, bullet, number, box] = TYPED.exec(line.textContent.replaceAll("\u00a0", " ")) ?? [];
+    const [all, head, bullet, , box] = TYPED.exec(line.textContent.replaceAll("\u00a0", " ")) ?? [];
     if (all === undefined || (line.dataset.kind === "bullet" && !box)) return;
     const { offset } = caret();
     fillLine(line, textOf(line).slice(all.length));
@@ -309,7 +311,8 @@ export function pad({ label, placeholder, onchange }) {
   };
   const act = { bold: () => format("bold"), italic: () => format("italic"), heading: () => kindTo("h2"), check: () => kindTo("check"), bullet: () => kindTo("bullet"), number: () => kindTo("number"), undo: () => travel(-1), redo: () => travel(1) };
 
-  node.addEventListener("input", (ev) => {
+  node.addEventListener("input", (event) => {
+    const ev = /** @type {InputEvent} */ (event);
     if (ev.isComposing) return;
     tidy();
     if (ev.inputType === "insertText") typedMark();

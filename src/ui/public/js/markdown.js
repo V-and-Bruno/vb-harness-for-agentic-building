@@ -97,7 +97,7 @@ export function markdown(text) {
       root.append(codeBlock(label, code.join("\n"), syntax, isDesign));
     } else if (heading) {
       flush();
-      root.append(el(`h${Math.min(heading[1].length + 1, 4)}`, {}, inline(heading[2])));
+      root.append(el(/** @type {"h2"} */ (`h${Math.min(heading[1].length + 1, 4)}`), {}, inline(heading[2])));
       i += 1;
     } else if (/^\s*\|/.test(line) && TABLE_RULE.test(lines[i + 1] ?? "")) {
       flush();

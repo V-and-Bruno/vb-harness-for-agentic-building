@@ -408,7 +408,7 @@ export function renderDiagram(opts = {}) {
   // Drag to pan
   let drag = null;
   stage.addEventListener("pointerdown", (ev) => {
-    if (ev.button !== 0 || ev.target.closest("button, textarea, input")) return;
+    if (ev.button !== 0 || /** @type {Element} */ (ev.target).closest("button, textarea, input")) return;
     drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, px: state.panX, py: state.panY };
     stage.setPointerCapture(ev.pointerId);
     stage.classList.add("panning");

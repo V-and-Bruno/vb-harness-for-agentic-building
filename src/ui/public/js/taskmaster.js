@@ -79,7 +79,7 @@ export async function loadTaskmaster() {
 function drawBadge() {
   const [asks, news] = [data.waiting.length, unread()];
   $("taskmaster-waiting").hidden = asks + news === 0;
-  $("taskmaster-waiting").textContent = asks + news;
+  $("taskmaster-waiting").textContent = String(asks + news);
   $("open-taskmaster").title = [asks > 0 && `${asks} ${asks === 1 ? "request waits" : "requests wait"} for your OK`, news > 0 && `${news} new ${news === 1 ? "reminder" : "reminders"}`].filter(Boolean).join(", ");
 }
 onReminders(() => {
