@@ -1563,3 +1563,14 @@ whole computer, and only the model itself stood in between.
 
 **A light install.** `git clone --depth 1` loads 33 MB instead of 251: the rest is old versions of videos and pictures. Update works with it (`git pull --ff-only`, tried). The
 history itself is not rewritten, as that would break Update for everybody who has a copy.
+
+## The app in areas (1.8.6)
+
+`src/ui/app.ts` held every route and all that they do: 1,407 lines and some 70 imports. It now makes the parts and hands them out; what an area does is in `src/ui/routes/`.
+
+- **Each area is a class that gets what it needs in its constructor**, named in its own `…Needs` type. That is all the dependency injection there is: no container, as one
+  would hide who uses what.
+- **`Core` is what most areas share**: the folders, the chats, the builds and the loaded config. A part that only one or two need is handed to those.
+- **What the guardrail tests watch stayed in `app.ts`**: Keep, Update, installing an assistant, Agent's changes, trust and Taskmaster. Progress gets the text of the
+  Taskmaster page and not the page itself.
+- Nothing a user sees changed.
