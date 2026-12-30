@@ -130,6 +130,26 @@ export class Session {
     }
   }
 
+  /**
+   * Ask the model once without tools (used for read-only investigation summaries after stopping without finish).
+   * Never executes tools and never runs on unfinished edit sessions.
+   */
+  async summarize(prompt: string): Promise<string> {
+    const { client, role, label } = this.#o;
+    if (this.#native === null) {
+      this.#native = (await client.capabilities(role)).toolCalls === "native";
+      this.#system = this.#native ? this.#o.system : `${this.#o.system}\n\n${EMULATED}${this.#listing()}`;
+    }
+    const room = await this.#room();
+    this.#trim(room);
+    const user = this.#compact(prompt, room);
+    this.#turns += 1;
+    const messages = { system: this.#system, user, history: this.#history };
+    const reply = await client.complete(role, messages, { label: `${label}.summary` });
+    this.#o.onStep?.({ kind: "turn", reply });
+    return reply.text.trim();
+  }
+
   // Run the calls of one reply. finish is ignored when an earlier write or check of the same reply failed.
   async #runCalls(calls: readonly Requested[], budget: number): Promise<{ results: { name: string; id: string; out: string }[]; finished: string | null }> {
     const { toolbox, onStep } = this.#o;
