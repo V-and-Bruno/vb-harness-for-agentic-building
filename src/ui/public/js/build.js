@@ -2,7 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { REMOTE, app, get, go, loadState, post } from "./api.js";
-import { alive, announce, button, choices, comeForward, el, icon, redraw } from "./dom.js";
+import { alive, announce, button, choices, comeForward, el, icon, problem, redraw } from "./dom.js";
 import { careIcon } from "./icons.js";
 import { still } from "./collection.js";
 import { lookAtProject, loadDraft } from "./composer.js";
@@ -76,7 +76,7 @@ export const isOver = (card) => OVER.includes(card.run.status);
 /** Say that a build ended or needs an answer: to screen readers, and in the desktop app as a notification when the user is elsewhere. */
 function tell(card, status) {
   const empty = status === "done" && (card.run.tasks?.length ?? 0) === 0;
-  const text = status === "waiting" ? "The build has a question for you." : empty ? "Nothing was built." : status === "done" ? "The build is finished." : status === "stopped" ? "The build was stopped." : "The build did not work out.";
+  const text = status === "waiting" ? "The build has a question for you." : empty ? "Nothing was built." : status === "done" ? wrongIn(card.run).length > 0 ? "The build is finished, but something is still wrong." : "The build is finished." : status === "stopped" ? "The build was stopped." : "The build did not work out.";
   announce(text);
   if (document.hasFocus() || !document.documentElement.classList.contains("desktop")) return;
   new Notification(text, { body: card.request?.slice(0, 120) ?? "" }).addEventListener("click", comeForward);
@@ -115,7 +115,8 @@ function follow(card) {
     if (card.fresh) setTimeout(() => land(card), litMs(card) + 2500);
     if (before !== undefined && (OVER.includes(run.status) || run.status === "waiting")) tell(card, run.status);
   });
-  on("failed", ({ error }) => { card.run = { ...card.run, status: "failed", error }; });
+  // A repair that could not begin leaves a finished build as it was.
+  on("failed", ({ error }) => { card.run = card.run.status === "done" ? { ...card.run, noRepair: error } : { ...card.run, status: "failed", error }; });
   on("end", stop);
   source.addEventListener("error", () => {
     if (source.readyState !== EventSource.CLOSED) return; // it tries again by itself
@@ -196,12 +197,12 @@ function draw(card) {
   const [first, last] = [card.events[0], card.events.at(-1)].map((e) => Date.parse(e?.at ?? ""));
   const took = time((over ? last : Date.now()) - first || 0);
   const empty = status === "done" && all.length === 0;
-  const title = waiting ? "I need an answer first" : skipped ? (after.some((m) => m.role === "build") ? "Continued below" : "Question skipped") : empty ? "Nothing was built" : status === "done" ? (done === all.length ? "Finished" : `Finished, but ${count(all.length - done, "piece")} left out`) : status === "stopped" ? "Stopped" :
+  const title = waiting ? "I need an answer first" : skipped ? (after.some((m) => m.role === "build") ? "Continued below" : "Question skipped") : empty ? "Nothing was built" : status === "done" ? (wrongIn(run).length > 0 ? "Finished, but not right yet" : done === all.length ? "Finished" : `Finished, but ${count(all.length - done, "piece")} left out`) : status === "stopped" ? "Stopped" :
     status === "plan_rejected" ? "No usable plan came out" : over ? "This did not work" : run.stopping ? (all.length > 0 ? "Stopping after this piece…" : "Stopping after this step…") : stageWords(facts.stage);
-  card.node.dataset.state = waiting ? "waiting" : skipped || empty ? "stopped" : status === "done" ? "done" : status === "stopped" ? "stopped" : over ? "failed" : "running";
+  card.node.dataset.state = waiting ? "waiting" : skipped || empty || (status === "done" && wrongIn(run).length > 0) ? "stopped" : status === "done" ? "done" : status === "stopped" ? "stopped" : over ? "failed" : "running";
 
   redraw(parts.head, [title, skipped ? "" : took, done, all.length, running, run.stopping, empty], () => [
-    running ? el("span", { class: "spin" }) : icon(waiting ? "question" : skipped || empty ? "circle" : status === "done" ? "done" : status === "stopped" ? "circle" : "failed"), el("h3", {}, running ? alive(title) : title), el("span", { class: "grow" }),
+    running ? el("span", { class: "spin" }) : icon(waiting ? "question" : skipped || empty || (status === "done" && wrongIn(run).length > 0) ? "circle" : status === "done" ? "done" : status === "stopped" ? "circle" : "failed"), el("h3", {}, running ? alive(title) : title), el("span", { class: "grow" }),
     el("span", { class: "faint", text: [all.length > 0 && running ? `${done} of ${all.length}` : "", first && !skipped ? took : ""].filter(Boolean).join(" · ") }), running && !run.stopping && stopButton(card)]);
 
   parts.progress.hidden = !running || all.length === 0;
@@ -244,9 +245,9 @@ function draw(card) {
   if (over) void loadResult(card);
   const changed = over ? card.result?.files ?? [] : [];
   redraw(parts.results, changed.map((f) => [f.path, f.added, f.removed]), () => results(card, changed));
-  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.online?.address, run.stopping, card.lost, running, all.length, card.events.length > 0], () => next(card, { running, done, all }));
+  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.defects, run.noRepair, card === latest(), run.online?.address, run.stopping, card.lost, running, all.length, card.events.length > 0], () => next(card, { running, done, all }));
   redraw(parts.more.lastChild, [card.seq, over, run.error], () => details(card, facts));
-  const passed = status === "done" && all.length > 0 && done === all.length;
+  const passed = status === "done" && all.length > 0 && done === all.length && wrongIn(run).length === 0;
   card.whole = passed;
   card.node.classList.toggle("landing", passed && card.fresh === true);
   redraw(parts.page, [passed && run.page === true && !REMOTE], () => passed && run.page && !REMOTE && el("button", { type: "button", class: "reveal", title: "Preview the page", onclick: () => preview({ run: card.runId }) }, still(card.runId)));
@@ -325,6 +326,10 @@ const PLAIN = [
   [/context|overflow|allowance/i, "This was too much for the model at once. Try a smaller request, or give the model a larger context."],
 ];
 
+const MOST_WRONG = 3;
+/** What a test proved to be wrong with a finished build. */
+const wrongIn = (run) => run.defects ?? [];
+
 const stopButton = (card) => button("Stop", async () => {
   await post(`/api/runs/${card.runId}/stop`);
   card.run = { ...card.run, stopping: true };
@@ -382,6 +387,19 @@ function next(card, { running, done, all }) {
   if (run.status === "done" && all.length === 0) {
     return [el("p", { text: "The plan had no pieces to build, so nothing changed. Try describing what you want changed." }),
       row(card.demo ? null : button("Try again", () => again(card), { primary: true }), planWith(), report)];
+  }
+  const wrong = wrongIn(run);
+  if (run.status === "done" && wrong.length > 0) {
+    const tried = wrong.every((d) => d.tried);
+    const fix = !REMOTE && card === latest() && button(tried ? "Try to fix it again" : "Fix it", async () => {
+      await post(`${path}/repair`);
+      card.run = { ...card.run, status: "running", defects: [] };
+      follow(card);
+      draw(card);
+    }, { icon: "play", primary: !tried });
+    return [el("p", { text: tried ? "It could not fix this by itself. Everything else is as it was:" : `A test shows that ${wrong.length === 1 ? "one thing is" : `${wrong.length} things are`} still wrong:` }),
+      el("ul", { class: "wrong" }, wrong.slice(0, MOST_WRONG).map((d) => el("li", { text: d.problem, title: d.file })), wrong.length > MOST_WRONG && el("li", { text: `and ${wrong.length - MOST_WRONG} more` })),
+      run.noRepair && problem(run.noRepair), row(fix, show && button("Preview", () => preview({ run: card.runId }), { icon: "play" }), keepIt, see, report)];
   }
   if (run.status === "done") return [el("p", { text: isKept ? "It is in your project now." : show ? "Try it. Keep it if you like it, or say below what to change." : "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(show, keepIt, see, putOnline, book, report)];
   if (run.status === "stopped") return [el("p", { text: "What was finished is saved. You can continue any time." }), row(resume(), see, show)];

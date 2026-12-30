@@ -9,6 +9,8 @@ import { intake } from "../../src/intake.ts";
 import type { Json } from "../../src/parse.ts";
 import { parsePlan } from "../../src/plan/plan.ts";
 import { RepoMap } from "../../src/repo/map.ts";
+import type { RunResult } from "../../src/pipeline.ts";
+import { factsOf } from "../../src/progress.ts";
 import { renderReport } from "../../src/report/render.ts";
 import { loadRun } from "../../src/report/sources.ts";
 import { type ReviewRecord, Reviewer } from "../../src/review/reviewer.ts";
@@ -17,7 +19,7 @@ import { reasonText } from "../../src/state/reasons.ts";
 import { type ChatBody, type FakeLlm, type Reply, textOf } from "../support/fake-llm.ts";
 import { parallelTest as test, writeFiles } from "../support/helpers.ts";
 import { DONE, REVIEW_SETUP, claim, concede, confirmTest, discovery, json, verdict } from "../support/review-fixture.ts";
-import { PRICE, type Ran, type Script, TAX, lastOf, replace, runClient, stepOf, storeOf, systemOf, task, toolReply, withFixture, withRun } from "../support/run-fixture.ts";
+import { PRICE, type Ran, type Script, TAX, lastOf, pipelineFor, planReply, replace, runClient, stepOf, storeOf, systemOf, task, toolReply, withFixture, withRun } from "../support/run-fixture.ts";
 
 const T1 = task("T1", "Double the price", [PRICE]);
 const DOUBLE = replace(PRICE, "  return n;", "  return n * 2;");
@@ -45,6 +47,51 @@ test("a claim that a failing test confirms becomes a fix task with that test", (
   assert.deepEqual(plan.tasks.map((t) => t["id"]), ["T1", "T1R1"], "a resumed run knows the fix task");
   assert.deepEqual(plan.tasks[1]?.["acceptance"], [{ kind: "test", path: CONFIRM, write: true, describe: "fails while the defect is present" }, { kind: "gate", gate: "typecheck" }]);
   assert.ok(fs.existsSync(r.store.finalReviewPath));
+}));
+
+// The review of the whole build comes last: what it proves is said at the end, and repaired when the user asks.
+const LAST = "tests/harness-confirm-final-C1.test.txt";
+const NOT_ROUNDED = "Prices are not rounded to cents, so fractional amounts reach the page.";
+const foundLast = (repair: Reply | Reply[]): Script => ({ ...reviewed(confirmTest(LAST, "expect_includes src/lib/price.ts Math.round\n")), plan: planReply([T1]), "T1R1 implement": repair, "T1R1 fix": repair, "T1R1 retry": repair, "T1R2 implement": ROUND,
+  review: [discovery([]), discovery([]), discovery([claim(PRICE, 2, NOT_ROUNDED, "return n * 2;")]), discovery([])] }); // each review asks twice
+const built = (script: Script, body: (p: { pipeline: ReturnType<typeof pipelineFor>; run: RunResult; store: ReturnType<typeof storeOf>; tree: string }) => Promise<void>) => () => withFixture({ ...REVIEW_SETUP, script }, async (f) => {
+  const pipeline = pipelineFor(f);
+  const run = await pipeline.start({ repo: f.repo, request: "Make the price double." });
+  const store = storeOf(f, run.runId);
+  await body({ pipeline, run, store, tree: String(store.readRun()["worktree"]) });
+});
+
+test("a build whose last review proves a mistake says so, and repairs it when asked", built(foundLast(ROUND), async ({ pipeline, run, store, tree }) => {
+  assert.deepEqual([run.status, run.exitCode, run.outcome?.defects], ["done", 0, [{ file: PRICE, line: 2, problem: NOT_ROUNDED, tried: false }]]);
+  assert.deepEqual(store.readRun()["defects"], run.outcome?.defects, "the app reads it there");
+  assert.match(renderReport(loadRun(store)), /Still wrong, and a test shows it: Prices are not rounded/);
+  assert.equal(factsOf(store).complete, false, "no reward for a build that is not right");
+  const fixed = await pipeline.repair(run.runId);
+  assert.deepEqual([fixed.status, fixed.outcome?.tasks.map((t) => [t.id, t.status]), fixed.outcome?.defects], ["done", [["T1", "done"], ["T1R1", "done"]], []]);
+  assert.match(fs.readFileSync(join(tree, PRICE), "utf8"), /Math\.round/);
+  assert.ok(fs.existsSync(join(tree, LAST)), "its test stays");
+  assert.equal(factsOf(store).complete, true);
+  await assert.rejects(pipeline.repair(run.runId), /no proven mistakes/);
+}));
+
+test("a repair that does not work is undone, and the build stays finished", built(foundLast(replace(PRICE, "  return n * 2;", "  return n * 2; // rounded")), async ({ pipeline, run, store, tree }) => {
+  const before = fs.readFileSync(join(tree, PRICE), "utf8");
+  const after = await pipeline.repair(run.runId);
+  assert.deepEqual([after.status, after.exitCode, after.outcome?.tasks.map((t) => t.id)], ["done", 0, ["T1"]]);
+  assert.deepEqual(after.outcome?.defects.map((d) => [d.problem, d.tried]), [[NOT_ROUNDED, true]]);
+  assert.equal(fs.readFileSync(join(tree, PRICE), "utf8"), before);
+  assert.equal(fs.existsSync(join(tree, LAST)), false);
+  const again = await pipeline.repair(run.runId);
+  assert.deepEqual([again.outcome?.tasks.map((t) => t.id), again.outcome?.defects], [["T1", "T1R2"], []], "a second try gets a number of its own");
+  assert.equal(store.readRun()["status"], "done");
+}));
+
+test("a mistake in a fix makes no further fix, and is not forgotten", () => withRun([T1], { ...REVIEW_SETUP, script: { ...reviewed(json({})),
+  confirm: [confirmTest(CONFIRM, "expect_includes src/lib/price.ts Math.round\n"), confirmTest(CONFIRM.replace("T1", "T1R1"), "expect_includes src/lib/price.ts isNaN\n")],
+  review: [discovery([claim(PRICE, 2, NOT_ROUNDED, "return n * 2;")]), discovery([]), discovery([claim(PRICE, 2, "An empty price becomes NaN.", "return Math.round(n * 2 * 100) / 100;")]), discovery([])],
+  verify: [DONE, json({ verdicts: [verdict(1, "return n * 2;")] }), DONE, json({ verdicts: [verdict(1, "return Math.round(n * 2 * 100) / 100;")] })],
+  challenge: [DONE, concede("price(0.333) returns 0.666, not 0.67."), DONE, concede("price(NaN) returns NaN.")] } }, (r) => {
+  assert.deepEqual([outcomes(r), r.outcome.defects.map((d) => d.problem)], [[["T1", "done"], ["T1R1", "done"]], ["An empty price becomes NaN."]]);
 }));
 
 test("a test that cannot be written leaves a question and no task", () => withRun([T1], { ...REVIEW_SETUP, script: reviewed(json({ edits: [], tests: [], notes: "no runner for this" })) }, (r) => {

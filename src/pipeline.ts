@@ -21,6 +21,7 @@ import type { Json } from "./parse.ts";
 import { type Issue, checkPlan, testGates, unavailableGates } from "./plan/checks.ts";
 import { type Plan, parsePlan, planJson } from "./plan/plan.ts";
 import { Planner } from "./plan/planner.ts";
+import { planRepairs, readDefects, writeDefects } from "./review/defects.ts";
 import { renderPrompt } from "./prompts.ts";
 import { RepoMap } from "./repo/map.ts";
 import { RUN_ID } from "./repo/worktree.ts";
@@ -183,6 +184,26 @@ export class Pipeline {
       if (status !== "planned" && status !== "plan_rejected") return this.#execute(session, plan, true);
       store.updateRun({ planOnly: false });
       return this.#planned(session, plan, this.#checkGiven(setup, plan, store.readRequest(), await this.#editBudget(client, session.config)));
+    });
+  }
+
+  /**
+   * Go on with a finished run to fix the mistakes its review proved. Each becomes one more task with its failing test; one
+   * that does not work is undone, and the run stays finished.
+   * @throws ConfigError as resume, and when there is nothing to repair
+   */
+  repair(runId: string, o: ContinueOptions = {}): Promise<RunResult> {
+    const store = this.#storeFor(runId);
+    return this.#locked(store, async () => {
+      const run = store.readRun();
+      const defects = readDefects(store);
+      if (run["status"] !== "done" || defects.length === 0) throw new ConfigError(`run ${runId} has no proven mistakes to repair`);
+      const session = this.#pickUp(store, run, o);
+      const plan = planRepairs(store, parsePlan(readJson(store.planPath), session.setup.worktree.root), defects);
+      writeJson(store.planPath, planJson(plan));
+      writeDefects(store, []); // each is with its task now
+      store.updateRun({ defects: [], status: "running" });
+      return this.#execute(session, plan, true);
     });
   }
 
