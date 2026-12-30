@@ -6,6 +6,7 @@ import { alive, announce, button, choices, comeForward, el, icon, problem, redra
 import { careIcon } from "./icons.js";
 import { still } from "./collection.js";
 import { lookAtProject, loadDraft } from "./composer.js";
+import { actionOf, mascot } from "./mascot.js";
 import { earned, isOn, loadProgress, nextKey, nextStep, POINTS, recordNow, sentence } from "./progress.js";
 import { applyFix, preview } from "./projects.js";
 import { publishSite } from "./publish.js";
@@ -41,7 +42,9 @@ export function buildCard(runId, project, request) {
     const part = (cls) => el("div", { class: cls });
     card = { runId, project, request, run: {}, events: [], seq: 0, source: null, lost: false, demo: project === DEMO, rows: {},
       parts: { head: part("head row"), progress: el("div", { class: "progress" }, el("i")), tasks: part("tasks"), helpers: part("helpers"), page: part("page"), ask: part("ask"), results: part("results"), next: part("next"), reuse: part("reused"), earned: part("earned"), then: part("then"), stamp: part("stamped"), more: el("details", { class: "more" }, el("summary", {}, icon("right"), "Details"), part("inside")) } };
-    card.node = el("section", { class: "build", "aria-label": "Build" }, Object.values(card.parts));
+    card.mascot = mascot("think");
+    const { head, ...below } = card.parts;
+    card.node = el("section", { class: "build", "aria-label": "Build" }, el("div", { class: "top" }, card.mascot.node, head), Object.values(below));
     card.node.addEventListener("pointerdown", () => land(card)); // a click ends the show
     cards.set(runId, card);
     follow(card);
@@ -133,6 +136,7 @@ function land(card) {
   if (!card.fresh) return;
   card.fresh = false;
   card.node.classList.remove("landing");
+  card.mascot.node.hidden = true;
 }
 
 /** Show the finish from its first piece, unless the user is reading something further up. */
@@ -204,6 +208,10 @@ function draw(card) {
   redraw(parts.head, [title, skipped ? "" : took, done, all.length, running, run.stopping, empty], () => [
     running ? el("span", { class: "spin" }) : icon(waiting ? "question" : skipped || empty || (status === "done" && wrongIn(run).length > 0) ? "circle" : status === "done" ? "done" : status === "stopped" ? "circle" : "failed"), el("h3", {}, running ? alive(title) : title), el("span", { class: "grow" }),
     el("span", { class: "faint", text: [all.length > 0 && running ? `${done} of ${all.length}` : "", first && !skipped ? took : ""].filter(Boolean).join(" · ") }), running && !run.stopping && stopButton(card)]);
+
+  const lastEvent = card.events.at(-1);
+  card.mascot.node.hidden = !(running || waiting || card.fresh);
+  card.mascot.act(waiting || (running && run.agentQuestion) ? "ask" : running ? actionOf(facts.stage, TOOL.test(lastEvent?.subject ?? "") ? lastEvent.subject : "") : "finish");
 
   parts.progress.hidden = !running || all.length === 0;
   parts.progress.firstChild.style.width = `${all.length === 0 ? 0 : Math.max(3, (100 * done) / all.length)}%`;

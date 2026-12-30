@@ -303,7 +303,7 @@ function drawDone(book, isFresh = false) {
       body.prepend(problem(e.message));
     }
   };
-  const looks = el("div", { class: "looks", role: "radiogroup", "aria-label": "Look" }, state.looks.map((l) => dress(el("button", { type: "button", role: "radio", class: "look", "aria-checked": String(l.id === book.look), title: `${l.name}: ${l.about}`, "aria-label": l.name, onclick: () => restyle({ look: l.id }) }), l.colours, l.id)));
+  const looks = el("div", { class: "paints", role: "radiogroup", "aria-label": "Look" }, state.looks.map((l) => dress(el("button", { type: "button", role: "radio", class: "paint", "aria-checked": String(l.id === book.look), title: `${l.name}: ${l.about}`, "aria-label": l.name, onclick: () => restyle({ look: l.id }) }), l.colours, l.id)));
   const more = button("", () => menu(more, [
     { label: isRead ? "Make the website" : "Open in the browser", icon: isRead ? "globe" : "external", detail: isRead ? "With search, ready for any host" : null, action: async () => (isRead ? makeSite(book).then(() => drawDone(book, true)).catch((e) => body.prepend(problem(e.message))) : window.open((await post(`/api/docs/${book.id}/open`)).url, "_blank", "noopener")) },
     !isRead && { label: "Open the website's folder", icon: "folder", detail: "Put it on any host", action: () => post(`/api/docs/${book.id}/folder`) }, { line: true },

@@ -2,6 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import { get, post } from "./api.js";
+import { setting, toggle } from "./connections.js";
 import { $, choices, el, icon } from "./dom.js";
 
 // Settings, Look: light or dark, and the colours. A change shows at once through the CSSOM, and is then saved; the server
@@ -61,6 +62,7 @@ const preview = (colors) => {
 async function save(look) {
   const saved = await post("/api/appearance", look);
   root.dataset.mode = saved.mode;
+  root.dataset.mascot = saved.mascot ? "on" : "off";
   await new Promise((done) => {
     const next = el("link", { rel: "stylesheet", href: `/theme.css?${Date.now()}`, id: "theme", onload: done, onerror: done });
     $("theme").replaceWith(next);
@@ -102,5 +104,10 @@ export async function appearanceTab(again) {
       preview(now);
       rate();
     }, onchange: () => set(now) }), name)), readable),
+    el("h3", { text: "Mascot" }),
+    setting("Show the mascot", "The small builder that does what the model is doing. Without it you see a plain spinner.", toggle("Show the mascot", look.mascot, async (mascot) => {
+      await save({ ...look, mascot });
+      await again();
+    })),
   ];
 }
