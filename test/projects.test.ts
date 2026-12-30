@@ -82,8 +82,9 @@ test("downloads name the exact command, and take https addresses only", () => wi
   for (const part of ["npm create astro@latest my-site -- --template minimal --install --no-git --yes", "npm install --save-dev --ignore-scripts @astrojs/check typescript"]) assert.ok(astro.command.includes(part), part);
   for (const [template, words] of [["nextjs", "create-next-app"], ["vite", "create vite"], ["blank", "no downloads"],
     ["scoot", "npm create vb-scoot@latest my-scoot -- --mode static   (in projects/), which also downloads VB Scoot"], ["scoot-web", "npm create vb-scoot@latest my-scoot-web -- --mode web "]] as const) assert.ok(projects.createPlan(`my-${template}`, template).command.includes(words), template);
-  assert.throws(() => projects.createPlan("my.site", "scoot"), /letters, digits, _ and - only/, "said before anything is downloaded");
-  assert.throws(() => projects.createPlan("bad name"), { name: "ParseError" });
+  const targets = [["my.site", "scoot", "my-site"], ["Bäckerei Müller & Söhne 2026!", "scoot", "Backerei-Muller-Sohne-2026"], ["Joe's café", "blank", "Joes-cafe"], ["Big Shop", "nextjs", "big-shop"], ["v1.2", "blank", "v1.2"], ["a".repeat(90), "scoot", "a".repeat(60)]] as const;
+  for (const [said, template, folder] of targets) assert.equal(projects.createPlan(said, template).target, `projects/${folder}`);
+  for (const no of ["", "  ", "!!", "../x", "a/b", "C:\\x", ".git", "con", "مخبز"]) assert.throws(() => projects.createPlan(no), { name: "ParseError" }, no);
   assert.throws(() => projects.createPlan("my-x", "unknown"), { name: "ParseError" });
 }));
 

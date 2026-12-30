@@ -329,10 +329,13 @@ function noteBox(card, question) {
 /** @type {[RegExp, string][]} */
 const PLAIN = [
   [/^planning failed/, "The model could not turn this into a plan. Try a smaller or clearer request, or a stronger model."],
+  [/ECONNRESET|socket hang up|terminated/i, "The model stopped in the middle of its answer. Its program may have closed."],
   [/refused|unreachable|cannot (?:connect|reach)|ECONN|timed out/i, "The model did not answer. Is its program still running?"],
   [/requireGreenBaseline/, "Your project's own checks already fail, so the result could not be judged."],
   [/context|overflow|allowance/i, "This was too much for the model at once. Try a smaller request, or give the model a larger context."],
 ];
+
+export const inPlainWords = (error) => PLAIN.find(([about]) => about.test(error))?.[1] ?? null;
 
 const MOST_WRONG = 3;
 /** What a test proved to be wrong with a finished build. */
@@ -421,7 +424,7 @@ function next(card, { running, done, all }) {
     await loadState();
     await again(card);
   });
-  const plain = PLAIN.find(([re]) => re.test(why))?.[1];
+  const plain = inPlainWords(why);
   return [el("p", { text: plain ?? why }), row(fixes, all.length > 0 ? resume() : card.demo ? null : button("Try again", () => again(card), { primary: fixes.length === 0 }),
     all.length === 0 && /planning failed/i.test(why) && planWith(),
     !REMOTE && all.length === 0 && /requireGreenBaseline/.test(run.error ?? "") && with_("balanced", "Build anyway"),

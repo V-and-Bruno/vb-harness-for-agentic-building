@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
-import { $, button, el } from "./dom.js";
+import { $, button, el, sentence } from "./dom.js";
 
 const TOKEN = /** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name="harness-token"]'))?.content ?? "";
 /** A phone in LAN mode: models, projects, code and settings stay on the computer. */
@@ -10,7 +10,7 @@ export const REMOTE = !["127.0.0.1", "localhost", "[::1]"].includes(location.hos
 export class ApiError extends Error {
   /** @param {string} message @param {number} status @param {any} [data] */
   constructor(message, status, data) {
-    super(message);
+    super(sentence(message));
     this.status = status;
     this.data = data;
   }

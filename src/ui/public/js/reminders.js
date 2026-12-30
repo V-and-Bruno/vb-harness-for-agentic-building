@@ -191,7 +191,7 @@ export function editReminder(r = null) {
       box.close();
       await loadReminders();
     } catch (e) {
-      wrong.replaceChildren(problem(`${e.message[0].toUpperCase()}${e.message.slice(1)}.`));
+      wrong.replaceChildren(problem(e.message));
     }
   }, { primary: true });
   const drawModel = () => {

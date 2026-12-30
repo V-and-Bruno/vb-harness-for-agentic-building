@@ -48,7 +48,9 @@ export class ModelRoutes {
     ["POST", /^\/api\/settings$/, (r) => this.#saveSettings(bodyOf(r))],
     ["GET", /^\/api\/config$/, () => jsonReply({ text: isFile(this.#p.file) ? fs.readFileSync(this.#p.file, "utf8") : "" })],
     ["POST", /^\/api\/config$/, (r) => {
-      replaceConfig(this.#p.file, String(bodyOf(r)["text"] ?? ""), this.#p.env);
+      const { text } = bodyOf(r);
+      if (typeof text !== "string") throw new ParseError("the config comes as text");
+      replaceConfig(this.#p.file, text, this.#p.env);
       this.#p.load();
       return jsonReply(this.#settings());
     }],

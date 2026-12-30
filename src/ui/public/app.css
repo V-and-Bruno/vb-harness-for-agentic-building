@@ -208,6 +208,13 @@ body:not(.with-panel) .top { padding-right: max(10px, calc(var(--win-right) + 6p
 .prose ul, .prose ol, .stack ol, .item ol { margin: 0; padding-left: 21px; }
 .prose li + li { margin-top: 4px; }
 .prose li::marker { color: var(--faint); }
+.prose li > :is(ul, ol, p, .code, .wide, blockquote) { margin-top: 6px; }
+.prose .ticked { list-style: none; }
+.prose .ticked > input { width: 14px; height: 14px; margin: 0 8px 0 -21px; vertical-align: -2px; accent-color: var(--at-work); }
+.prose blockquote { display: grid; gap: 10px; margin: 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--edge); color: var(--dim); }
+.prose hr { width: 100%; height: 1px; margin: 4px 0; border: 0; background: var(--line); }
+.prose :is(th, td) { overflow-wrap: break-word; }
+.prose .right { text-align: right; }
 .prose :not(pre) > code { padding: 1.5px 5px; border-radius: 4px; background: var(--hover); }
 .prose a { color: var(--at-work); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--at-work) 45%, transparent); overflow-wrap: anywhere; }
 .prose a:hover { text-decoration-color: currentColor; }
@@ -261,6 +268,8 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 .pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 7px; border: 0; border-radius: 6px; background: none; color: var(--faint); font-size: 12.5px; font-weight: 500; line-height: 1; }
 .pick .icon:last-child:not(:first-child) { width: 12px; height: 12px; margin-left: -2px; opacity: 0.7; }
 .pick .path { max-width: 190px; }
+.bar > .pick { overflow: hidden; }
+#care { flex-shrink: 0; }
 .pick .lv-sep { flex: none; opacity: 0.5; margin: 0 -2px; }
 .pick .lv { flex: none; color: var(--text); font-weight: 600; }
 .pick:hover, .pick[aria-expanded="true"] { background: var(--hover); color: var(--text); }
@@ -303,21 +312,28 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 #note .leaving { opacity: 0; transition: opacity 0.5s ease; }
 #note .btn { min-height: 26px; margin-left: 8px; font-size: 12.5px; }
 
-@container composer (max-width: 500px) {
+@media (max-width: 380px) {
+  #open-design { display: none; } /* it is a tab of the panel too */
+}
+@container composer (max-width: 620px) {
   #care .path, #care .icon:last-child, #model .icon:first-child { display: none; }
-  .pick .path { max-width: 130px; }
-  #project { flex-shrink: 0; }
+}
+@container composer (max-width: 500px) {
+  #model .lv, #model .lv-sep { display: none; }
+  .pick .path { max-width: 110px; }
+  #project { flex-shrink: 8; min-width: 26px; } /* the project's name gives way first, down to its icon */
   .bar { gap: 2px; }
   .bar .switch { margin-inline: 5px 4px; }
   .switch button { padding: 0 10px; }
   .send { margin: 0 6px 0 5px; }
   .pick { padding: 0 5px; }
 }
-@container composer (max-width: 420px) {
-  #care, #model .icon, #model .lv, #model .lv-sep, #project .icon:first-child { display: none; } /* how careful is also in Settings */
-  #project { flex-shrink: 1; }
+@container composer (max-width: 460px) {
+  #care { display: none; } /* it is also in Settings */
+  .bar { flex-wrap: wrap; row-gap: 4px; } /* on a phone the names go below when they do not fit */
   .pick .path { max-width: 88px; }
-  .bar { gap: 1px; }
+  .switch button { padding: 0 8px; }
+  .send { margin-left: auto; }
 }
 
 /* A build in the chat */
@@ -337,7 +353,7 @@ th { font-weight: 550; color: var(--faint); font-size: 12.5px; }
 .progress { height: 5px; border: 0 !important; background: var(--line); overflow: hidden; }
 .progress > i { display: block; height: 100%; margin-left: -4px; border-right: 2px solid var(--bg); background: var(--blend); transform: var(--lean); transition: width 0.5s; }
 .tasks { display: grid; gap: 1px; padding: 8px 14px 9px; }
-.task { display: flex; align-items: center; gap: 9px; min-height: 27px; color: var(--dim); }
+.task { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 34px; padding: 0 10px; color: var(--dim); }
 .task .icon { color: var(--edge); }
 .task > .words { min-width: 0; }
 .task[data-state="now"] { color: var(--text); }
@@ -540,16 +556,16 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .pad.blank::before { content: attr(data-hint); position: absolute; margin: 2px 0 0 32px; color: var(--faint); pointer-events: none; }
 .pad.blank:has([data-kind="p"])::before { margin: 0; }
 .asks { padding: 14px 16px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
-.ask { margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
-.ask p { margin: 0; overflow-wrap: anywhere; }
-.ask .why { margin-top: 6px; color: var(--faint); font-size: 13px; }
-.ask > .pad { max-height: 300px; margin-top: 6px; padding: 5px 10px; overflow: auto; border-radius: 6px; background: color-mix(in srgb, var(--success) 10%, transparent); }
-.ask > .pad.out { background: color-mix(in srgb, var(--danger) 10%, transparent); }
-.ask .link::after { content: " (" attr(data-url) ")"; }
+.offer { margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.offer p { margin: 0; overflow-wrap: anywhere; }
+.offer .why { margin-top: 6px; color: var(--faint); font-size: 13px; }
+.offer > .pad { max-height: 300px; margin-top: 6px; padding: 5px 10px; overflow: auto; border-radius: 6px; background: color-mix(in srgb, var(--success) 10%, transparent); }
+.offer > .pad.out { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.offer .link::after { content: " (" attr(data-url) ")"; }
 .done { padding: 0 6px 0 16px; }
 .done > summary { display: flex; align-items: center; gap: 10px; min-height: 42px; cursor: pointer; }
 .done > summary > .icon { color: var(--success); transform: none !important; }
-.done > .ask { margin: 0 10px 0 0; }
+.done > .offer { margin: 0 10px 0 0; }
 .trust { display: grid; gap: 8px; max-height: min(52vh, 460px); overflow: auto; }
 .provider { padding: 4px 14px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--raised); }
 .provider[data-on="true"] { border-color: var(--accent); }
@@ -559,24 +575,26 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .provider summary { width: fit-content; color: var(--faint); font-size: 13px; }
 .tick { display: flex; align-items: center; gap: 12px; min-height: 34px; min-width: 0; cursor: pointer; }
 .tick > .icon { flex: none; color: var(--faint); }
-.tick input, .task input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer; position: relative; border: 1.5px solid transparent; border-radius: 5px; appearance: none; background: linear-gradient(var(--surface), var(--surface)) padding-box, linear-gradient(125deg, var(--accent), var(--at-work), var(--success), var(--accent)) border-box; background-size: 100% 100%, 260% 260%; animation: task-shine 4.5s linear infinite; transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.25s ease; }
-.tick input:hover, .task input[type="checkbox"]:hover { transform: scale(1.08); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }
-.tick input:checked, .task input[type="checkbox"]:checked { border-color: transparent; background: var(--blend) border-box; animation: tick-pop 0.38s cubic-bezier(0.22, 1.4, 0.36, 1) forwards; }
-.tick input:checked::after, .task input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 5px; top: 1.5px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(42deg); animation: tick-draw 0.26s cubic-bezier(0.22, 1.35, 0.36, 1) both; }
+.tick input, .todo input[type="checkbox"] { flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer; position: relative; border: 1.5px solid transparent; border-radius: 5px; appearance: none; background: linear-gradient(var(--surface), var(--surface)) padding-box, linear-gradient(125deg, var(--accent), var(--at-work), var(--success), var(--accent)) border-box; background-size: 100% 100%, 260% 260%; animation: task-shine 4.5s linear infinite; transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1), box-shadow 0.25s ease; }
+.tick input:hover, .todo input[type="checkbox"]:hover { transform: scale(1.08); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+.tick input:checked, .todo input[type="checkbox"]:checked { border-color: transparent; background: var(--blend) border-box; animation: tick-pop 0.38s cubic-bezier(0.22, 1.4, 0.36, 1) forwards; }
+.tick input:checked::after, .todo input[type="checkbox"]:checked::after { content: ""; position: absolute; left: 5px; top: 1.5px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2.2px 2.2px 0; transform: rotate(42deg); animation: tick-draw 0.26s cubic-bezier(0.22, 1.35, 0.36, 1) both; }
 .today-tasks { width: calc(100% - 20px); max-width: 100%; overflow: hidden; margin-top: 8px; padding: 4px 6px 6px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; }
 .tasks-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 8px 0 10px; border: 0; border-radius: 7px; background: none; text-align: left; }
-.tasks-head:hover, .task:hover { background: var(--hover); }
+.tasks-head:hover, .todo:hover { background: var(--hover); }
+.tasks-head > * { flex: none; }
+.tasks-head > .next { flex: 0 1 auto; }
 .tasks-head > .icon { flex: none; color: var(--faint); }
 .tasks-head .next { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .tasks-head .count { padding: 1px 8px; }
-.task { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 34px; padding: 0 10px; border-radius: 7px; transition: opacity 0.28s ease, transform 0.28s ease; }
-.task.completing { opacity: 0.45; transform: translateY(4px); }
-.task.completing button { color: var(--faint); }
-.task.completing button > span { background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 54%; background-size: 0% 1.5px; animation: home-strike 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.todo { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 34px; padding: 0 10px; border-radius: 7px; transition: opacity 0.28s ease, transform 0.28s ease; }
+.todo.completing { opacity: 0.45; transform: translateY(4px); }
+.todo.completing button { color: var(--faint); }
+.todo.completing button > span { background-image: linear-gradient(currentColor, currentColor); background-repeat: no-repeat; background-position: 0 54%; background-size: 0% 1.5px; animation: home-strike 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 @keyframes home-strike { from { background-size: 0% 1.5px; } to { background-size: 100% 1.5px; } }
-.task button, .task.add input { flex: 1; min-width: 0; min-height: 32px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 14px; text-align: left; }
-.task.add .icon { flex: none; width: 18px; color: var(--faint); }
-.task.add input::placeholder { color: var(--faint); }
+.todo button, .todo.add input { flex: 1; min-width: 0; min-height: 32px; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: 14px; text-align: left; }
+.todo.add .icon { flex: none; width: 18px; color: var(--faint); }
+.todo.add input::placeholder { color: var(--faint); }
 .reminders { display: grid; gap: 6px; }
 .reminders:empty { display: none; }
 .reminder { display: flex; align-items: center; gap: 4px; padding-right: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
@@ -620,11 +638,11 @@ input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid v
 .warn { display: flex; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, transparent); font-size: 13px; line-height: 1.5; }
 .warn .icon { flex: none; margin-top: 2px; color: var(--warn); }
 .wants { margin-top: 10px; padding: 8px 8px 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
-.share { display: flex; flex-direction: column; gap: 16px; }
-.share p { margin: 0; line-height: 1.55; }
-.share > .btn { justify-content: center; min-height: 42px; margin: 0 6px; font-size: 14.5px; }
-.share summary { width: fit-content; color: var(--faint); font-size: 13px; }
-.share pre { margin-top: 8px; }
+.invite { display: flex; flex-direction: column; gap: 16px; }
+.invite p { margin: 0; line-height: 1.55; }
+.invite > .btn { justify-content: center; min-height: 42px; margin: 0 6px; font-size: 14.5px; }
+.invite summary { width: fit-content; color: var(--faint); font-size: 13px; }
+.invite pre { margin-top: 8px; }
 pre.notes { max-height: 260px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: 6px; background: var(--hover); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 800px) { .taskmaster { padding-inline: 12px; } }
 @container page (max-width: 720px) { .tools .btn span { display: none; } .tools .btn { padding-inline: 8px; } }
@@ -700,6 +718,7 @@ dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding
   .starters button::before { inset: 0 9px; }
   .bar .switch { margin-inline: 6px 4px; }
   .switch button { padding: 0 10px; }
+  .prose :is(th, td) { min-width: 11ch; } /* the table scrolls sideways instead of one word a line */
   .home { padding-top: 52px; } /* below the button that opens the side */
   .home h2 { font-size: 28px; }
   .setting { flex-wrap: wrap; }
@@ -710,7 +729,7 @@ dialog.finder { width: min(600px, calc(100vw - 24px)); margin-top: 14vh; padding
   *, ::before, ::after { transition: none !important; }
   .alive { animation: none; color: var(--faint); background: none; }
   .spin { animation-duration: 4s; }
-  dialog[open], .menu, .landing, .landing .lane i, .landing .stamp, .got, .reached, .level-up > *, .line[data-kind="check"]::before, .line[data-done]::before, .line[data-done]::after, .line.just-done, .tick input, .task input[type="checkbox"], .task input[type="checkbox"]:checked::after, .task.completing button > span { animation: none; }
+  dialog[open], .menu, .landing, .landing .lane i, .landing .stamp, .got, .reached, .level-up > *, .line[data-kind="check"]::before, .line[data-done]::before, .line[data-done]::after, .line.just-done, .tick input, .todo input[type="checkbox"], .todo input[type="checkbox"]:checked::after, .todo.completing button > span { animation: none; }
   .level-up > i { transform: none; }
 }
 
@@ -920,9 +939,9 @@ button.cover:hover { border-color: var(--accent); }
 .hub > .today-tasks { width: 100%; margin: 0; padding: 8px 10px 10px; border: 0; border-radius: 0; background: none; }
 .hub .tasks-head { min-height: 44px; }
 .hub .tasks-head > strong { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
-.hub .task { min-height: 42px; }
-.hub .task button.path { font-size: 15px; }
-.hub .task > .btn { flex: none; min-height: 32px; margin-right: 6px; padding: 0 18px; font-size: 13px; }
+.hub .todo { min-height: 42px; }
+.hub .todo button.path { font-size: 15px; }
+.hub .todo > .btn { flex: none; min-height: 32px; margin-right: 6px; padding: 0 18px; font-size: 13px; }
 .standings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; width: 100%; padding: 12px 14px; border: 0; border-top: 1.5px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; }
 .standings:hover { background: var(--hover); }
 .standing { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -1084,7 +1103,7 @@ button.cover:hover { border-color: var(--accent); }
 .pub-details summary { display: flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 600; font-size: 13px; list-style: none; }
 .pub-details summary::-webkit-details-marker { display: none; }
 .pub-details[open] > summary > .icon { transform: rotate(90deg); }
-.pub-domain { margin: 8px 0 10px; padding-left: 20px; display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+.pub-domain { margin: 8px 0 10px; padding-left: 20px; display: grid; gap: 5px; font-size: 13px; color: var(--dim); }
 
 /* Model & thinking popover (01A slanted provider ribbon + 01C five-cell thinking bar) */
 .model-pop { position: fixed; z-index: 20; width: min(384px, calc(100vw - 16px)); border-radius: 10px; background: var(--pop); box-shadow: var(--shadow); animation: appear 0.14s ease-out; --mp-track: color-mix(in srgb, var(--text) 12%, var(--pop)); --mp-rest: color-mix(in srgb, var(--text) 42%, var(--pop)); --mp-ramp: linear-gradient(90deg, #62d6ff, #a58bff 50%, #ff8ac4); }

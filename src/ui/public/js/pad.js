@@ -8,7 +8,8 @@ import { movedLine } from "./merge.js";
 // it is (heading, ticket, bullet) is data on that element, so text and page always match line by line. Text goes in as
 // text only: nothing pasted or read can become markup (I15).
 
-const LINE = /^(\s*)(?:(#{1,3})\s+|[-*]\s+\[([ xX])\](?:\s|$)|([-*])\s+|(\d+)[.)]\s+)(.*)$/;
+// A heading, bullet or number with nothing after it yet is one too: that is how an empty one is kept.
+const LINE = /^(\s*)(?:(#{1,3})(?:\s+|$)|[-*]\s+\[([ xX])\](?:\s|$)|([-*])(?:\s+|$)|(\d+(?=[.)]\s)|\d{1,2}(?=\.$))[.)]\s*)(.*)$/;
 const INLINE = /`([^`]+)`|\*\*(?=\S)(.*?\S)\*\*(?!\*)|~~(?=\S)(.*?\S)~~|\*(?=\S)([^*]*?[^\s*])\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
 const TYPED = /^(?:(#{1,3})|([-*])(?! \[[ xX]?\] )|(1[.)])|(?:[-*] )?(\[[ xX]?\])) /;
 const LISTS = ["check", "bullet", "number"];
@@ -50,11 +51,17 @@ function setKind(line, kind, { level = Number(line.dataset.level ?? 0), done = f
 
 const fillLine = (line, text) => line.replaceChildren(...(text === "" ? [el("br")] : inline(text)));
 
+/** What a line of Markdown is, and its words. */
+export function partsOf(text) {
+  const [, indent = "", head, box, bullet, number, rest] = LINE.exec(text) ?? [];
+  return { indent, kind: head ? `h${head.length}` : box !== undefined ? "check" : bullet ? "bullet" : number ? "number" : "p", box, rest };
+}
+
 /** One line of Markdown as it looks. */
 export function lineOf(text) {
-  const [, indent = "", head, box, bullet, number, rest] = LINE.exec(text) ?? [];
+  const { indent, kind, box, rest } = partsOf(text);
   const line = el("div", { class: "line" });
-  setKind(line, head ? `h${head.length}` : box !== undefined ? "check" : bullet ? "bullet" : number ? "number" : "p", { level: Math.min(MAX_LEVEL, Math.floor(indent.replaceAll("\t", "  ").length / 2)), done: /x/i.test(box ?? "") });
+  setKind(line, kind, { level: Math.min(MAX_LEVEL, Math.floor(indent.replaceAll("\t", "  ").length / 2)), done: /x/i.test(box ?? "") });
   fillLine(line, rest ?? text);
   return line;
 }
@@ -243,9 +250,28 @@ export function pad({ label, placeholder, onchange }) {
     touch();
   }
 
-  function enter() {
+  /** Take the selection away. What is left of its first and last line becomes one line. */
+  function clear() {
+    const r = range();
+    const [first, last] = [r && lineAt(r.startContainer), r && lineAt(r.endContainer)];
     getSelection().deleteFromDocument();
+    if (first && last && first !== last && first.isConnected && last.isConnected) {
+      if (first.textContent === "") {
+        place({ line: lines().indexOf(last), offset: 0 });
+        first.remove();
+      } else {
+        const spot = { line: lines().indexOf(first), offset: first.textContent.length };
+        first.append(...last.childNodes);
+        last.remove();
+        place(spot);
+      }
+    }
+    for (const l of lines()) if (l.childNodes.length === 0) l.replaceChildren(el("br"));
     tidy();
+  }
+
+  function enter() {
+    clear();
     const r = range();
     const line = r && lineAt(r.startContainer);
     if (!line) return;
@@ -269,8 +295,7 @@ export function pad({ label, placeholder, onchange }) {
 
   function paste(text) {
     if (!text.includes("\n")) return document.execCommand("insertText", false, text);
-    getSelection().deleteFromDocument();
-    tidy();
+    clear();
     const r = range();
     const line = r && lineAt(r.startContainer);
     if (!line) return;
@@ -329,11 +354,20 @@ export function pad({ label, placeholder, onchange }) {
     ev.preventDefault();
     paste(ev.clipboardData.getData("text/plain"));
   });
-  node.addEventListener("copy", (ev) => {
+  const toClipboard = (ev) => {
     const some = chosen();
-    if (some.length < 2) return;
+    if (some.length < 2) return false;
     ev.preventDefault();
-    ev.clipboardData.setData("text/plain", markdownOf(some));
+    // Only what is marked: the first and the last line may be there in part.
+    const part = /** @type {HTMLElement[]} */ ([...range().cloneContents().children]).slice(0, some.length);
+    ev.clipboardData.setData("text/plain", markdownOf(part));
+    return true;
+  };
+  node.addEventListener("copy", toClipboard);
+  node.addEventListener("cut", (ev) => {
+    if (!toClipboard(ev)) return;
+    clear();
+    touch();
   });
   node.addEventListener("drop", (ev) => ev.preventDefault());
   node.addEventListener("click", (ev) => {
