@@ -3,6 +3,7 @@
 
 import * as fs from "node:fs";
 import * as http from "node:http";
+import type { AddressInfo } from "node:net";
 import { isDir, isFile, join, realpath } from "../fsx.ts";
 
 const HOST = "127.0.0.1";
@@ -32,24 +33,36 @@ export function fileFor(dir: string, url: string): string | null {
   return realpath(file).startsWith(`${top}/`) ? file : null;
 }
 
-/** Shows a plain website that has no dev server of its own, on this computer only. */
-export async function serveFolder(dir: string, port: number): Promise<{ readonly alive: boolean; readonly output: string; stop(): Promise<void> }> {
+export interface FolderServer { readonly port: number; readonly alive: boolean; readonly output: string; stop(): Promise<void> }
+
+/**
+ * Shows a plain website that has no dev server of its own, on this computer only.
+ * @param port 0 picks a free one
+ * @param more headers for every file, and other folders by the start of their address, such as "/vbh/"
+ */
+export async function serveFolder(dir: string, port: number, more: { headers?: Readonly<Record<string, string>>; extra?: Readonly<Record<string, string>> } = {}): Promise<FolderServer> {
+  const find = (url: string): string | null => {
+    const [start, folder] = Object.entries(more.extra ?? {}).find(([s]) => url.startsWith(s)) ?? [];
+    return start === undefined || folder === undefined ? fileFor(dir, url) : fileFor(folder, url.slice(start.length - 1));
+  };
   const server = http.createServer((request, response) => {
     // Another website must not reach these files under a name of its own.
     const ours = request.headers.host === `${HOST}:${port}` || request.headers.host === `localhost:${port}`;
-    const file = ours && (request.method === "GET" || request.method === "HEAD") ? fileFor(dir, request.url ?? "/") : null;
+    const file = ours && (request.method === "GET" || request.method === "HEAD") ? find(request.url ?? "/") : null;
     if (file === null) {
       response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" }).end("Not found");
       return;
     }
     const type = TYPES[file.slice(file.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
-    response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...more.headers });
     if (request.method === "HEAD") response.end();
     else fs.createReadStream(file).once("error", () => response.destroy()).pipe(response);
   });
   await new Promise<void>((done, fail) => void server.once("error", fail).listen(port, HOST, done));
+  port = (server.address() as AddressInfo).port;
   let alive = true;
   return {
+    port,
     get alive() { return alive; },
     output: "",
     stop: () => new Promise((done) => {

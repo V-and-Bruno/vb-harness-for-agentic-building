@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "first-ever",
+  "name": "First ever",
+  "version": "1.0.0",
+  "about": "Written for version 1 of the interface. Never change this file: it stands for the add-ons that others made.",
+  "author": "V and Bruno LLC",
+  "page": "index.html",
+  "icon": "chart",
+  "somethingFromTheFuture": { "any": true },
+  "settings": [
+    { "name": "shop", "label": "Address", "kind": "address", "example": "https://shop.example.com", "help": "Yours" },
+    { "name": "shopKey", "label": "Key", "kind": "key", "to": "shop" },
+    { "name": "otherKey", "label": "Other key", "kind": "key", "to": "https://api.example.com", "header": "X-Api-Key", "prefix": "" },
+    { "name": "language", "label": "Language", "kind": "text" }
+  ],
+  "allow": { "model": true, "addresses": ["https://api.example.com"], "somethingElse": true }
+}

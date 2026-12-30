@@ -1654,3 +1654,20 @@ The owner found Agent too complicated: a question about sending files before eve
 - **The mascot sits on the text box,** in one place, instead of below a text that grows. It fades when the user scrolls up to read.
 - **A book opens by its cover.** The shelf turned its covers without depth, which looked like squeezing: the perspective stood on the wrong element.
 - **A documentation can be about anything:** "Something else…" takes the user's own words, which become a chat the book is written from.
+
+## Add-ons (1.12.0)
+
+Users want VB Harness to do things it was not made for, and to keep them when it is updated.
+
+- **An add-on is a web page in a frame, not code inside the program.** Code inside the program would be faster to write and could do more, but every release could break it, and it could do all that VB Harness
+  can. A page speaks to six functions with a version number (`addon-kit/vbh/v1.js`), and those are held by a test with an add-on that never changes (`test/addons-contract.test.ts`).
+- **It lives outside the program,** next to `config.json`, so an update has nothing to overwrite.
+- **An address of its own.** Each open add-on is served on its own port, so the browser keeps it apart from VB Harness's page and token. Its policy lets it load only its own files.
+- **The harness makes its web requests,** to the addresses the user agreed to. So a page needs no permission from the other side, a key is added where the add-on cannot see it, and VB Harness's own address is
+  refused.
+- **Keys are names of environment variables,** as in the config. What looks like a key is refused and not repeated.
+- **The model is the user's choice for each add-on** and is never changed by itself, as with reminders: what an add-on reads may be private.
+- **Coming from GitHub without git:** the files are fetched over https at one commit, with limits, and without links, hidden files or names that not every computer can hold.
+- **Publishing is guided, not done.** I4 lets nothing be sent to a remote. The user creates the repository and drags the files in; the harness checks before and after.
+- **No store.** A topic on GitHub is enough to find add-ons for now. Nobody checks them, and the app says so.
+- Left out: add-ons that change the chat or a build, run in the background, or show on a phone. Each needs its own look at what it may do.

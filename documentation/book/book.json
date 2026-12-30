@@ -55,6 +55,14 @@
       "marks": []
     },
     {
+      "name": "add-ons",
+      "title": "Add-ons",
+      "about": "give VB Harness a page of your own, or one from others",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
       "name": "write-documentation-like-this",
       "title": "Write documentation like this",
       "about": "get a book like this one about your own project",
