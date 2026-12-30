@@ -2,7 +2,7 @@
 
 :::steps
 1. **Choose Agent and ask.** For example: *Which of these invoices are over 500?* or *Sort these scans by month.*
-2. **Pick a folder.** It looks into the folders you open in this chat, and nowhere else.
+2. **Choose a folder.** It works there. If it needs a file from elsewhere, it asks you before it opens that place.
 3. **Read the answer.** It names the files. Numbers and quotes that are in no file are listed below it.
 :::
 
@@ -17,7 +17,12 @@ Undo puts everything back, also days later.
 - What was binned or changed is kept until you delete it for good yourself.
 - It writes plain text such as .txt, .md and .csv, never programs.
 - Code projects are for **Build**, which checks code.
-- With **Careful** you tick every file whose inside changes or that goes to the bin.
+
+## How careful?
+
+- **Careful:** you approve every change, file by file.
+- **Balanced:** it asks before it changes files, and again for each delete, overwrite or command.
+- **Quick (not recommended):** files change without asking. You can undo it.
 
 ## What it leaves alone
 
@@ -31,4 +36,4 @@ Hidden files, password stores and keys are never shown to it. It can run a few s
 - Claude, GPT, Gemini and OpenCode may skip the click, but only in a chat where they have seen nothing but your own words. After the first file they must ask too.
 :::
 
-A model that is not on your computer asks first, because what it reads is sent to it.
+With a model that is not on your computer, what it reads is sent there. The line under the text box says so.

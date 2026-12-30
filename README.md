@@ -363,7 +363,7 @@ A stopped or failed build says why in one sentence, keeps what was finished, and
 in them, and write a summary or a table.
 
 1. Choose **Agent** next to Chat and Build, and ask, such as *Which of these invoices are over 500?* or *Sort these scans by month.*
-2. Pick a folder. It can look into the folders you open in this chat, and nowhere else.
+2. Choose the folder it works in. The next chat begins there again.
 3. It lists, finds and reads what it needs. The answer names the files. Numbers and quotes that are in no file are listed below it, so you can
    check them.
 
@@ -372,10 +372,16 @@ in them, and write a summary or a table.
 - **Undo puts everything back,** also days later. What was binned or changed is kept until you delete it for good yourself. A file you changed since is left
   alone. If the computer stops halfway, the card offers to finish or to undo.
 - **It writes plain text only** (such as .txt, .md and .csv), never programs, and does not change code projects: **Build** does that, with checks.
-- **Balanced or Careful.** In Careful you tick every file whose inside changes or that goes to the bin.
+- **How careful it is, is your choice.**
+  - *Careful:* you approve every change, file by file.
+  - *Balanced:* it asks before it changes files, and again for each delete, overwrite or command.
+  - *Quick (not recommended):* files change without asking, and you can undo it. With a model other than Claude or GPT it warns you first. A
+    command of its own still asks, as described below.
+- **Outside the folder it sees names only.** When it needs something from elsewhere, it can look up where a file with that name is. Before it opens that
+  place, it asks you. Your yes counts for the chat.
 - **Keys stay hidden.** Hidden files, password stores and keys are never listed or read, and lines such as
   `password: …` are blanked.
-- **A model that is not on your computer asks first**, because what it reads is sent to it.
+- **With a model that is not on your computer, the line under the box says so:** what it reads is sent there.
 - **It can run a few safe commands**, such as disk space, the largest files or files that are there twice. They are written in the harness and only
   look.
 - **It can write a command of its own when nothing else will do.** The model must take the risk, and you see what the command is for, what it does and its

@@ -11,10 +11,12 @@ import { textOfFile } from "./document.ts";
 
 // The folders the user opened for Agent, for reading only (I16). Everything a model names is looked up here, step by step from
 // the opened folder: it must be in the listing, it may not be hidden or a secret, and its real place must be inside.
-// Nothing in this file writes.
+// Nothing in this file writes. Outside of the opened folders a model can only ask where something is (locate), and ask the user to
+// open that place.
 
 export const MAX_FOLDERS = 5;
 const [MAX_LISTED, MAX_FOUND, MAX_WALKED, WALK_MS] = [200, 40, 20_000, 4000];
+const MAX_LOCATED = 30;
 const [MAX_SEARCHED, PIECE] = [512 * 1024, 4096];
 const NEVER = /^(?:\.|~\$|\$)|^(?:node_modules|System Volume Information|desktop\.ini|thumbs\.db)$|\.(?:kdbx?|pst|ost|wallet|ppk|jks|ovpn)$|^(?:wallet\.dat|passwords?\b.*|logins?\.(?:json|csv))$/i;
 const SEARCHABLE = /\.(?:txt|md|csv|tsv|json|xml|html?|log|ya?ml|ini|rtf|tex|srt|vtt|eml|ics|vcf)$/i;
@@ -39,7 +41,7 @@ export function openable(path: string, { env, own }: FolderPlace): string {
   if (said === "" || !isDir(absolute(said))) throw new ParseError("there is no such folder");
   const real = realpath(absolute(said)).replace(/(?<=[^:/])\/$/, "");
   if (real.startsWith("//")) throw new ParseError("a folder on another computer cannot be opened here");
-  const homes = [envLookup(env, "USERPROFILE"), envLookup(env, "HOME")].flatMap((h) => (h !== undefined && h !== "" && isDir(absolute(h)) ? [realpath(absolute(h))] : []));
+  const homes = homesOf(env);
   if (dirname(real) === real || /^[A-Za-z]:\/?$/.test(real)) throw new ParseError("a whole drive is too much: choose a folder in it");
   if (homes.some((h) => isIn(h, real))) throw new ParseError("this holds everything you have: choose a folder in it, such as Documents");
   if (SYSTEM.test(real)) throw new ParseError("this folder belongs to the system or to programs");
@@ -48,6 +50,53 @@ export function openable(path: string, { env, own }: FolderPlace): string {
   const home = homes.find((h) => isIn(real, h));
   if ((home === undefined ? real : real.slice(home.length)).split("/").some((part) => part !== "" && isHidden(part))) throw new ParseError("this is a hidden folder, or one with keys");
   return real;
+}
+
+const homesOf = (env: Env): string[] => [envLookup(env, "USERPROFILE"), envLookup(env, "HOME")].flatMap((h) => (h !== undefined && h !== "" && isDir(absolute(h)) ? [realpath(absolute(h))] : []));
+
+/**
+ * Where something is among the user's own files, by the words of its name. Only names are looked at: nothing is opened, and what is
+ * hidden, a secret or a program's own is not there.
+ * @returns places such as "~/Documents/Invoices/march.pdf"
+ */
+export function locate(words: string, { env, own }: FolderPlace): string {
+  const wanted = words.toLowerCase().split(/\s+/).filter(Boolean);
+  if (wanted.length === 0) throw new ParseError("say which words the name has");
+  const [home] = homesOf(env);
+  if (home === undefined) throw new ParseError("the user's own folder was not found");
+  const until = performance.now() + WALK_MS;
+  const found: string[] = [];
+  const queue = [""];
+  let [walked, isWhole] = [0, true];
+  for (let at = queue.shift(); at !== undefined; at = queue.shift()) {
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(join(home, at), { withFileTypes: true });
+    } catch { /* may not be opened, or is gone */ }
+    for (const e of entries) {
+      const path = at === "" ? e.name : `${at}/${e.name}`;
+      if (e.isSymbolicLink() || isHidden(e.name) || (!e.isDirectory() && !e.isFile()) || /[\p{Cc}]/u.test(e.name)) continue;
+      if (e.isDirectory() && ((at === "" && /^(?:AppData|Library)$/i.test(e.name)) || isIn(join(home, path), realpath(own)))) continue;
+      walked += 1;
+      if (wanted.every((w) => path.toLowerCase().includes(w)) && wanted.some((w) => e.name.toLowerCase().includes(w))) found.push(`~/${path}${e.isDirectory() ? "/" : ""}`);
+      if (e.isDirectory()) queue.push(path);
+    }
+    if (found.length >= MAX_LOCATED || walked > 5 * MAX_WALKED || performance.now() > until) {
+      isWhole = queue.length === 0;
+      break;
+    }
+  }
+  return [found.slice(0, MAX_LOCATED).join("\n") || "Nothing with that name was found.", !isWhole && "(Not every place was looked at: use more words.)"].filter(Boolean).join("\n");
+}
+
+/** @returns the folder that must be opened to see a place that locate gave: itself, or the one a file is in. @throws ParseError */
+export function folderToOpen(path: string, place: FolderPlace): string {
+  const [home] = homesOf(place.env);
+  const said = path.trim().replaceAll("\\", "/").replace(/\/$/, "");
+  const full = said.startsWith("~/") && home !== undefined ? join(home, said.slice(2)) : said;
+  if (!/^(?:[A-Za-z]:)?\//.test(full)) throw new ParseError("write the whole place, as locate_files gave it");
+  if (!fs.existsSync(full)) throw new ParseError("there is nothing at that place");
+  return openable(isDir(full) ? full : dirname(full), place);
 }
 
 /** A name that every system takes, and that no program treats in a way of its own. */
@@ -71,12 +120,27 @@ export class OpenFolders {
         if (error instanceof ParseError) continue;
         throw error;
       }
-      const name = basename(real);
-      let label = name;
-      for (let n = 2; this.#roots.some((r) => same(r.label, label)); n += 1) label = `${name} ${n}`;
-      this.#roots.push({ label, real });
+      this.open(real);
     }
   }
+
+  /** @param real what openable gave, after the user's yes. @returns the name it has from now on */
+  open(real: string): string {
+    const known = this.#roots.find((r) => same(r.real, real));
+    if (known !== undefined) return known.label;
+    const name = basename(real);
+    let label = name;
+    for (let n = 2; this.#roots.some((r) => same(r.label, label)); n += 1) label = `${name} ${n}`;
+    this.#roots.push({ label, real });
+    return label;
+  }
+
+  /** @returns whether a place is in one of them already */
+  holds(real: string): boolean { return this.#roots.some((r) => isIn(real, r.real)); }
+
+  get isFull(): boolean { return this.#roots.length >= MAX_FOLDERS; }
+
+  get places(): string[] { return this.#roots.map((r) => r.real); }
 
   get labels(): string[] { return this.#roots.map((r) => r.label); }
 

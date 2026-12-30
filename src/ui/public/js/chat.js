@@ -32,15 +32,24 @@ let was = 0;
 $("view").addEventListener("scroll", () => {
   const { scrollTop } = view();
   atEnd = isAtEnd() || (atEnd && scrollTop >= was); // only going up leaves the end
+  $("perch").classList.toggle("away", !atEnd); // it never stands in front of what is read again
   was = scrollTop;
 }, { passive: true });
 const isAtEnd = () => view().scrollHeight - view().scrollTop - view().clientHeight < 80;
+
+/** The mascot of the reply that is written in this chat sits on the text box: one place, whatever the text does. */
+function perch() {
+  const live = streamOf(app.chat);
+  $("perch").replaceChildren(...(live?.buddy ? [live.buddy] : []));
+  $("perch").classList.remove("away");
+}
 
 /** The first page has the text box in the middle; a chat has it at the bottom. */
 function place(atHome) {
   document.body.classList.toggle("at-home", atHome);
   $("composer").hidden = atHome && !app.state.configured;
   $("starters").hidden = !atHome || !app.state.configured;
+  perch();
 }
 
 export function drawChat(focusIndex = null) {
@@ -253,8 +262,8 @@ function lookups(steps = []) {
   const label = el("span");
   let [n, project, files] = [0, true, false];
   const add = (s) => {
-    const verb = { list_files: "Looked into", find_files: "Searched for", read_files: "Read", run_command: "Ran", run_own_command: "Ran", move_files: "Would move", bin_files: "Would put in the bin", make_files: "Would make", change_files: "Would change", leave_files: "Took off the list", files: "Tried", search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", read_session_designs: "Read saved designs:", update_design: "Updated Design canvas:", diagram_manual: "Checked Diagram catalog:", update_diagram: "Updated Diagram:" }[s.tool] ?? "Looked at";
-    list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma"].includes(s.tool) ? " (it did not work)" : /^(?:move|bin|make|change|leave)_files$/.test(s.tool) ? " (it may not)" : " (not found)"}` }));
+    const verb = { list_files: "Looked into", find_files: "Searched for", read_files: "Read", locate_files: "Looked for", open_files: "Opened", run_command: "Ran", run_own_command: "Ran", move_files: "Would move", bin_files: "Would put in the bin", make_files: "Would make", change_files: "Would change", leave_files: "Took off the list", files: "Tried", search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", read_session_designs: "Read saved designs:", update_design: "Updated Design canvas:", diagram_manual: "Checked Diagram catalog:", update_diagram: "Updated Diagram:" }[s.tool] ?? "Looked at";
+    list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma"].includes(s.tool) ? " (it did not work)" : /^(?:move|bin|make|change|leave)_files$/.test(s.tool) ? " (it may not)" : s.tool === "open_files" ? " (you did not open it)" : " (not found)"}` }));
     files ||= /_files$|^run_\w*command$/.test(s.tool);
     project &&= !["skill", "mcp", "figma"].includes(s.tool);
     label.textContent = `${files ? "Looked at your files" : project ? "Looked at your project" : "Looked things up"} (${n += 1})`;
@@ -286,8 +295,8 @@ function helperRows(all = []) {
 /** Show a reply as it is written. again() sends the message once more. */
 export function streamReply(id, chat, again) {
   const buddy = mascot("think");
-  const wait = el("div", { class: "working with-mascot" }, buddy.node, working("Thinking"));
-  /** It stays below the reply until the end; its words go once something else says what happens. */
+  const wait = el("div", { class: "working with-mascot" }, working("Thinking"));
+  /** The mascot sits on the text box until the end; the words go once something else says what happens. */
   const does = (action) => { buddy.act(action); wait.querySelector(".working")?.remove(); };
   const body = el("div", { class: "prose" });
   const node = el("div", { class: "msg" }, body, wait);
@@ -320,6 +329,7 @@ export function streamReply(id, chat, again) {
     source.close();
     clearTimeout(timer);
     wait.remove();
+    buddy.node.remove();
     if (streams.get(chat.id)?.id === id) streams.delete(chat.id);
     askCommand(chat.id, null);
     if (app.chat?.id === chat.id) app.chat = await get(`/api/chats/${chat.id}`).catch(() => app.chat);
@@ -335,7 +345,8 @@ export function streamReply(id, chat, again) {
     node.append(el("p", { class: "remark", text: "Stopped." }));
     void end();
   };
-  streams.set(chat.id, { id, node, cancel });
+  streams.set(chat.id, { id, node, cancel, buddy: buddy.node });
+  perch();
   view().querySelector(".col")?.append(node);
   on("text", (d) => {
     does("write");
@@ -390,7 +401,7 @@ export function streamReply(id, chat, again) {
       if (code) void applyToDiagram({ title: "Diagram", code });
     }
     const buildable = d.finish === "stopped" ? false : d.buildable;
-    node.append(...[unproven(d.unfound), d.changes && changesCard(d.changes)].filter(Boolean), ...pageRows(steps), ...[after(text, true, d.usage, buildable)].filter(Boolean));
+    node.append(...[unproven(d.unfound), d.changes && changesCard(d.changes, true)].filter(Boolean), ...pageRows(steps), ...[after(text, true, d.usage, buildable)].filter(Boolean));
     announce("The reply is finished.");
     void end().then(guessNext);
   });

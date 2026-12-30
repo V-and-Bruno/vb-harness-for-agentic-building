@@ -26,6 +26,17 @@ function turn(draw) {
   return document.startViewTransition(draw).finished.catch(() => undefined);
 }
 
+/** Open a book: its cover turns on its spine, and the page is there below it. */
+async function openWith(face, draw) {
+  await draw();
+  const page = /** @type {HTMLElement | null} */ (document.querySelector(".open-page :is(.docs-body, .spread)"));
+  if (still.matches || !face || !page) return;
+  const cover = el("div", { class: "book-cover", "aria-hidden": "true" }, face);
+  cover.style.setProperty("top", `${page.offsetTop}px`);
+  page.parentElement.append(cover);
+  cover.addEventListener("animationend", () => cover.remove());
+}
+
 function dress(node, colours, look) {
   const l = state.looks.find((x) => x.id === look);
   for (const mode of ["light", "dark"]) for (const [key, value] of Object.entries(colours[mode])) node.style.setProperty(`--${mode}-${key}`, value);
@@ -58,7 +69,7 @@ export function close() {
 
 function cover(book) {
   const done = book.pages.filter((p) => p.state === "done").length;
-  const node = el("button", { type: "button", class: "book", onclick: () => turn(() => openBook(book.id)) }, el("span", { class: "book-face" },
+  const node = el("button", { type: "button", class: "book", onclick: () => openWith(node.querySelector(".book-face").cloneNode(true), () => openBook(book.id)) }, el("span", { class: "book-face" },
     book.logo && el("img", { src: `/api/docs/${book.id}/picture?name=${book.logo}`, alt: "" }), el("strong", { text: book.title }), el("span", { text: book.promise })),
   el("span", { class: "book-foot" }, STATES[book.state] ? el("b", { "data-state": book.state, text: book.state === "writing" ? `${STATES.writing}, ${done} of ${book.pages.length || "…"}` : STATES[book.state] }) : `${book.pages.length} pages`,
     " · ", book.chatId === "" ? "built in" : from !== null && book.chatId === from ? "this chat" : chatName(book.chatId)));
@@ -67,7 +78,7 @@ function cover(book) {
 
 function drawShelf() {
   close();
-  const blank = el("button", { type: "button", class: "book blank", onclick: () => turn(() => drawBlank()) }, el("span", { class: "book-face" }, icon("plus"), el("strong", { text: "New documentation" })), el("span", { class: "book-foot", text: "A model writes it, you watch" }));
+  const blank = el("button", { type: "button", class: "book blank", onclick: () => openWith(el("div", { class: "book-face" }), () => drawBlank()) }, el("span", { class: "book-face" }, icon("plus"), el("strong", { text: "New documentation" })), el("span", { class: "book-foot", text: "A model writes it, you watch" }));
   const mine = state.books.filter((b) => b.chatId === from);
   const others = state.books.filter((b) => b.chatId !== from);
   view().replaceChildren(el("div", { class: "docs shelf-page" }, el("h2", { text: "Documentation" }),
@@ -79,7 +90,9 @@ function drawShelf() {
 
 function drawBlank(project = null) {
   const names = app.projects.map((p) => p.name);
-  const want = { project: project ?? (names.length === 1 ? names[0] : null), audience: "both", free: false };
+  const talks = from !== null && app.state.chats?.some((c) => c.id === from);
+  const OWN = Symbol("own words");
+  const want = { project: /** @type {any} */ (project ?? (names.length === 1 ? names[0] : talks ? null : names.length === 0 ? OWN : null)), audience: "both", free: false };
   const row = (label, options, key) => {
     const chips = options.map(([id, text]) => el("button", { type: "button", role: "radio", class: "chip choice", "aria-pressed": String(want[key] === id), "aria-checked": String(want[key] === id), onclick: () => {
       want[key] = id;
@@ -90,22 +103,25 @@ function drawBlank(project = null) {
   };
   const free = el("button", { type: "button", role: "switch", class: "toggle", "aria-checked": "false", "aria-label": "Free hand", onclick: () => free.setAttribute("aria-checked", String(want.free = !want.free)) });
   const wish = el("input", { class: "input", placeholder: "Anything it should know? (optional)", "aria-label": "Anything it should know?", maxlength: "2000", onkeydown: (ev) => { if (ev.key === "Enter" && !go_.disabled) go_.click(); } });
+  const about = el("textarea", { class: "input", rows: "4", placeholder: "What it is about, and the facts it should hold", "aria-label": "What it is about", maxlength: "20000", oninput: () => check() });
   const go_ = button(state.ready ? "Write it" : "Download and write it", async () => {
-    const book = await post("/api/docs", { ...want, wish: wish.value, chat: from ?? "", install: true });
+    const isOwn = want.project === OWN;
+    const book = await post("/api/docs", { ...want, project: isOwn ? null : want.project, ...(isOwn ? { about: about.value } : {}), wish: wish.value, chat: from ?? "", install: true });
     state.books.unshift(book);
     void go("refresh");
     await turn(() => openBook(book.id));
   }, { primary: true });
-  const talks = from !== null && app.state.chats?.some((c) => c.id === from);
   const name = el("h1");
   const check = () => {
-    go_.disabled = want.project === null && !talks;
-    name.textContent = want.project ?? "Your documentation";
+    const isOwn = want.project === OWN;
+    about.hidden = !isOwn;
+    go_.disabled = isOwn ? about.value.trim() === "" : want.project === null && !talks;
+    name.textContent = isOwn || want.project === null ? "Your documentation" : want.project;
   };
   check();
   view().replaceChildren(el("div", { class: "docs open-page" }, bar(null), el("div", { class: "spread" },
     strip("New documentation"), el("section", { class: "leaf left" },
-      names.length === 0 && !talks ? el("p", { class: "note", text: "Add a project first: a documentation is about one." }) : row("What is it about?", [...(talks ? [[null, "What we said in this chat"]] : []), ...names.map((n) => [n, n])], "project"),
+      row("What is it about?", [...(talks ? [[null, "What we said in this chat"]] : []), ...names.map((n) => [n, n]), [OWN, "Something else…"]], "project"), about,
       row("Who is it for?", AUDIENCES, "audience"), wish,
       el("label", { class: "free" }, free, el("span", {}, el("strong", { text: "Free hand" }), el("small", { text: "The model plans up to 20 pages its own way. For strong models." }))),
       el("div", { class: "row" }, go_), !state.ready && el("p", { class: "note", text: `The first time, the parts for the site are downloaded: ${state.install}. The writing starts at once.` })),

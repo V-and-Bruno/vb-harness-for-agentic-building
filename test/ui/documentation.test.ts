@@ -117,6 +117,10 @@ test("the routes keep to this computer's rules", () => withDir((tmp) => withUi(t
   assert.deepEqual([state.ready, state.books.length, state.looks.length], [false, 1, 8]);
   assert.match((await ui.post(`/api/docs/${state.books[0].id}/open`)).json.error, /must be downloaded first/, "never without a yes");
   assert.match((await ui.post("/api/docs", { install: true })).json.error, /choose a project first/);
+  assert.match((await ui.post("/api/docs", { install: true, about: "  " })).json.error, /what it is about/);
+  await ui.post("/api/docs", { install: false, about: "How we bake sourdough" }); // stops at the download, after the user's words were kept
+  const [own] = (await ui.get("/api/chats")).json;
+  assert.deepEqual((await ui.get(`/api/chats/${own.id}`)).json.messages.map((m: any) => m.content), ["How we bake sourdough"]);
   assert.equal((await ui.post("/api/docs", { install: true, project: "../x" })).status >= 400, true);
   const books = new Books(ui.home);
   const book = books.create({ chatId: "c1", project: null, audience: "both", free: false, model: "m", title: "Oven" });

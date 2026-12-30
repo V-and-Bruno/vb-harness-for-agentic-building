@@ -1637,3 +1637,20 @@ With a small model, the investigation before planning almost never called `finis
   beforehand: main file read and handed on in 5 of 6, as before, for 38 % fewer prompt tokens; two of the six took more tokens than before. One run was repeated, as the model server had been
   stopped. This shows the same findings for less work, not better builds.
 - **Tried and dropped:** keeping key lines or the newest results when a long conversation is shortened. It read less again but took 29 % more tokens and found the main file less often.
+
+## Agent: a folder, a question, and that is all (1.11.0)
+
+The owner found Agent too complicated: a question about sending files before every chat with an online model read like a warning of danger.
+
+- **The question is gone, the fact stays.** The user chooses the folder and the model and presses Send; the line under the box says all the time that what is read goes to that model. The server still
+  refuses a request that does not say so.
+- **A new chat begins in the folder used last.** It stands above the text and can be taken off.
+- **Outside the folders a model sees names only** (`locate_files`): no contents, nothing hidden, no folders of programs. To open a place it must ask (`open_files`), and every time that is the user's click, for
+  every model and level, as a file could tell the model to ask. A yes counts for the chat; a file is reached by opening the folder it is in.
+- **Three levels, by what they ask:** Careful ticks nothing, Balanced leaves deleting and overwriting unticked, Quick carries the list out as soon as the answer is there. The page does that, with the same
+  request as the button "Do it", so a reply can still only make a list (I16), and Undo works as always.
+- **Quick does not cover a command of the model's own:** once a file was seen, that needs a click (I16).
+- **Quick warns once per model** unless `assistants.json` says `"quick": true`. No is Balanced. "Don't show me this again" is kept in the browser.
+- **The mascot sits on the text box,** in one place, instead of below a text that grows. It fades when the user scrolls up to read.
+- **A book opens by its cover.** The shelf turned its covers without depth, which looked like squeezing: the perspective stood on the wrong element.
+- **A documentation can be about anything:** "Something else…" takes the user's own words, which become a chat the book is written from.

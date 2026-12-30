@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { type Config, profileFor } from "../config.ts";
 import { ConfigError, GitError, ModelUnavailableError, ParseError, messageOf } from "../errors.ts";
 import type { Env } from "../exec.ts";
+import { basename } from "../fsx.ts";
 import { Designs } from "../figma/designs.ts";
 import { FigmaSource } from "../figma/source.ts";
 import { FigmaTools } from "../figma/tools.ts";
@@ -401,6 +402,10 @@ export class Conversation {
     const id = randomBytes(8).toString("hex");
     events.event("command", { id, command: c.command, description: c.description, action: c.action, writtenFor: SHELL, waits: !(trusted && clean), standsOut: standsOut(c.command), hasRead: !clean });
     if ((trusted && clean) || signal.aborted) return !signal.aborted;
+    return this.#answerTo(id, signal, events);
+  }
+
+  async #answerTo(id: string, signal: AbortSignal, events: EventSink): Promise<boolean> {
     const no = (): void => { this.answerCommand(id, false); };
     signal.addEventListener("abort", no, { once: true });
     try {
@@ -410,6 +415,16 @@ export class Conversation {
       signal.removeEventListener("abort", no);
       events.event("commandOver", { id });
     }
+  }
+
+  // Another folder is opened by the user alone, whichever model asks and whatever it has seen. Their yes counts for this chat.
+  async #mayOpen(chatId: string, folder: string, why: string, signal: AbortSignal, events: EventSink): Promise<boolean> {
+    if (signal.aborted) return false;
+    const id = randomBytes(8).toString("hex");
+    events.event("command", { id, folder, name: basename(folder), why, waits: true });
+    if (!await this.#answerTo(id, signal, events)) return false;
+    this.#o.chats.update(chatId, (c) => { if (c.agent !== undefined && !c.agent.folders.includes(folder)) c.agent.folders.push(folder); });
+    return true;
   }
 
   // Agent looks into the folders the user opened (I16). It has tools of its own and none of the others: no tool servers, skills,
@@ -426,7 +441,8 @@ export class Conversation {
     const care = chat.agent?.care ?? "balanced";
     const draft = new Draft(folders, care);
     const lastUser = String(chat.messages.findLast((m) => m.role === "user")?.content ?? "");
-    const bench = new FolderBench(folders, room, events, { env: agent.env, home: agent.place.own, signal, withCode, draft, question: lastUser, allow: (c, untouched) => this.#allow(c, { trusted: agent.trusts(profile), clean: untouched && onlyTheUsersWords(chat) }, signal, events) });
+    const bench = new FolderBench(folders, room, events, { env: agent.env, home: agent.place.own, signal, withCode, draft, question: lastUser, allow: (c, untouched) => this.#allow(c, { trusted: agent.trusts(profile), clean: untouched && onlyTheUsersWords(chat) }, signal, events),
+      outside: { place: agent.place, open: (folder, why) => this.#mayOpen(chat.id, folder, why, signal, events) } });
     const system = renderPrompt("agent_system", { folders: folders.labels, tools: native, commands: native ? [] : describeCommands(withCode), writtenFor: SHELL, most: MOST[care] });
     // The model learns what became of its lists.
     const told: Chat = { ...chat, messages: chat.messages.map((m) => (m.changes === undefined ? m : { ...m, content: `${m.content ?? ""}\n\n(${agent.carrier.tell(m.changes)})` })) };
@@ -482,7 +498,7 @@ export class Conversation {
     const unfound = finish === "stopped" ? [] : notInSources(text, `${question}\n${bench.seen}`).filter((n) => !named.has(n));
     const usage = sumUse(uses);
     // Nothing is changed here: the list waits for the user.
-    const changes = finish === "stopped" || draft.wishes.length === 0 ? {} : { changes: agent.carrier.create(chat.id, chat.agent?.folders ?? [], care, draft.wishes).id };
+    const changes = finish === "stopped" || draft.wishes.length === 0 ? {} : { changes: agent.carrier.create(chat.id, folders.places, care, draft.wishes).id };
     if (text.trim() !== "" || thinking !== "") {
       this.#o.chats.append(chat.id, { role: "assistant", mode: "agent", ...changes, content: text, model: `${profile.name} · ${model}`, finish, buildable: false, read: bench.steps, ...(unfound.length === 0 ? {} : { unfound }),
         ...(thinking === "" ? {} : { thinking }), ...(time.ms === null ? {} : { thinkingMs: time.ms }), ...(usage === null ? {} : { usage }) });

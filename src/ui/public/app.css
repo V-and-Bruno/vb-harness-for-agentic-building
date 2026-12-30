@@ -1212,12 +1212,24 @@ button.chip { border: 0; background: none; color: inherit; font-family: inherit;
 .shelf-page { max-width: 1040px; margin: 0 auto; padding: 34px 28px 60px; }
 .shelf-page h3 { margin: 26px 0 12px; color: var(--faint); }
 .shelf-page h2 + .books { margin-top: 22px; }
-.books { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 22px; perspective: 1400px; }
-.book { display: grid; align-content: start; gap: 9px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+.books { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 26px 22px; }
+.book { position: relative; perspective: 900px; display: grid; align-content: start; gap: 9px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
 .book-face { position: relative; display: flex; flex-direction: column; gap: 9px; aspect-ratio: 3 / 4; padding: 20px 16px 16px 24px; overflow: hidden; border-radius: 3px 9px 9px 3px; background: linear-gradient(160deg, color-mix(in srgb, var(--mark) 24%, var(--ground)), var(--ground) 72%); color: var(--ink); box-shadow: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 10px 22px rgb(0 0 0 / 0.32); transform-origin: left center; transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.3, 1); }
 .book-face::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 9px; background: linear-gradient(90deg, rgb(0 0 0 / 0.28), transparent); }
 .book-face::after { content: ""; position: absolute; left: 24px; bottom: 16px; width: 34px; height: 5px; background: var(--mark); transform: var(--lean); }
-.book:is(:hover, :focus-visible) .book-face { transform: rotateY(-17deg) translateX(4px); }
+/* The pages below the cover: they show when it opens a little. */
+.book:not(.blank)::before { content: ""; position: absolute; inset: 3px 4px auto 2px; aspect-ratio: 3 / 4; border-radius: 2px 7px 7px 2px; background: repeating-linear-gradient(90deg, #d9d5cb 0 1px, #f4f1ea 1px 3px) right / 9px 100% no-repeat, #f4f1ea; opacity: 0; transition: opacity 0.12s; }
+.book:not(.blank):is(:hover, :focus-visible)::before { opacity: 1; }
+.book:not(.blank):is(:hover, :focus-visible) .book-face { transform: rotateY(-32deg); }
+/* The cover of a book that was clicked, over its open page. */
+.open-page { position: relative; overflow: clip; }
+.book-cover { position: absolute; z-index: 3; inset: 0 18px 18px; perspective: 5200px; perspective-origin: 50% 50%; pointer-events: none; }
+.book-cover .book-face { width: 100%; height: 100%; aspect-ratio: auto; transform: none; transition: none; backface-visibility: hidden; padding: 6% 7%; border-radius: 4px 10px 10px 4px; animation: cover-opens 0.75s cubic-bezier(0.45, 0.05, 0.25, 1) forwards; }
+.book-cover .book-face strong { font-size: 34px; }
+.book-cover .book-face > span { max-width: 420px; font-size: 15px; }
+.book-cover .book-face img { width: 64px; height: 64px; }
+.book-cover .book-face::after { left: 7%; bottom: 8%; }
+@keyframes cover-opens { 0%, 12% { transform: none; } 100% { transform: rotateY(-100deg); } }
 .book-face strong { font: 800 18px/1.16 var(--headings, inherit); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .book-face > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: var(--soft); font-size: 12.5px; line-height: 1.4; }
 .book-face img { width: 34px; height: 34px; object-fit: contain; object-position: left; }
@@ -1225,7 +1237,7 @@ button.chip { border: 0; background: none; color: inherit; font-family: inherit;
 .book-foot b { font-weight: 600; color: var(--at-work); }
 .book-foot b[data-state="failed"] { color: var(--danger); }
 .book-foot b[data-state="stopped"] { color: var(--warn); }
-.book.blank .book-face { align-items: center; justify-content: center; gap: 12px; padding: 16px; border: 1.5px dashed var(--edge); background: none; box-shadow: none; color: var(--dim); text-align: center; view-transition-name: blank-book; }
+.book.blank .book-face { align-items: center; justify-content: center; gap: 12px; padding: 16px; border: 1.5px dashed var(--edge); background: none; box-shadow: none; color: var(--dim); text-align: center; }
 .book.blank .book-face::after, .book.blank .book-face::before { display: none; }
 .book.blank:hover .book-face { border-color: var(--accent); color: var(--text); }
 .book.blank strong { font-size: 14px; }
@@ -1234,7 +1246,7 @@ button.chip { border: 0; background: none; color: inherit; font-family: inherit;
 .view:has(> .open-page) { padding: 0; }
 .open-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 10px 18px 18px; }
 .docs-bar { display: flex; align-items: center; gap: 6px; padding-bottom: 10px; flex-wrap: wrap; }
-.spread { flex: 1; display: grid; grid-template: auto minmax(0, 1fr) / minmax(230px, 290px) minmax(0, 1fr); min-height: 0; overflow: hidden; border-radius: 10px; background: var(--ground); color: var(--ink); box-shadow: 0 12px 34px rgb(0 0 0 / 0.3); view-transition-name: blank-book; }
+.spread { flex: 1; display: grid; grid-template: auto minmax(0, 1fr) / minmax(230px, 290px) minmax(0, 1fr); min-height: 0; overflow: hidden; border-radius: 10px; background: var(--ground); color: var(--ink); box-shadow: 0 12px 34px rgb(0 0 0 / 0.3); }
 .strip { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; min-height: 62px; padding: 9px 22px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); background: var(--leaf); }
 .strip strong { flex: none; max-width: 45%; overflow: hidden; color: var(--mark); font: 600 20px/1.2 var(--headings, inherit); text-overflow: ellipsis; white-space: nowrap; }
 .strip > span { overflow: hidden; color: var(--soft); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
@@ -1283,7 +1295,7 @@ button.chip { border: 0; background: none; color: inherit; font-family: inherit;
 .b-cards > ul > li { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--corner, 6px); }
 .docs-body { flex: 1; display: grid; min-height: 0; }
 .docs-body.busy { opacity: 0.5; pointer-events: none; }
-.site { color-scheme: dark; width: 100%; height: 100%; border: 0; border-radius: 10px; background: var(--ground); box-shadow: 0 12px 34px rgb(0 0 0 / 0.3); view-transition-name: blank-book; }
+.site { color-scheme: dark; width: 100%; height: 100%; border: 0; border-radius: 10px; background: var(--ground); box-shadow: 0 12px 34px rgb(0 0 0 / 0.3); }
 .fresh .site { animation: opened 0.7s cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes opened { from { opacity: 0; scale: 0.94; } }
 .paints { display: flex; gap: 3px; padding-right: 8px; }
@@ -1301,7 +1313,6 @@ button.chip { border: 0; background: none; color: inherit; font-family: inherit;
 .pictures img { width: 100%; height: 100%; object-fit: contain; }
 .pictures .icon { position: absolute; right: -5px; top: -5px; color: var(--warn); }
 .input.hand { width: 100%; min-height: 52vh; font: 13px/1.6 var(--mono); }
-::view-transition-group(blank-book) { animation-duration: 0.42s; animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1); }
 @media (max-width: 820px) { .spread { grid-template: none / 1fr; overflow: auto; } .leaf { overflow: visible; } .leaf.left { border-right: 0; } }
 @media (prefers-reduced-motion: reduce) { .book-face, .contents li, .doc-pen, .fresh .site { transition: none; animation: none; } .book:is(:hover, :focus-visible) .book-face { transform: none; } }
 :root[data-mode="light"] .site { color-scheme: light; }
@@ -1421,7 +1432,10 @@ button.chip { border: 0; background: none; color: inherit; font-family: inherit;
 .build .top { display: flex; align-items: center; }
 .build .top > .mascot { margin: 6px -4px 4px 10px; }
 .build .top > .head { flex: 1; min-width: 0; }
-.with-mascot { min-height: 76px; gap: 8px; }
+.with-mascot { min-height: 76px; gap: 8px; } /* room for the mascot, which sits on the text box */
+.box { position: relative; }
+.perch { position: absolute; right: 14px; bottom: calc(100% - 5px); pointer-events: none; transition: opacity 0.15s; }
+.perch.away { opacity: 0; }
 /* It takes the place of the spinner; switched off in Settings, the spinner is back. */
 :root:not([data-mascot="off"]) :is(.top > .mascot:not([hidden]) + .head, .with-mascot .working) > .spin { display: none; }
 :root[data-mascot="off"] .mascot { display: none; }
