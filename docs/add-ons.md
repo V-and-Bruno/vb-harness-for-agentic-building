@@ -13,7 +13,7 @@ An add-on gives VB Harness a page of its own at the side, and can answer your ch
 
 It has a place of its own below **Add-ons** from then on. The three dots have its settings, updates, the off switch and **Remove**.
 
-**A model is not needed to open one.** Choose **Choose later**, and you are asked when the add-on wants to write something with it.
+**A model is not needed to open one.** Pick **Choose later**, and you are asked when the add-on wants to write something with it.
 
 ## Ask about it in a chat
 
