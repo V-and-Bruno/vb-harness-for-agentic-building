@@ -77,11 +77,24 @@ export async function runSafe(name: string, on: { cwd: string; files: readonly s
 export interface OwnCommand { command: string; description: string; action: string; path: string; /** the model said that it takes the risk */ risk: boolean }
 export const MAX_OWN = 2000;
 
+// Code that runs other code out of a text: the user could not see what they say yes to.
+const HIDES = /(?:^|\s)-e(?:nc?|ncodedc\w*)?\s+[A-Za-z0-9+/=]{16,}|FromBase64String|\bbase64\s+(?:-d|-D|--decode)\b|\b(?:iex|Invoke-Expression|eval)\b|\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|python\d?|perl|node|powershell|pwsh|cmd)\b/i;
+const STANDS_OUT: readonly (readonly [what: string, sign: RegExp])[] = [
+  ["go online", /https?:|ftp:|\\\\\w|\b(?:curl|wget|iwr|irm|Invoke-(?:WebRequest|RestMethod)|Start-BitsTransfer|Net\.\w+|ssh|scp|sftp|rsync|ftp|nc|ncat|telnet|ping|nslookup|dig|Resolve-DnsName|Test-(?:Net)?Connection|git|npm|npx|pip|winget)\b/i],
+  ["change or delete files", /\b(?:Remove-\w+|rm|del|erase|rmdir|rd|unlink|Move-Item|mv|move|Copy-Item|cp|copy|Rename-Item|ren|Set-\w+|Add-Content|Out-File|Clear-\w+|New-Item|mkdir|touch|tee|dd|chmod|chown|truncate|Format-Volume|reg)\b|\bsed\s+-i|>/i],
+  ["reach outside the open folder", /\b[a-z]:[\\/]|\.\.(?:[\\/]|$|\s)|~|\$(?:HOME|env:|\{?env)|%\w+%|(?:^|[\s"'=(])[\\/]\w/i],
+  ["start another program", /\b(?:Start-\w+|Invoke-\w+|schtasks|crontab|nohup|sudo|runas)\b/i],
+];
+
+/** What a command shows that it may do. A help for the reader and no proof: nothing on the list does not mean that it is harmless. */
+export const standsOut = (command: string): string[] => STANDS_OUT.flatMap(([what, sign]) => (sign.test(command) ? [what] : []));
+
 /** @returns the command to put before the user. @throws ParseError when the model left out what the user must know, or did not take the risk */
 export function checkOwn(c: OwnCommand): OwnCommand {
   if (c.command.trim() === "" || c.command.length > MAX_OWN) throw new ParseError(`the command must have between 1 and ${MAX_OWN} characters`);
   // What is approved is what is seen: nothing that hides or turns around a part of it.
   if (/[^\P{C}\n\t]/u.test(c.command)) throw new ParseError("the command holds hidden characters");
+  if (HIDES.test(c.command)) throw new ParseError("the command runs code that the user cannot read in it. Write out what it does");
   if (c.description.trim() === "" || c.action.trim() === "") throw new ParseError("say what the command is for, and what it does");
   if (!c.risk) throw new ParseError("this command is not from the list, so nobody checked it. Use one of the list if you can. If not, ask again and confirm that you take the risk");
   return { ...c, command: c.command.trim(), description: c.description.trim().slice(0, 300), action: c.action.trim().slice(0, 300) };

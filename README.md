@@ -82,7 +82,7 @@ You need [Node.js 22.18+](#requirements), git, and a model server; [LM Studio](h
 [Ollama](https://ollama.com/) is the easiest. Then:
 
 ```bash
-git clone https://github.com/V-and-Bruno/vb-harness-for-agentic-building.git
+git clone --depth 1 https://github.com/V-and-Bruno/vb-harness-for-agentic-building.git
 cd vb-harness-for-agentic-building
 npm start
 ```
@@ -234,7 +234,7 @@ VB Harness is made by V and Bruno, an engineering and design company. We build t
 ## Install
 
 ```bash
-git clone https://github.com/V-and-Bruno/vb-harness-for-agentic-building.git
+git clone --depth 1 https://github.com/V-and-Bruno/vb-harness-for-agentic-building.git
 cd vb-harness-for-agentic-building
 npm start -- --version
 ```
@@ -379,8 +379,15 @@ in them, and write a summary or a table.
 - **It can run a few safe commands**, such as disk space, the largest files or files that are there twice. They are written in the harness and only
   look.
 - **It can write a command of its own when nothing else will do.** The model must take the risk, and you see what the command is for, what it does and its
-  code. It runs once, after your click. Nobody checked it, and it can reach anything on your computer, so read it first. Assistants marked
-  `ownCommands` in `assistants.json` (Claude, GPT, Gemini and OpenCode) run theirs without the click; you still see each one.
+  code. It runs once, after your click.
+
+  > **Warning: this is an escape hatch.** Such a command is not held to the folders you opened, can go online, and is not covered by Undo. Nobody
+  > checked it. A file someone else wrote can hold a hidden order for the model, so say yes only to what you asked for.
+  >
+  > `"ownCommands": true` in `assistants.json` (Claude, GPT, Gemini and OpenCode) skips the click only while the chat holds nothing but your own
+  > words. Once the model has seen a file, a list, a picture or any result, it must ask. What you paste counts as your words. Take the
+  > setting out to be asked every time.
+
 - For now Agent works with Claude, OpenCode and models from a server such as LM Studio. GPT and Gemini cannot be held to answering only, so they are not offered.
 - Paired phones do not have Agent.
 

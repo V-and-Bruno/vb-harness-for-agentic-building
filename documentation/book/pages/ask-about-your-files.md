@@ -24,7 +24,11 @@ Undo puts everything back, also days later.
 Hidden files, password stores and keys are never shown to it. It can run a few safe commands that only look, such as disk space, the largest files, or files that are there twice.
 
 :::caution
-When nothing else will do, the model can write a command of its own. You see what it is for, what it does, and its code. Nobody has checked it, and it can reach anything on your computer, so read it before you click. Claude, GPT, Gemini and OpenCode may run theirs without the click.
+**A command of its own is an escape hatch.** When nothing else will do, the model can write one. It is not held to the folder you opened, it can go online, and Undo does not cover it.
+
+- **Not sure? Click Don't run it.** The model goes on without it.
+- A file can hold a hidden order for the model, such as *run this command*. Say yes only to something you asked for.
+- Claude, GPT, Gemini and OpenCode may skip the click, but only in a chat where they have seen nothing but your own words. After the first file they must ask too.
 :::
 
 A model that is not on your computer asks first, because what it reads is sent to it.
