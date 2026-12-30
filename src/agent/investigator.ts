@@ -14,6 +14,7 @@ import type { Events } from "../state/events.ts";
 import type { RunStore } from "../state/run-store.ts";
 import { clip } from "../text.ts";
 import { TAG } from "../untrusted.ts";
+import { News } from "./news.ts";
 import { Session } from "./session.ts";
 import { CHECK_TOOLS, Toolbox } from "./toolbox.ts";
 
@@ -325,7 +326,7 @@ export function buildFindingsFromEvidence(
  * Before planning in agent mode: an agent that can read, search and run the project's checks, but not change files,
  * explores the repository for the request. Its findings go to the planner as model output (fenced, I9), so plans start
  * from the code as it is. They are kept in the run's investigation.md, which a resumed run reuses.
- * When it stops without calling finish, the harness asks once without tools for a short summary and always builds
+ * It ends by itself when several calls in a row show nothing new (News). When it stops without calling finish, the harness asks once without tools for a short summary and always builds
  * deterministic findings from the recorded tool calls (never handing on only a last chat announcement).
  * @returns the findings, or null when nothing was recorded or summarized
  */
@@ -335,19 +336,22 @@ export async function investigate({ client, config, store, worktree, stack, runn
   if (saved !== null) return saved;
   const subject = "investigation";
   const evidence: EvidenceCall[] = [];
+  const news = new News();
   const toolbox = new Toolbox({ root: worktree.root, stack, settings: config.agent, runner, worktree });
   const origCall = toolbox.call.bind(toolbox);
   toolbox.call = async (name, args) => {
     const out = await origCall(name, args);
     if (name !== "finish") {
-      evidence.push({ tool: name, args: typeof args === "object" && args !== null && !Array.isArray(args) ? { ...args } : {}, output: out });
+      const call = { tool: name, args: typeof args === "object" && args !== null && !Array.isArray(args) ? { ...args } : {}, output: out };
+      evidence.push(call);
+      news.add(name, call.args, unwrapFence(out));
     }
     return out;
   };
   const checks = [...stack.gates.values()].filter((g) => g.scope !== "touched").map((g) => g.name).join(", ");
   events.emit("map", "stage_started", { subject });
   const session = new Session({
-    client, role: "planner", system: renderPrompt("agent_investigate_system", { checks }), toolbox, label: "investigate",
+    client, role: "planner", system: renderPrompt("agent_investigate_system", { checks }), toolbox, label: "investigate", isEnough: () => news.isOver,
     onStep: (s) => {
       if (s.kind !== "tool") return;
       if (s.ok) events.emit("map", "accepted", { subject: `${s.tool}: ${s.outcome}`.slice(0, 160) });
@@ -366,8 +370,8 @@ export async function investigate({ client, config, store, worktree, stack, runn
     }
   };
   try {
-    const { finished } = await session.run(renderPrompt("agent_investigate_user", { request }), config.agent.maxInvestigateSteps);
-    events.emit("map", "stage_finished", { subject, detail: `${session.steps} tool calls${finished === null ? ", stopped without finishing" : ""}` });
+    const { finished, stopped } = await session.run(renderPrompt("agent_investigate_user", { request }), config.agent.maxInvestigateSteps);
+    events.emit("map", "stage_finished", { subject, detail: `${session.steps} tool calls${finished !== null ? "" : stopped === "enough" ? ", nothing new came up any more" : ", stopped without finishing"}` });
     if (finished !== null && finished.trim() !== "") {
       writeAtomic(file, finished);
       return finished;
