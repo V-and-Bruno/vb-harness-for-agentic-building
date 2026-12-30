@@ -1690,3 +1690,10 @@ An add-on's knowledge was locked in its page. To let a chat use it, people had t
 - **Asked again only for more.** The yes is compared part by part: an update that wants less, or changes only words, asks nothing.
 - **Browsers do not start a module worker in a frame without an origin,** so a plain one loads the modules.
 - Left out for now: assistants in Chat, which need an address to call.
+
+## Tools of add-ons for an assistant in Chat (1.14.0)
+
+- **A door for each question, not a server that stays.** An assistant is a program of its own and calls tools only at an address. It gets a free port on this computer with 128 random bits in the path, which ends with its answer. The app's own
+  address was not used: it demands the page's token and Origin, and an exception there would weaken every other route.
+- **The same way in.** Its calls go through the same checks as those of any model: the user is asked before an online model sees anything, and what a tool answered counts as seen.
+- Its name holds a "_", which the name of a user's own tool server cannot, so the two never clash.

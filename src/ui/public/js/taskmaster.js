@@ -4,7 +4,7 @@
 import { REMOTE, app, get, go, post } from "./api.js";
 import { nameOf } from "./composer.js";
 import { $, announce, button, confirmed, copy, dialog, el, icon, menu, problem, redraw } from "./dom.js";
-import { cutList, freeName, listNames, renameList, shortName } from "./lists.js";
+import { cutList, dropList, freeName, listNames, renameList, shortName } from "./lists.js";
 import { merge } from "./merge.js";
 import { lineOf, pad } from "./pad.js";
 import { editReminder, nextReminder, onReminders, reminderList, unread, when } from "./reminders.js";
@@ -166,6 +166,13 @@ export async function drawTaskmaster() {
     const box = dialog(title, el("div", { class: "stack" }, note && el("p", { class: "note", text: note }), input), [button("Cancel", () => box.close()), button(yes, done, { primary: true })]);
     input.select();
   };
+  const remove = async (name) => {
+    const lines = cutList(whole(), name).body.split("\n").filter((l) => l.replace(/^\s*(?:[-*]\s*(?:\[.?\])?|\d+\.)\s*/, "").trim() !== "").length;
+    if (lines > 0 && !await confirmed(`Delete ${shortName(name)}?`, `The list and its ${lines === 1 ? "one line" : `${lines} lines`} are gone for good.`, "Delete", true)) return;
+    put(dropList(whole(), name), null);
+    announce(`${name} is deleted`);
+    editor.node.focus();
+  };
   const drawScopes = () => {
     const text = whole();
     const tab = (id, label) => el("button", { type: "button", role: "tab", class: "tm-scope", "aria-selected": String(activeList === id), title: label, onclick: () => put(whole(), id) }, shortName(label));
@@ -175,12 +182,13 @@ export async function drawTaskmaster() {
         const free = freeName(now, name);
         put(cutList(now, free).whole("- [ ] "), free);
       }) }, icon("plus"), "New list"),
-      activeList !== null && el("button", { type: "button", class: "tm-scope add", title: `Rename ${activeList}`, onclick: () => askName("Rename the list", "", "Rename", activeList, (name) => {
+      ...(activeList === null ? [] : [el("button", { type: "button", class: "tm-scope add", title: `Rename ${activeList}`, onclick: () => askName("Rename the list", "", "Rename", activeList, (name) => {
         const now = whole();
         if (name === activeList) return;
         const free = freeName(now, name);
         put(renameList(now, activeList, free), free);
-      }) }, icon("edit"), "Rename"));
+      }) }, icon("edit"), "Rename"),
+      el("button", { type: "button", class: "tm-scope add", title: `Delete ${activeList}`, onclick: () => void remove(activeList) }, icon("trash"), "Delete")]));
   };
   const tools = textTools(editor);
   const more = el("button", { type: "button", class: "icon-btn", title: "More", "aria-label": "More", "aria-haspopup": "menu", onclick: () => menu(more, [

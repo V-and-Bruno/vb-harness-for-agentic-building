@@ -13,7 +13,7 @@ An add-on gives VB Harness a page of its own at the side, and can answer your ch
 
 It has a place of its own below **Add-ons** from then on. The three dots have its settings, updates, the off switch and **Remove**.
 
-**A model is not needed to open one.** Choose **Choose later**, and you are asked when the add-on wants to write something with it.
+**A model is not needed to open one.** Pick **Choose later**, and you are asked when the add-on wants to write something with it.
 
 ## Ask about it in a chat
 
@@ -23,8 +23,8 @@ also while the add-on is closed, and *Looked things up* above the answer shows w
 - Tools only read. They change nothing.
 - A model on your computer may use them at once. Before a model somewhere else sees anything, you are asked, once for each add-on and model.
 - In Agent, where a model can read your files, you are asked each time it wants to send free text to an address, and you see that text.
-- The VB Harness window must stay open. In Chat the model must be able to call tools; in Agent any model works.
-- Not in Build, on a paired phone or in reminders. In Chat, Claude, GPT, Gemini and OpenCode do not have them yet.
+- The VB Harness window must stay open. In Chat the model must be able to call tools; in Agent any model works. Claude has them in both.
+- Not in Build, on a paired phone or in reminders. In Chat, GPT, Gemini and OpenCode do not have them yet; in Agent they do.
 
 ## What you could build
 
@@ -96,11 +96,12 @@ What can still break an add-on: the service it reads changes its answers, or ano
 - **A tool runs sealed.** Each call gets a hidden frame without an origin, and in it a worker: no page, no storage of its own, no internet. It is gone afterwards, so one call cannot pass anything to the next.
   It can only ask VB Harness for what the add-on stored, its settings, and the addresses that this one tool names, with `GET`, or with `POST` where the card showed that. A tool that names no address has no way
   out at all, which is why it never needs a click.
+- **Claude calls tools at an address,** so in Chat it gets one: on this computer only, with a secret in it, for the tools of your add-ons and nothing else. It is closed when the reply is over.
 - **Only on this computer:** paired phones have no add-ons.
 
 What you must still judge: an add-on can send what it sees to the addresses you agreed to; a service could change something even on a `GET`; and a model can be wrong. Nobody checks the add-ons on GitHub.
 
 ## Which parts of VB Harness this is
 
-`src/addons/manifest.ts` (what `addon.json` may say), `store.ts` (the folders and decisions), `github.ts` (fetching), `bridge.ts` (what an add-on can ask for), `tools.ts` (tools in Chat and Agent),
+`src/addons/manifest.ts` (what `addon.json` may say), `store.ts` (the folders and decisions), `github.ts` (fetching), `bridge.ts` (what an add-on can ask for), `tools.ts` (tools in Chat and Agent), `door.ts` (their address for an assistant),
 `src/ui/routes/addons.ts`, the pages `src/ui/public/js/addons.js` and `addon-tools.js`, and `addon-kit/` (what add-ons load, the starter, the example and the prompt).

@@ -36,6 +36,17 @@ export function freeName(text, wanted) {
 /** @returns the page with the list called something else */
 export const renameList = (text, name, now) => text.split("\n").map((l) => (nameAt(l) === name ? `# ${now}` : l)).join("\n");
 
+/** @returns the page without that list and what is below it */
+export function dropList(text, name) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => nameAt(l) === name);
+  if (at < 0) return text;
+  const next = lines.findIndex((l, i) => i > at && nameAt(l) !== "");
+  const before = lines.slice(0, at).join("\n").trimEnd();
+  const after = next < 0 ? "" : lines.slice(next).join("\n");
+  return before === "" || after === "" ? before || after : `${before}\n\n${after}`;
+}
+
 /** @returns the name as a tab shows it: about 20 characters */
 export function shortName(name) {
   const all = [...name];
