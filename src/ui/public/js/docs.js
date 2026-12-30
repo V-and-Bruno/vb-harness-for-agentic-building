@@ -114,7 +114,7 @@ function drawBlank(project = null) {
 
 // --- an open book ---
 
-const bar = (book, ...more) => el("header", { class: "docs-bar" }, button("All documentation", async () => {
+const bar = (_book, ...more) => el("header", { class: "docs-bar" }, button("All documentation", async () => {
   state = await get("/api/docs").catch(() => state);
   await turn(drawShelf);
 }, { icon: "back", quiet: true }), el("span", { class: "grow" }), more);
@@ -240,7 +240,7 @@ const BLOCKS = { tip: "Tip", note: "Note", caution: "Caution", danger: "Danger",
 /** A page the way the site shows it, near enough: its blocks and pictures too. */
 function paper(book, text = "") {
   const root = document.createDocumentFragment();
-  let [into, lines, fenced] = [root, [], false];
+  let [into, lines, fenced] = [/** @type {any} */ (root), [], false];
   const flush = () => {
     if (lines.length > 0) into.append(markdown(lines.join("\n")));
     lines = [];

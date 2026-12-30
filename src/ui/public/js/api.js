@@ -3,11 +3,12 @@
 
 import { $, button, el } from "./dom.js";
 
-const TOKEN = document.querySelector('meta[name="harness-token"]')?.content ?? "";
+const TOKEN = /** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name="harness-token"]'))?.content ?? "";
 /** A phone in LAN mode: models, projects, code and settings stay on the computer. */
 export const REMOTE = !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 
 export class ApiError extends Error {
+  /** @param {string} message @param {number} status @param {any} [data] */
   constructor(message, status, data) {
     super(message);
     this.status = status;
@@ -15,6 +16,7 @@ export class ApiError extends Error {
   }
 }
 
+/** @param {string} path @param {any} [options] @returns {Promise<any>} */
 async function call(path, options) {
   let res;
   try {
@@ -34,7 +36,10 @@ async function call(path, options) {
 export const get = (path) => call(path);
 export const post = (path, body = {}, more = {}) => call(path, { ...more, method: "POST", headers: { "Content-Type": "application/json", "X-Harness-Token": TOKEN }, body: JSON.stringify(body) });
 
-/** For actions that first show the exact command: @returns {confirm: plan} or {done: result} */
+/**
+ * For actions that first show the exact command.
+ * @returns {Promise<{done?: any, confirm?: any}>} the plan to confirm, or the result
+ */
 export async function ask(path, body) {
   try {
     return { done: await post(path, body) };
@@ -50,10 +55,13 @@ export function banner(text, ...more) {
   $("banner").hidden = !text;
 }
 
-/** What the whole page shares. views is filled by app.js, so the parts need not import each other. */
+/**
+ * What the whole page shares; the server decides the shape of state, chat and projects. views is filled by app.js, so the parts need not import each other.
+ * @type {{state: any, projects: any[], chat: any, views: Record<string, (...args: any[]) => any>}}
+ */
 export const app = { state: { chats: [], models: [], efforts: [], configured: false }, projects: [], chat: null, views: {} };
 /** "A, B or C": every assistant that can be connected. */
-export const assistantNames = (type = "disjunction") => new Intl.ListFormat("en-GB", { type }).format(app.state.assistantNames ?? []);
+export const assistantNames = (type = /** @type {Intl.ListFormatType} */ ("disjunction")) => new Intl.ListFormat("en-GB", { type }).format(app.state.assistantNames ?? []);
 export const go = (view, ...args) => app.views[view](...args);
 
 let stateSeq = 0;

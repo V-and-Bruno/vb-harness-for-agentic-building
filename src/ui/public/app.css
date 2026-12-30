@@ -1189,13 +1189,18 @@ dialog[open] { animation: dialog-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
   .mp-cell i::after, .mp-tab::before, .mp-row::before { animation: none !important; transition: none !important; }
 }
 .remark.unproven { text-align: start; }
-.asking.wide { grid-template-columns: minmax(0, 1fr); }
-.asking.wide .found { display: grid; gap: 8px; padding-left: 0; }
+/* A command: only its code scrolls, so the warning and the buttons are always there. */
+.asking.wide { display: flex; flex-direction: column; align-items: stretch; max-height: calc(100dvh - 190px); }
+.asking.wide .found { display: flex; flex-flow: column nowrap; gap: 8px; padding-left: 0; min-height: 0; overflow-y: auto; }
+.asking.wide .found > * { flex: none; }
+.asking.wide .found > .code { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 110px; margin: 0; }
 .asking.wide .found p { margin: 0; }
 .asking.wide .row { justify-content: flex-end; }
 /* All of a command must be seen before it is allowed: lines wrap. */
 .asking.wide .code > .row { justify-content: flex-start; padding-right: 4px; }
-.asking.wide .code pre { max-height: 220px; overflow: auto; white-space: pre-wrap; }
+.asking.wide .code pre { min-height: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.asking.wide > .row { flex: none; align-items: center; }
+.asking.wide > .row > .note { margin: 0 auto 0 0; }
 button.chip { border: 0; background: none; color: inherit; font-family: inherit; }
 
 /* Documentation: the shelf, and the book that opens. A book wears the colours of its look: --light-… and --dark-…, set by the page. */

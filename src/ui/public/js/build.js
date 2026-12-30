@@ -244,7 +244,7 @@ function draw(card) {
   if (over) void loadResult(card);
   const changed = over ? card.result?.files ?? [] : [];
   redraw(parts.results, changed.map((f) => [f.path, f.added, f.removed]), () => results(card, changed));
-  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.online?.address, run.stopping, card.lost, running, all.length, card.events.length > 0], () => next(card, { running, done, all, facts }));
+  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.online?.address, run.stopping, card.lost, running, all.length, card.events.length > 0], () => next(card, { running, done, all }));
   redraw(parts.more.lastChild, [card.seq, over, run.error], () => details(card, facts));
   const passed = status === "done" && all.length > 0 && done === all.length;
   card.whole = passed;
@@ -317,6 +317,7 @@ function noteBox(card, question) {
 }
 
 /** What an error means for the user; the exact words follow it, smaller. */
+/** @type {[RegExp, string][]} */
 const PLAIN = [
   [/^planning failed/, "The model could not turn this into a plan. Try a smaller or clearer request, or a stronger model."],
   [/refused|unreachable|cannot (?:connect|reach)|ECONN|timed out/i, "The model did not answer. Is its program still running?"],

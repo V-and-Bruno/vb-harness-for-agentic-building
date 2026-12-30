@@ -8,6 +8,7 @@ const KINDS = { added: "new", deleted: "deleted", renamed: "renamed", binary: "n
 const MAX_COLOURED = 1500; // lines
 
 /** Which part of a changed line is different from the line it replaced: [from, to], or null when most of it is. */
+/** @returns {[number, number] | null} */
 function changedPart(text, other) {
   const most = Math.min(text.length, other.length);
   let [start, end] = [0, 0];

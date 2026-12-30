@@ -21,21 +21,32 @@ export function icon(name, cls = "") {
   return svg;
 }
 
-/** el("div", {class, text, title, onclick, ...}, children); null and false are left out. */
+/**
+ * el("div", {class, text, title, onclick, ...}, children); null and false are left out.
+ * @template {keyof HTMLElementTagNameMap} K
+ * @param {K} tag
+ * @param {Record<string, any>} [attrs]
+ * @param {any[]} children
+ * @returns {HTMLElementTagNameMap[K]}
+ */
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (value === null || value === undefined || value === false) continue;
     if (key === "text") node.textContent = value;
     else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-    else if (key === "value") node.value = value;
+    else if (key === "value") /** @type {any} */ (node).value = value;
     else node.setAttribute(key, value === true ? "" : value);
   }
   node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
 
-export const $ = (id) => document.getElementById(id);
+/**
+ * A part of index.html, or one the page made itself. A test holds that every name asked for exists.
+ * @param {string} id
+ */
+export const $ = (id) => /** @type {HTMLInputElement} */ (document.getElementById(id));
 
 /** Show why something failed next to what the user clicked, instead of the last message there. */
 function failAt(b, text) {
@@ -44,7 +55,13 @@ function failAt(b, text) {
   if (text) row.after(problem(text));
 }
 
-/** A button that is off while its action runs, and says why it failed. attrs.icon names an icon. */
+/**
+ * A button that is off while its action runs, and says why it failed. attrs.icon names an icon.
+ * @param {any} label
+ * @param {(b: HTMLButtonElement) => any} action
+ * @param {Record<string, any>} [attrs]
+ * @param {any} [before]
+ */
 export function button(label, action, { icon: name, primary, quiet, keep, ...attrs } = {}, before = []) {
   const b = el("button", { type: "button", class: `btn${primary ? " primary" : ""}${quiet ? " quiet" : ""}${keep ? " keep-btn" : ""}`, ...attrs }, name && icon(name), before, label);
   b.addEventListener("click", async () => {
@@ -113,7 +130,7 @@ export function menu(anchor, items, { right = false, focus = true } = {}) {
     if (step) {
       ev.preventDefault();
       if (all.length === 0) return;
-      const idx = all.indexOf(document.activeElement);
+      const idx = all.indexOf(/** @type {any} */ (document.activeElement));
       const next = idx === -1 ? (step > 0 ? 0 : all.length - 1) : (idx + step + all.length) % all.length;
       all[next]?.focus();
     } else if (ev.key === "Escape") {
@@ -137,7 +154,13 @@ export function comeForward() {
   if (document.documentElement.classList.contains("desktop")) window.open("about:blank#show"); // the desktop app takes this as "show the window"
 }
 
-/** A dialog. @returns {close}; actions are drawn at the bottom */
+/**
+ * A dialog; actions are drawn at the bottom.
+ * @param {string} title
+ * @param {any} body
+ * @param {any[]} [actions]
+ * @param {() => void} [onclose]
+ */
 export function dialog(title, body, actions = [], onclose = () => {}) {
   const box = el("dialog", { "aria-label": title }, el("div", { class: "row head" }, el("h2", { text: title }), el("span", { class: "grow" }),
     el("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: () => box.close() }, icon("x"))), body, el("div", { class: "row actions" }, actions));
@@ -147,10 +170,10 @@ export function dialog(title, body, actions = [], onclose = () => {}) {
   });
   document.body.append(box);
   box.showModal();
-  return { close: () => box.close(), actions: box.lastChild };
+  return { close: () => box.close(), actions: /** @type {HTMLElement} */ (box.lastChild) };
 }
 
-/** @returns whether the user said yes */
+/** @returns {Promise<boolean>} whether the user said yes */
 export function confirmed(title, text, yes, danger = false) {
   return new Promise((done) => {
     let answer = false;

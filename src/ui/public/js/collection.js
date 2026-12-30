@@ -9,7 +9,7 @@ import { share } from "./stamp.js";
 
 const PAGE = { width: 1280, height: 800 };
 const many = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
-const sizes = new ResizeObserver((all) => all.forEach(({ target, contentRect }) => { target.firstChild.style.transform = `scale(${contentRect.width / PAGE.width})`; }));
+const sizes = new ResizeObserver((all) => all.forEach(({ target, contentRect }) => { /** @type {HTMLElement} */ (target.firstChild).style.transform = `scale(${contentRect.width / PAGE.width})`; }));
 
 /** The page a build made, as a still picture: no script runs in it and it cannot be clicked. */
 export function still(runId) {

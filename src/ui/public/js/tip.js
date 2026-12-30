@@ -75,7 +75,7 @@ function look(target, byPointer) {
 export function wireTips() {
   document.addEventListener("pointerover", (ev) => { if (ev.pointerType !== "touch") look(ev.target, true); });
   document.documentElement.addEventListener("pointerleave", hide);
-  document.addEventListener("focusin", (ev) => { if (ev.target.matches(":focus-visible")) look(ev.target, false); });
+  document.addEventListener("focusin", (ev) => { if (/** @type {Element} */ (ev.target).matches(":focus-visible")) look(ev.target, false); });
   for (const name of ["focusout", "pointerdown", "keydown"]) document.addEventListener(name, hide, true);
   addEventListener("scroll", hide, { capture: true, passive: true });
   addEventListener("blur", hide);

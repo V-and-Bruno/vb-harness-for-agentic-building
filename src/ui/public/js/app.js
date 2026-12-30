@@ -426,7 +426,7 @@ for (const k of document.querySelectorAll("[data-key]")) k.textContent = isMac ?
 document.body.classList.toggle("no-side", remembered("noSide") === "1");
 wireComposer();
 wireTips();
-$("new-chat").addEventListener("click", openHome);
+$("new-chat").addEventListener("click", () => openHome());
 $("find").addEventListener("click", finder);
 $("open-taskmaster").hidden = REMOTE;
 $("open-docs").hidden = REMOTE;
@@ -467,7 +467,7 @@ $("chat-menu").addEventListener("click", () => {
   ]);
 });
 document.addEventListener("keydown", shortcut);
-document.querySelector(".main").addEventListener("pointerdown", (ev) => { if (!ev.target.closest(".side-toggle")) document.body.classList.remove("side-open"); });
+document.querySelector(".main").addEventListener("pointerdown", (ev) => { if (!/** @type {Element} */ (ev.target).closest(".side-toggle")) document.body.classList.remove("side-open"); });
 setInterval(() => {
   if (document.hidden) return;
   void syncLan();

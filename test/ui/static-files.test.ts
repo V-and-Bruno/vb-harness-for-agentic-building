@@ -43,3 +43,12 @@ test("a plain site is shown without a command, and stops", () => withDir(async (
   await previews.stop("project:site");
   await assert.rejects(fetch(view.url));
 }));
+
+test("every part of the page that a script asks for by name exists", () => {
+  const page = new URL("../../src/ui/public/", import.meta.url);
+  const scripts = fs.readdirSync(new URL("js/", page)).map((f) => fs.readFileSync(new URL(`js/${f}`, page), "utf8")).join("\n");
+  const made = new Set([...`${fs.readFileSync(new URL("index.html", page), "utf8")}\n${scripts}`.matchAll(/\bid(?:=|: )"([\w-]+)"/g)].map((m) => m[1]));
+  const asked = [...scripts.matchAll(/(?<![\w$])\$\("([\w-]+)"\)/g)].map((m) => m[1] ?? "");
+  assert.ok(asked.length > 50);
+  assert.deepEqual([...new Set(asked)].filter((id) => !made.has(id)), []);
+});
