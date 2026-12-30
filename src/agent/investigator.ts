@@ -35,6 +35,8 @@ export interface EvidenceCall {
   output: string;
 }
 
+/** Of the planner's prompt room. Code takes more tokens than the estimate says, and the reply needs its room too. */
+const EVIDENCE_SHARE = 0.2;
 const DEFAULT_EVIDENCE_TOKENS = 2400;
 const MIN_EVIDENCE_TOKENS = 200;
 const MAX_EXCERPT_LINES_PER_FILE = 14;
@@ -44,7 +46,6 @@ const CONTEXT_RADIUS = 1;
 
 const ANNOUNCEMENT_START = /^(?:i(?:'ll| will| am going to|'m going to)|let me|now (?:i(?:'ll| will)|let me)|first,? (?:i(?:'ll| will)|let me)|next,? (?:i(?:'ll| will)|let me)|starting by|i need to)\b/i;
 const FILE_OR_CODE_REF = /(?:^|[\s(`"'\[])(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]+|`[^`]{3,}`|\bline\s+\d+\b|\b[a-z][A-Za-z0-9_]*\(\)/i;
-const SHORT_TERMS = new Set(["api", "nav", "app", "faq", "seo", "rss", "env", "cli", "url", "tab", "sse", "mcp", "css", "svg", "lan", "utf", "bom"]);
 const STOP_WORDS = new Set((
   "the and for with that this from into have make add show use when what which while will should would could need want " +
   "change update create remove delete file files code page pages feature build like also only each all not are but can our your them they their " +
@@ -93,8 +94,9 @@ function isDefinitionLine(body: string): boolean {
 
 // Collect search terms strictly from the user request and the model's own search/find_symbol calls.
 function extractTerms(request: string, calls: readonly EvidenceCall[]): { requestTerms: string[]; searchTerms: string[] } {
-  const reqWords = [...new Set((request.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g) ?? [])
-    .filter((w) => SHORT_TERMS.has(w) || (w.length >= 4 && !STOP_WORDS.has(w))))];
+  // A word of three letters says little, unless it is written as an abbreviation.
+  const reqWords = [...new Set((request.match(/[A-Za-z][A-Za-z0-9_-]{2,}/g) ?? [])
+    .filter((w) => w.length >= 4 || w === w.toUpperCase()).map((w) => w.toLowerCase()).filter((w) => !STOP_WORDS.has(w)))];
   const rawSearch: string[] = [];
   for (const call of calls) {
     if (call.tool === "search") {
@@ -355,7 +357,7 @@ export async function investigate({ client, config, store, worktree, stack, runn
   const roomBudget = async (): Promise<number> => {
     try {
       const room = await client.promptRoom("planner");
-      return Math.max(MIN_EVIDENCE_TOKENS, Math.floor(room * 0.28));
+      return Math.max(MIN_EVIDENCE_TOKENS, Math.floor(room * EVIDENCE_SHARE));
     } catch (err) {
       if (err instanceof ModelUnavailableError || err instanceof ConfigError || err instanceof ContextOverflowError) {
         return DEFAULT_EVIDENCE_TOKENS;
