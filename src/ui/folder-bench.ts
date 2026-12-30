@@ -3,6 +3,7 @@
 
 import { ParseError } from "../errors.ts";
 import type { Env } from "../exec.ts";
+import type { ToolSet } from "../addons/tools.ts";
 import type { ToolDefinition } from "../agent/toolbox.ts";
 import { type Json, isObject } from "../parse.ts";
 import { fence } from "../untrusted.ts";
@@ -17,7 +18,7 @@ export interface FileRequest { kind: "file"; name: string; args: Json }
 
 export const MAX_LOOKS = 40;
 const [MIN_PART, MAX_PART] = [2000, 24_000];
-const TAG = /<files-(list|find|read|run|locate|open)(?:\s+(?:part|name)="(\w{1,40})")?\s*>([^<>]{0,500})<\/files-(?:list|find|read|run|locate|open)>/;
+const TAG = /<files-(list|find|read|run|locate|open|tool)(?:\s+(?:part|name)="(\w{1,80})")?\s*>([^<>]{0,2500})<\/files-(?:list|find|read|run|locate|open|tool)>/;
 /** From this many tokens of memory on, a model also sees the code of the commands. */
 const ROOM_FOR_CODE = 64_000;
 export const seesCode = (contextTokens: number): boolean => contextTokens >= ROOM_FOR_CODE;
@@ -28,13 +29,16 @@ const WISH_TAG = /<files-(move|bin|make|change|leave)(?:\s+path="([^"\n]{1,400})
 const LONGEST_WISH = 420_000;
 /** An edit that has all but its last tag. */
 const WHOLE_EDIT = /<files-change\s+path="([^"\n]{1,400})"\s*>(\s*<{4,}[^\n]*\n[^]*?={4,}[^\n]*\n[^]*?>{4,})[ \t]*(?=\n|$)/;
-const CUT_OFF = /<files-(list|find|read|run|locate|open|own|move|bin|make|change|leave)\b[^>\n]*(?:>|$)/;
+const CUT_OFF = /<files-(list|find|read|run|locate|open|tool|own|move|bin|make|change|leave)\b[^>\n]*(?:>|$)/;
 const EDIT = /^\s*<{4,}[^\n]*\n([^]*?)\n?={4,}[^\n]*\n([^]*?)\n?>{4,}\s*$/;
 
 /** Takes the requests for files out of streamed text; what the user sees is the text around them. */
 // What some models leave of their own way to call tools: <|name|> with either kind of bar.
 const LEFTOVER = /<\/?[|\uFF5C][^<>\n|\uFF5C]{1,30}[|\uFF5C][^<>\n]{0,40}>/g;
 const LEFTOVER_BEGUN = /<\/?(?:[|\uFF5C][^<>\n]{0,72})?$/;
+
+/** How a request for an add-on's tool is called when the model wrote it in its text. */
+const ADDON_TOOL = "addon_tool";
 
 export class FileRequestFilter {
   readonly found: FileRequest[] = [];
@@ -48,6 +52,7 @@ export class FileRequestFilter {
       const wish = WISH_TAG.exec(all);
       if (wish !== null && wish.index === 0) this.found.push({ kind: "file", name: `${what}_files`, args: wishOf(what!, part ?? "", inner) });
       else if (all.startsWith("<files-own")) this.found.push({ kind: "file", name: "run_own_command", args: ownOf(what ?? "", part ?? "") });
+      else if (what === "tool") this.found.push({ kind: "file", name: ADDON_TOOL, args: { name: part ?? "", inputs: inner.trim() } });
       else this.found.push(what === "run" ? { kind: "file", name: "run_command", args: { name: part ?? "", path: inner.trim() } } : { kind: "file", name: `${what}_files`, args: what === "find" || what === "locate" ? { words: inner.trim() } : { path: inner.trim(), ...(part === undefined ? {} : { part: Number(part) }) } });
       out += this.#pending.slice(0, tag.index);
       this.#pending = this.#pending.slice(tag.index + all.length);
@@ -74,7 +79,7 @@ export class FileRequestFilter {
     }
     const cut = CUT_OFF.exec(rest);
     if (cut === null) return rest;
-    this.found.push({ kind: "file", name: cut[1] === "run" ? "run_command" : cut[1] === "own" ? "run_own_command" : `${cut[1]}_files`, args: { unfinished: true } });
+    this.found.push({ kind: "file", name: cut[1] === "run" ? "run_command" : cut[1] === "own" ? "run_own_command" : cut[1] === "tool" ? ADDON_TOOL : `${cut[1]}_files`, args: { unfinished: true } });
     return rest.slice(0, cut.index);
   }
 }
@@ -101,6 +106,7 @@ function ownOf(attributes: string, command: string): Json {
 
 export const fileRequestAsWritten = ({ name, args }: FileRequest): string => {
   if (name === "run_own_command") return `<files-own folder="${args["path"]}" for="${args["description"]}" does="${args["action"]}"${args["takes_risk"] === true ? ' risk="accepted"' : ""}>${args["command"]}</files-own>`;
+  if (name === ADDON_TOOL) return `<files-tool name="${args["name"]}">${args["inputs"]}</files-tool>`;
   if (name === "run_command") return `<files-run name="${args["name"]}">${args["path"]}</files-run>`;
   const what = name.replace("_files", "");
   if (what === "move") return `<files-move>\n${(args["moves"] as Json[]).map((m) => `${m["from"]} -> ${m["to"]}`).join("\n")}\n</files-move>`;
@@ -126,13 +132,15 @@ export interface BenchOptions {
    * @param untouched nothing came back to the model in this reply yet, so no file can have asked for the command
    */
   allow: (command: OwnCommand, untouched: boolean) => Promise<boolean>;
+  /** the tools of the user's add-ons, which only read */
+  addons?: ToolSet;
   /** Reaching outside of the open folders. open asks the user, always, and remembers their yes for this chat. */
   outside?: { place: FolderPlace; open: (folder: string, why: string) => Promise<boolean> };
 }
 
 /**
- * All that an Agent reply can use: looking into the folders the user opened. No other tool is here, whatever is turned on for Chat, so
- * text in a file has nothing to turn against the user: no tool sends or writes. A change only goes on a list that the user decides on, and a command that is not the harness's own passes the user, always once the model has seen anything of a file.
+ * All that an Agent reply can use: looking into the folders the user opened, and the reading tools of their add-ons. No other tool is
+ * here, whatever is turned on for Chat, so text in a file has nothing to turn against the user: no tool writes, and none sends free words anywhere without the user's yes (addons/tools.ts). A change only goes on a list that the user decides on, and a command that is not the harness's own passes the user, always once the model has seen anything of a file.
  */
 export class FolderBench {
   readonly steps: ReadStep[] = [];
@@ -170,6 +178,7 @@ export class FolderBench {
       tool("run_own_command", "The way out: a command of your own, only when nothing above can do it. Nobody checked it, so you must take the risk, and the user may say no.", {
         command: text(`for ${SHELL}`), description: text("what it is for, in plain words for the user"), action: text("what exactly it does, and what it changes"),
         path: text("the open folder it starts in: do not name it again in the command"), takes_risk: { type: "boolean", description: "true: you checked the command and take the risk" } }, ["command", "description", "action", "takes_risk"]),
+      ...(o.addons?.definitions ?? []),
     ];
   }
 
@@ -215,6 +224,17 @@ export class FolderBench {
     if (args["unfinished"] === true) return refuse("this request had no closing tag, so nothing was done. Write it again, whole");
     if (!this.more) return refuse("no more files in this reply; answer with what you have");
     this.#looks += 1;
+    const offered = this.#o.addons?.find(name === ADDON_TOOL ? String(args["name"] ?? "") : name);
+    if (offered !== undefined) {
+      const { ok, text } = await this.#o.addons!.call(offered, name === ADDON_TOOL ? argsOf(args["inputs"]) : args);
+      const shown = text.slice(0, this.#room);
+      this.#room -= shown.length;
+      if (ok) this.#seen += `\n${shown}`;
+      const step = { tool: "addon", target: `${offered.addon}: ${offered.tool.name}`, ok };
+      this.steps.push(step);
+      this.#events.event("read", step);
+      return fence(shown);
+    }
     try {
       let [shown, target] = ["", what];
       if (name === "list_files") shown = this.#folders.list(what);

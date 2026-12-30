@@ -57,7 +57,15 @@
     {
       "name": "add-ons",
       "title": "Add-ons",
-      "about": "give VB Harness a page of your own, or one from others",
+      "about": "bring one in, and ask about it in a chat",
+      "files": [],
+      "state": "done",
+      "marks": []
+    },
+    {
+      "name": "build-an-add-on",
+      "title": "Build an add-on",
+      "about": "ideas, and how an AI makes one for you",
       "files": [],
       "state": "done",
       "marks": []

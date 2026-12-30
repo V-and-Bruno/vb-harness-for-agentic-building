@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import type { ToolSet } from "../addons/tools.ts";
 import type { ToolDefinition } from "../agent/toolbox.ts";
 import { ConfigError, ModelUnavailableError, ParseError, messageOf } from "../errors.ts";
 import { FIGMA_READ, type FigmaTools } from "../figma/tools.ts";
@@ -45,6 +46,8 @@ export interface PageAccess {
 export interface WorkbenchOptions {
   reading: ChatTools | null;
   mcp: readonly { client: McpClient; tools: readonly McpTool[] }[];
+  /** the tools of the user's add-ons */
+  addons?: ToolSet | undefined;
   helpers: readonly Helper[];
   skills: { store: Skills | null; on: readonly Skill[] };
   events: EventSink;
@@ -131,13 +134,14 @@ export class Workbench {
         { model: { type: "string", enum: helpers.map((h) => h.name) }, question: { type: "string" } })]),
       ...(skills.on.length === 0 ? [] : [tool("use_skill", "Read the instructions of a skill the user turned on.", { name: { type: "string", enum: skills.on.map((s) => s.name) } })]),
       ...mcp.flatMap(({ client, tools }) => tools.map((t) => mcpDefinition(client.server.name, t))),
+      ...(options.addons?.definitions ?? []),
     ];
   }
 
   /** Whether another call may be made in this reply. */
   get more(): boolean {
     const { reading, helpers, mcp, skills } = this.#o;
-    return (reading?.more ?? false) || this.#moreDesign || (this.#o.designCanvas === true && this.#designUpdates < MAX_DESIGN_UPDATES && this.steps.length < MAX_MCP_CALLS) || (this.#o.diagramCanvas === true && this.#diagramCalls < MAX_DIAGRAM_CALLS && this.steps.length < MAX_MCP_CALLS) || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
+    return (reading?.more ?? false) || (this.#o.addons?.more ?? false) || this.#moreDesign || (this.#o.designCanvas === true && this.#designUpdates < MAX_DESIGN_UPDATES && this.steps.length < MAX_MCP_CALLS) || (this.#o.diagramCanvas === true && this.#diagramCalls < MAX_DIAGRAM_CALLS && this.steps.length < MAX_MCP_CALLS) || (this.#o.page !== undefined && this.#pageAsks < MAX_PAGE_ASKS && this.steps.filter((s) => s.tool === "page" && !s.ok).length < MAX_PAGE_FAILS) || (helpers.length > 0 && this.#asks < MAX_ASKS) || (mcp.length > 0 && this.#mcpCalls < MAX_MCP_CALLS) || (skills.on.length > 0 && this.steps.length < MAX_MCP_CALLS);
   }
 
   get #moreDesign(): boolean { return this.#o.figma !== undefined && this.#designReads < MAX_DESIGN_READS && this.#designRoom > 0; }
@@ -197,6 +201,13 @@ export class Workbench {
     for (const { client, tools } of this.#o.mcp) {
       const tool = tools.find((t) => mcpName(client.server.name, t.name) === name);
       if (tool !== undefined) return this.#mcp(client, tool.name, args);
+    }
+    const offered = this.#o.addons?.find(name);
+    if (offered !== undefined) {
+      const step = { tool: "addon", target: `${offered.addon}: ${offered.tool.name}` };
+      if (this.#sawPage && offered.tool.addresses.length > 0) return this.#step({ ...step, ok: false }, "error: you have read the user's private page in this reply, so nothing may go to an add-on that can send it on");
+      const { ok, text } = await this.#o.addons!.call(offered, args);
+      return this.#step({ ...step, ok }, text);
     }
     const { reading } = this.#o;
     if (reading === null) return this.#step({ tool: name.slice(0, 40), target: "", ok: false }, `error: there is no tool ${JSON.stringify(name.slice(0, 40))} here`);

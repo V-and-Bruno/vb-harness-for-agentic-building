@@ -1,21 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import { change, inWords, load } from "./numbers.js";
+
 // Fetch numbers, show them, let the model write about them, keep the result. Swap the numbers for your own.
 const $ = (id) => document.getElementById(id);
 let numbers = null;
 let stop = null;
 
-async function load() {
-  const { settings } = await vbh.info();
-  if (settings.shop) {
-    const answer = await vbh.request(settings.shop);
-    if (!answer.ok) throw new Error(`${new URL(settings.shop).host} answered ${answer.status}`);
-    numbers = answer.json();
-  } else {
-    numbers = await (await fetch("sample.json")).json(); // a file of this add-on
-  }
-  if (!Array.isArray(numbers?.rows)) throw new Error('The address must answer like sample.json: { "shop", "week", "rows": [ … ] }');
+async function show() {
+  numbers = await load();
   $("from").textContent = `${numbers.shop}, ${numbers.week}`;
   $("numbers").replaceChildren(table(numbers.rows));
   $("write").disabled = false;
@@ -34,12 +28,6 @@ function table(rows) {
   return node;
 }
 
-// The program calculates and the model writes: a small model is bad at sums.
-const change = (r) => {
-  const p = Math.round((100 * (r.thisWeek - r.lastWeek)) / r.lastWeek);
-  return r.lastWeek ? `${p > 0 ? "+" : ""}${p}%` : "new";
-};
-
 async function write() {
   const report = $("report");
   stop = new AbortController();
@@ -49,7 +37,7 @@ async function write() {
   $("write").disabled = $("save").hidden = true;
   try {
     await vbh.ask("Write a short report about this week for the owner of the shop: what went up, what went down, and one thing to do next. Three short paragraphs of plain text.", {
-      data: numbers.rows.map((r) => `${r.what}: ${r.thisWeek} this week, ${r.lastWeek} last week (${change(r)})`).join("\n"),
+      data: inWords(numbers.rows),
       onText: (piece) => { report.textContent += piece; },
       signal: stop.signal,
     });
@@ -72,7 +60,7 @@ async function start() {
     $("report").textContent = last;
     $("report").hidden = $("save").hidden = false;
   }
-  await load();
+  await show();
 }
 
 start().catch((error) => {

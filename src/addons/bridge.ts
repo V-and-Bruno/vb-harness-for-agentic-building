@@ -9,7 +9,7 @@ import { renderPrompt } from "../prompts.ts";
 import { fence } from "../untrusted.ts";
 import { VERSION } from "../version.ts";
 import type { Fetch } from "./github.ts";
-import { APIS, UNSENT, originOf } from "./manifest.ts";
+import { APIS, type AddonTool, UNSENT, originOf } from "./manifest.ts";
 import type { Addon, AddonModel, AddonStore } from "./store.ts";
 
 // What an add-on can do, version 1 of the interface (docs/add-ons.md). An add-on's page has no other way out: it cannot
@@ -67,6 +67,17 @@ export class Bridge {
     }
   }
 
+  /**
+   * The same for a tool of the add-on while a chat's model uses it: it reads, and nothing else. What it stored it can get and not
+   * change, and it reaches only the addresses that this tool names, with GET, or with POST where the user was shown that.
+   */
+  async callForTool(id: string, tool: AddonTool, method: string, params: Json, own: string): Promise<unknown> {
+    const addon = this.#o.store.ready(id);
+    if (["info", "storage.keys", "storage.get"].includes(method)) return this.call(id, method, params, own);
+    if (method === "request") return this.#request(addon, params, own, tool);
+    throw new ParseError(`a tool can only read: it has no "${method.slice(0, 60)}"`);
+  }
+
   #info({ manifest, decisions }: Addon): Json {
     const values = manifest.settings.filter((s) => s.kind !== "key").map((s) => [s.name, decisions.settings[s.name] ?? ""]);
     const keys = manifest.settings.filter((s) => s.kind === "key").map((s) => [s.name, this.#keyOf(decisions.settings[s.name]) !== null]);
@@ -77,7 +88,7 @@ export class Bridge {
   /** @param name of an environment variable @returns its value */
   #keyOf(name: string | undefined): string | null { return (name === undefined ? undefined : envLookup(this.#o.env, name)) || null; }
 
-  async #request({ manifest, decisions }: Addon, params: Json, own: string): Promise<Json> {
+  async #request({ manifest, decisions }: Addon, params: Json, own: string, tool: AddonTool | null = null): Promise<Json> {
     const url = String(params["url"] ?? "");
     const origin = originOf(url, "request");
     const target = new URL(url);
@@ -87,9 +98,13 @@ export class Bridge {
     };
     const allowed = [...manifest.allow.addresses, ...manifest.settings.flatMap((s) => (s.kind === "address" ? named(s.name) ?? [] : []))];
     if (!allowed.includes(origin)) throw new ParseError(`this add-on may not reach ${origin}. ${allowed.length === 0 ? "It has no addresses it may reach." : `It may reach ${allowed.join(", ")}.`}`);
+    if (tool !== null && !tool.addresses.some((a) => (named(a) ?? a) === origin)) throw new ParseError(`the tool ${tool.name} may not reach ${origin}: name it in the tool's "addresses"`);
     if (HERE.has(target.hostname) && (target.port || (target.protocol === "https:" ? "443" : "80")) === own) throw new ParseError("an add-on cannot reach VB Harness itself");
     const method = METHODS.find((m) => m === String(params["method"] ?? "GET").toUpperCase());
     if (method === undefined) throw new ParseError(`request: "method" must be one of ${METHODS.join(", ")}`);
+    if (tool !== null && method !== "GET" && !(method === "POST" && tool.readsByPost.some((r) => (named(r.to) ?? r.to) === origin && r.path === target.pathname))) {
+      throw new ParseError(`a tool only reads: use GET, or name this path in the tool's "readsByPost"`);
+    }
     const headers = new Headers();
     const given = params["headers"] === undefined ? {} : params["headers"];
     if (!isObject(given)) throw new ParseError(`request: "headers" must be an object`);
