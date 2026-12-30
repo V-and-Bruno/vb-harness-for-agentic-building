@@ -1530,3 +1530,11 @@ In a benchmark with a small model, 14 of 28 runs ended "done" without a changed 
 - **Changed `.js` and `.json` files must be readable** (`src/gates/syntax.ts`), whatever checks the project has. Only what is certain counts: not JSX, Flow, decorators or
   JSON with comments, and not a file that was broken before. 412 files of real packages gave no false alarm. A project's own check named `syntax` takes its place.
 - **Both are for every mode.** Extreme will only add what costs time.
+
+## Investigation evidence handoff (1.8.3)
+
+In the benchmark, 18 of 28 harness runs left no `investigation.md` because the agent ran out of steps without calling `finish`, and 6 of the remaining 10 kept only a short announcement (`"I'll start by exploring..."`).
+
+- **Tool-free summary + deterministic evidence.** When a read-only investigation stops without calling `finish`, `investigate()` asks once without tools for a concrete summary (dropping it if empty or announcement-only), then always builds findings from the recorded tool calls (`read_file` paths and merged line ranges, `search` / `find_symbol` hits, and checks run). Unfinished edit sessions are never asked to finish.
+- **Line and file ranking from the request and calls only.** Key excerpts skip `import` lines, merge the best-scoring lines across all reads of a file (preferring matches to request words and the model's own search terms, with 1-line context, then definitions), and order files by match count then most recently read. Nothing uses external file lists or scenario ids.
+- **Always saved and fenced (I9).** Findings are written to `investigation.md` so resumed/answered runs reuse them instead of starting over, stay fenced as `<untrusted-data>`, and `planner.ts` trims `overview()` room when `findings` is large.

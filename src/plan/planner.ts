@@ -148,14 +148,20 @@ export class Planner {
 
   async #firstPrompt(system: string, { request, root, stack, answers = [], findings = null, map }: PlanRequest): Promise<string> {
     const room = (await roomFor(this.#client, "planner", system, PLAN_SCHEMA)) - estimate(request);
+    const findingsCost = findings !== null ? estimate(findings) + 80 : 0;
+    const overviewBudget = findings !== null
+      ? Math.max(Math.min(Math.floor((room * 2) / 3), room - findingsCost), Math.floor(room / 3), 0)
+      : Math.max(Math.floor((room * 2) / 3), 0);
     const summarizer = new Summarizer(this.#client);
     const sections = await overview({
-      root, request, budget: Math.max(Math.floor((room * 2) / 3), 0), protectedPaths: stack.protectedPaths,
+      root, request, budget: overviewBudget, protectedPaths: stack.protectedPaths,
       map: map ?? new RepoMap(root, { protectedPaths: stack.protectedPaths }), summarize: (path, content) => summarizer.summarize(path, content), nonce: this.#nonce,
     });
     if (answers.length > 0) sections.push(`Answers to your earlier questions:\n${this.#fence(answers.map(([q, a]) => `Q: ${q}\nA: ${a}`).join("\n\n"))}`);
     if (findings !== null) {
-      sections.push("What an agent found by reading this repository before planning (its output, so check it against the files above):\n" + this.#fence(findings));
+      const maxFindingsChars = Math.max(400, (room - estimate(sections.join("\n\n")) - 80) * 3);
+      const shown = findings.length > maxFindingsChars ? clip(findings, maxFindingsChars) : findings;
+      sections.push("What an agent found by reading this repository before planning (its output, so check it against the files above):\n" + this.#fence(shown));
     }
     return renderPrompt("planner_user", { request, sections });
   }
