@@ -283,7 +283,7 @@ export class App {
   // The page, with the token and the look filled in, so it opens in its colours without a flash. Both come from fixed
   // sets, never from a request.
   #index(): Reply {
-    return textReply(page("index.html").replace("{{TOKEN}}", this.#o.token).replace("{{MODE}}", this.look), "text/html; charset=utf-8");
+    return textReply(page("index.html").replace("{{TOKEN}}", this.#o.token).replace("{{MODE}}", this.look).replace("{{MASCOT}}", loadLook(this.#home).mascot ? "on" : "off"), "text/html; charset=utf-8");
   }
 
   #asset({ path, headers }: Request): Reply {

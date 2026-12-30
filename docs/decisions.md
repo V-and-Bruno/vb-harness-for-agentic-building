@@ -1611,3 +1611,15 @@ over `maxReviewFixTasks`, and for those found in a fix.
 - **A repair that does not work is undone.** The build is then what it was before and can still be kept; the card says that it was tried.
 - **The same code is not reviewed twice** (`reviewedHead`).
 - What is left open: a repair that passes its own test and breaks another check ends the build as failed, as any other task does. "Continue" goes on from there.
+
+## A mascot that does what the model does (1.9.0)
+
+A small builder in a harness stands in a running build and below a reply that is being written, and does one of ten things: writes, reviews, searches, thinks, reads, tests, plans, fixes,
+asks, or is glad that it is finished.
+
+- **It shows what the words beside it say**, never more, so screen readers skip it.
+- **Drawn in code** (`js/mascot.js`): no picture files, and no HTML parser. Each step takes its action from the build's stage or the tool the model uses.
+- **Calm movement:** only transform, opacity and the drawing of a line move. An action stays for at least 0.7 seconds, as a model can change its step several times a second; a question and the end show at once.
+- **Off in Settings, Look:** the spinner is back everywhere, also on the phone. With "reduce motion" on the computer it stands still.
+- **No ears:** pointed ones can be taken for horns, so it wears headphones.
+- The colour choices in Settings, Look, were squeezed together since 1.7.0, as the book's colours had the same class names.

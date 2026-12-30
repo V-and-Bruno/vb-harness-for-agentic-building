@@ -20,18 +20,20 @@ const LIGHT_INK = "#ffffff";
 
 type Colors = Partial<Record<(typeof COLORS)[number], string>>;
 /** dark and light hold only the colours that replace app.css's defaults. */
-export interface Look { mode: (typeof MODES)[number]; dark: Colors; light: Colors }
-export const DEFAULT_LOOK: Look = { mode: "system", dark: {}, light: {} };
+export interface Look { mode: (typeof MODES)[number]; dark: Colors; light: Colors; /** the figure that shows what the model does */ mascot: boolean }
+export const DEFAULT_LOOK: Look = { mode: "system", dark: {}, light: {}, mascot: true };
 
 /** @throws ParseError naming the first field that is wrong */
 export function parseLook(data: unknown): Look {
   if (!isObject(data)) throw new ParseError("appearance: expected an object");
-  const unknown = Object.keys(data).find((k) => !["mode", "dark", "light"].includes(k));
+  const unknown = Object.keys(data).find((k) => !["mode", "dark", "light", "mascot"].includes(k));
   if (unknown !== undefined) throw new ParseError(`appearance.${unknown.slice(0, 40)}: unknown field`);
   const given = data["mode"] ?? "system";
   const mode = MODES.find((m) => m === given);
   if (mode === undefined) throw new ParseError(`appearance.mode: expected one of ${MODES.join(", ")}, got ${JSON.stringify(given).slice(0, 40)}`);
-  return { mode, dark: colors(data["dark"], "dark"), light: colors(data["light"], "light") };
+  const mascot = data["mascot"] ?? true;
+  if (typeof mascot !== "boolean") throw new ParseError("appearance.mascot: expected true or false");
+  return { mode, mascot, dark: colors(data["dark"], "dark"), light: colors(data["light"], "light") };
 }
 
 function colors(value: unknown, look: string): Colors {

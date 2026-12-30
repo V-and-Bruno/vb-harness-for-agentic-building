@@ -8,6 +8,7 @@ import { askCommand, guessNext, handOver, loadDraft, lookAtProject, nameOf, othe
 import { $, alive, announce, button, copy, copyButton, el, icon, menu, problem, working } from "./dom.js";
 import { changesCard } from "./changes.js";
 import { takeLimits } from "./limits.js";
+import { actionOf, mascot } from "./mascot.js";
 import { codeBlock, markdown } from "./markdown.js";
 import { applyToDesign, applyToDiagram } from "./panel.js";
 import { homeNote, homeProgress, loadProgress } from "./progress.js";
@@ -284,9 +285,12 @@ function helperRows(all = []) {
 
 /** Show a reply as it is written. again() sends the message once more. */
 export function streamReply(id, chat, again) {
-  const wait = working("Thinking");
+  const buddy = mascot("think");
+  const wait = el("div", { class: "working with-mascot" }, buddy.node, working("Thinking"));
+  /** It stays below the reply until the end; its words go once something else says what happens. */
+  const does = (action) => { buddy.act(action); wait.querySelector(".working")?.remove(); };
   const body = el("div", { class: "prose" });
-  const node = el("div", { class: "msg" }, wait, body);
+  const node = el("div", { class: "msg" }, body, wait);
   const source = new EventSource(`/api/streams/${id}`);
   let text = "";
   let timer = null;
@@ -334,31 +338,32 @@ export function streamReply(id, chat, again) {
   streams.set(chat.id, { id, node, cancel });
   view().querySelector(".col")?.append(node);
   on("text", (d) => {
-    wait.remove();
+    does("write");
     thought?.done();
     text += d.text;
     timer ??= setTimeout(paint, 60);
   });
   on("thinking", (d) => {
     if (thought === null) node.insertBefore((thought = thoughts()).node, body);
-    wait.remove();
+    does("think");
     thought.add(d.text);
   });
   const steps = [];
   on("read", (d) => {
     steps.push(d);
+    buddy.act(actionOf(null, d.tool));
     if (d.tool.startsWith("page")) return;
     if (looked === null) node.insertBefore((looked = lookups()).node, body);
     looked.add(d);
   });
   on("command", (d) => {
-    wait.remove();
+    does(d.waits ? "ask" : "test");
     if (d.waits) return askCommand(chat.id, d);
     node.insertBefore(el("details", { class: "thoughts" }, el("summary", {}, icon("right"), `Runs a command it wrote: ${d.description}`), el("div", {}, el("p", { text: d.action }), codeBlock(d.writtenFor, d.command))), body);
   });
   on("commandOver", () => askCommand(chat.id, null));
   on("helper", (d) => {
-    wait.remove();
+    does("think");
     if (asked === null) node.insertBefore((asked = helperRows()).node, body);
     asked.set(d, d.id);
   });

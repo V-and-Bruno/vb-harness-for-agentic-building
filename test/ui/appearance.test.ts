@@ -10,12 +10,12 @@ import { withDir } from "../support/helpers.ts";
 import { withUi } from "../support/ui.ts";
 
 test("a look is a mode and known colours, nothing else", () => {
-  assert.deepEqual(parseLook({ mode: "dark", dark: { accent: "#ABCDEF" }, light: {} }), { mode: "dark", dark: { accent: "#abcdef" }, light: {} });
+  assert.deepEqual(parseLook({ mode: "dark", dark: { accent: "#ABCDEF" }, light: {} }), { mode: "dark", dark: { accent: "#abcdef" }, light: {}, mascot: true });
   assert.deepEqual(parseLook({}), DEFAULT_LOOK);
   const bad: [unknown, RegExp][] = [
     [{ mode: "sepia" }, /appearance\.mode: expected one of system, dark, light/], [{ dark: { font: "#ffffff" } }, /appearance\.dark\.font: unknown colour/],
     [{ light: { bg: "red" } }, /appearance\.light\.bg: expected a colour like/], [{ light: { bg: "#fff;}body{" } }, /appearance\.light\.bg: expected a colour/],
-    [{ dark: "#000000" }, /appearance\.dark: expected an object of colours/], [{ font: "x" }, /appearance\.font: unknown field/], [[], /expected an object/],
+    [{ dark: "#000000" }, /appearance\.dark: expected an object of colours/], [{ font: "x" }, /appearance\.font: unknown field/], [{ mascot: "no" }, /appearance\.mascot: expected true or false/], [[], /expected an object/],
   ];
   for (const [data, message] of bad) assert.throws(() => parseLook(data), message);
 });
@@ -39,13 +39,17 @@ test("the app saves the choice and serves it", () => withDir((tmp) => withUi(tmp
   assert.equal(fs.existsSync(file), false, "nothing is written for a bad choice");
 
   const saved = (await post("/api/appearance", { mode: "light", light: { accent: "#2F6F9F" } })).json;
-  assert.deepEqual(saved, { mode: "light", dark: {}, light: { accent: "#2f6f9f" } });
+  assert.deepEqual(saved, { mode: "light", mascot: true, dark: {}, light: { accent: "#2f6f9f" } });
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), saved);
   assert.ok((await get("/")).body.includes('data-mode="light"'));
   const css = await get("/theme.css");
   assert.equal(css.headers["content-type"], "text/css; charset=utf-8");
   assert.ok(css.body.includes("--accent: #2f6f9f;"));
   assert.deepEqual((await get("/api/state")).json.appearance, saved);
+
+  assert.ok((await get("/")).body.includes('data-mascot="on"'));
+  await post("/api/appearance", { mode: "light", mascot: false });
+  assert.ok((await get("/")).body.includes('data-mascot="off"'), "the page opens without it");
 
   fs.writeFileSync(file, "{not json");
   assert.ok((await get("/")).body.includes('data-mode="system"'), "a broken file falls back to the default");

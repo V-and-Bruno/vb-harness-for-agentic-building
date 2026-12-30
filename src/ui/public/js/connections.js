@@ -8,7 +8,7 @@ import { limitGraph, loadLimits } from "./limits.js";
 // Settings, Assistants: the tools the user signed in to. Settings, Skills and tools: tool servers, skills, and when a long
 // chat is shortened.
 
-const toggle = (label, on, change, title = null) => {
+export const toggle = (label, on, change, title = null) => {
   const b = el("button", { type: "button", class: "toggle", role: "switch", "aria-checked": String(on), "aria-label": label, title, onclick: async () => {
     b.disabled = true;
     b.closest(".item, .setting")?.querySelector(":scope > .problem")?.remove();
@@ -22,7 +22,7 @@ const toggle = (label, on, change, title = null) => {
   } });
   return b;
 };
-const setting = (title, text, control) => el("div", { class: "setting" }, el("span", {}, title, el("small", { text })), control);
+export const setting = (title, text, control) => el("div", { class: "setting" }, el("span", {}, title, el("small", { text })), control);
 
 export async function assistantsTab(again) {
   const all = await get("/api/assistants");
