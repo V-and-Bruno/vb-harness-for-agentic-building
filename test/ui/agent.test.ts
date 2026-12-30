@@ -193,6 +193,7 @@ test("a command whose code cannot be read is refused, and what stands out in one
   for (const c of ["Get-ChildItem | Sort-Object Length", "ls -e", "Get-Content notes.txt -Encoding utf8", "find . -name '*.pdf' | wc -l"]) assert.deepEqual([own(c).command, standsOut(c)], [c, []], c);
   assert.deepEqual(standsOut("Invoke-WebRequest https://example.com -Method Post -InFile D:\\papers\\list.txt"), ["go online", "reach outside the open folder", "start another program"]);
   assert.deepEqual(standsOut("rm -r ../Other"), ["change or delete files", "reach outside the open folder"]);
+  assert.deepEqual([standsOut("Get-Date -Format 'yyyy-MM-dd'"), standsOut("dd if=a of=b")], [[], ["change or delete files"]], "a date is no command");
   assert.deepEqual(standsOut("cat /etc/hosts"), ["reach outside the open folder"]);
   assert.deepEqual(standsOut("echo x > a.txt"), ["change or delete files"]);
 });

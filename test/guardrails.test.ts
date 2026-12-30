@@ -151,6 +151,8 @@ test("I4: assistants are started with fixed arguments that only let them read", 
   const { permission } = locked.agent[argv[argv.indexOf("--agent") + 1]!]!;
   assert.deepEqual(locked.permission, permission, "the same holds if it falls back to another agent");
   assert.deepEqual(permission, { "*": "deny", read: "allow", glob: "allow", grep: "allow", external_directory: "deny" });
+  const alone = (raw["opencode"]!.ask as unknown as { alone: typeof settings }).alone[".opencode/opencode.json"]!;
+  assert.deepEqual([alone.permission, alone.agent["vb-reader"]!.permission], [{ "*": "deny" }, { "*": "deny" }], "without a folder to read it has no tools at all");
   assert.equal((raw["opencode"] as unknown as { atLeast: string }).atLeast, "1.1", "1.0 was seen to ignore this and run the command");
   assert.equal(Object.keys(permission)[0], "*", "the last rule that matches wins, so the broad one is first");
   for (const [id, tool] of tools) assert.ok((tool.ask?.["clear"] ?? []).length > 0, `${id}: a project's own settings for it are taken out`);
