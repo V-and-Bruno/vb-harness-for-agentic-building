@@ -343,8 +343,9 @@ function drawCommand() {
     await post(`/api/agent/commands/${d.id}`, { allow }).catch((e) => say(e.message, true));
   };
   ask(`command ${d.id}`, "Run a command the model wrote?", [el("p", { text: d.description }), el("p", {}, el("strong", { text: "What it does, says the model: " }), d.action), codeBlock(d.writtenFor, d.command),
-    el("p", { class: "note", text: "Nobody checked it. It can change or delete files anywhere on this computer, and that cannot be undone here." })],
-  button("Don't run it", () => answer(false), { quiet: true }), button("Run it once", () => answer(true), { primary: true }));
+    d.standsOut?.length > 0 && el("p", {}, el("strong", { text: "It may: " }), `${d.standsOut.join(", ")}.`),
+    el("p", { class: "note", text: `${d.hasRead ? "The model has read things that others may have written, and those can try to trick it. Run this only if you asked for it. " : ""}Nobody checked it, and it cannot be undone here.` })].filter(Boolean),
+  button("Run it once", () => answer(true), { quiet: true }), button("Don't run it", () => answer(false), { primary: true }));
 }
 
 /** @returns whether the user must first agree that files leave this computer */

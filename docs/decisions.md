@@ -1548,3 +1548,18 @@ In the benchmark, 18 of 28 harness runs left no `investigation.md` because the a
 - **Each chat builds in its own project.** The project chosen last counted for every chat, so a follow-up in an older chat could change another project. A new chat still
   takes the last one, but says so and offers a new project.
 - **Stop works at any time before the first task**: also in the first second, and it never ends in a question.
+
+## Guards for a model's own command (1.8.5)
+
+`ownCommands` let the trusted assistants run a command they wrote without a click, also after reading a file that somebody else wrote. A hidden order in it could reach the
+whole computer, and only the model itself stood in between.
+
+- **The click comes back as soon as the model has seen anything but the user's words** (I16): a file, a list of names, a picture, a link, a result, or an older reply that
+  looked at one. It counts for every model, whatever `ownCommands` says. No list of bad words decides this, as such a list can be talked around.
+- **Code that hides code is refused** (encoded commands, `iex`, `eval`, a download piped into a shell): nobody can say yes to what they cannot read.
+- **The card names what stands out** (online, changes files, outside the folder) and suggests "Don't run it". That is a help for the reader, not a proof.
+- **What is left:** a click is only as good as the reading before it, a command is still not held to the open folders and has no undo, and text the user pastes counts as
+  their own words.
+
+**A light install.** `git clone --depth 1` loads 33 MB instead of 251: the rest is old versions of videos and pictures. Update works with it (`git pull --ff-only`, tried). The
+history itself is not rewritten, as that would break Update for everybody who has a copy.

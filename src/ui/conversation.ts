@@ -34,7 +34,7 @@ import type { Carrier } from "./carrier.ts";
 import { Draft, MOST } from "./changes.ts";
 import { FileRequestFilter, FolderBench, type FileRequest, MAX_LOOKS, fileRequestAsWritten, notInSources, seesCode } from "./folder-bench.ts";
 import { type FolderPlace, OpenFolders } from "./folders.ts";
-import { type OwnCommand, SHELL, describeCommands } from "./safe-commands.ts";
+import { type OwnCommand, SHELL, describeCommands, standsOut } from "./safe-commands.ts";
 import { type Helper, MAX_ASKS, type PageAccess, Workbench, type WorkbenchOptions } from "./workbench.ts";
 
 const SUMMARY_TOKENS = 600;
@@ -91,7 +91,7 @@ export interface ConversationOptions {
   /** per-session saved designs and cross-session share permissions */
   designStore?: DesignStore;
   /** what Agent needs to look into folders, and throws unless this model may be used for it in this chat */
-  agent?: { place: FolderPlace; carrier: Carrier; env: Env; guard: (chat: Chat, profile: Profile, model: string) => void; /** its own commands run without asking the user each time */ trusts: (profile: Profile) => boolean };
+  agent?: { place: FolderPlace; carrier: Carrier; env: Env; guard: (chat: Chat, profile: Profile, model: string) => void; /** "ownCommands": its own commands run without a click, but only while the chat holds nothing but the user's words */ trusts: (profile: Profile) => boolean };
   /** the user trusts this very model with the Taskmaster page */
   trusts?: (profile: Profile, model: string) => boolean;
   /** carries out a request that a trusted model left on the desk */
@@ -395,11 +395,12 @@ export class Conversation {
     return answer !== undefined;
   }
 
-  // The user sees every command a model wrote. It waits for their yes, one command at a time, unless the assistant is trusted with it.
-  async #allow(c: OwnCommand, trusted: boolean, signal: AbortSignal, events: EventSink): Promise<boolean> {
+  // The user sees every command a model wrote. It waits for their yes, one command at a time. Only an assistant with "ownCommands" goes
+  // on without, and only while no file, page or result has reached the chat: any of those may hold an order for the model.
+  async #allow(c: OwnCommand, { trusted, clean }: { trusted: boolean; clean: boolean }, signal: AbortSignal, events: EventSink): Promise<boolean> {
     const id = randomBytes(8).toString("hex");
-    events.event("command", { id, command: c.command, description: c.description, action: c.action, writtenFor: SHELL, waits: !trusted });
-    if (trusted || signal.aborted) return !signal.aborted;
+    events.event("command", { id, command: c.command, description: c.description, action: c.action, writtenFor: SHELL, waits: !(trusted && clean), standsOut: standsOut(c.command), hasRead: !clean });
+    if ((trusted && clean) || signal.aborted) return !signal.aborted;
     const no = (): void => { this.answerCommand(id, false); };
     signal.addEventListener("abort", no, { once: true });
     try {
@@ -425,7 +426,7 @@ export class Conversation {
     const care = chat.agent?.care ?? "balanced";
     const draft = new Draft(folders, care);
     const lastUser = String(chat.messages.findLast((m) => m.role === "user")?.content ?? "");
-    const bench = new FolderBench(folders, room, events, { env: agent.env, home: agent.place.own, signal, withCode, draft, question: lastUser, allow: (c) => this.#allow(c, agent.trusts(profile), signal, events) });
+    const bench = new FolderBench(folders, room, events, { env: agent.env, home: agent.place.own, signal, withCode, draft, question: lastUser, allow: (c, untouched) => this.#allow(c, { trusted: agent.trusts(profile), clean: untouched && onlyTheUsersWords(chat) }, signal, events) });
     const system = renderPrompt("agent_system", { folders: folders.labels, tools: native, commands: native ? [] : describeCommands(withCode), writtenFor: SHELL, most: MOST[care] });
     // The model learns what became of its lists.
     const told: Chat = { ...chat, messages: chat.messages.map((m) => (m.changes === undefined ? m : { ...m, content: `${m.content ?? ""}\n\n(${agent.carrier.tell(m.changes)})` })) };
@@ -817,4 +818,10 @@ function contentOf(m: Message, sees: boolean): unknown {
 /** @returns the chat's own list, when it is on the page */
 function listIn(page: string, list: string | undefined): string | null {
   return list !== undefined && page.split("\n").some((l) => /^#\s/.test(l) && l.slice(1).trim() === list) ? list : null;
+}
+
+/** Whether a chat holds nothing that came from a file, a picture, a link, another app, model or build. Older replies that looked at something count too. */
+export function onlyTheUsersWords(chat: Chat): boolean {
+  return chat.source === undefined && chat.messages.every((m) => (m.role === "user" || m.role === "assistant" || m.role === "note") &&
+    [m.read, m.files, m.images, m.reads, m.design, m.designError, m.helpers, m.changes, m.skill, m.reminder].every((v) => v === undefined || (Array.isArray(v) && v.length === 0)));
 }

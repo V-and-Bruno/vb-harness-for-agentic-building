@@ -121,13 +121,16 @@ export interface BenchOptions {
   /** the user's own words, for numbers that come from them */
   question: string;
   withCode: boolean;
-  /** shows the user a command that the model wrote. @returns whether it may run */
-  allow: (command: OwnCommand) => Promise<boolean>;
+  /**
+   * Shows the user a command that the model wrote. @returns whether it may run
+   * @param untouched nothing came back to the model in this reply yet, so no file can have asked for the command
+   */
+  allow: (command: OwnCommand, untouched: boolean) => Promise<boolean>;
 }
 
 /**
  * All that an Agent reply can use: looking into the folders the user opened. No other tool is here, whatever is turned on for Chat, so
- * text in a file has nothing to turn against the user: no tool sends or writes. A change only goes on a list that the user decides on, and a command that is not the harness's own passes the user, or a model the user's list trusts.
+ * text in a file has nothing to turn against the user: no tool sends or writes. A change only goes on a list that the user decides on, and a command that is not the harness's own passes the user, always once the model has seen anything of a file.
  */
 export class FolderBench {
   readonly steps: ReadStep[] = [];
@@ -223,7 +226,7 @@ export class FolderBench {
         const own = checkOwn({ command: String(args["command"] ?? ""), description: String(args["description"] ?? ""), action: String(args["action"] ?? ""), path: what, risk: args["takes_risk"] === true });
         const cwd = this.#folders.place(what);
         target = `its own command: ${own.command}`;
-        if (!(await this.#o.allow(own)) || this.#o.signal.aborted) {
+        if (!(await this.#o.allow(own, this.steps.length === 0)) || this.#o.signal.aborted) {
           note(false, target);
           return fence("error: the user said no to this command. Do not ask for it again; go on without it");
         }
