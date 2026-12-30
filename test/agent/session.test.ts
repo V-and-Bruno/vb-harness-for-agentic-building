@@ -4,6 +4,7 @@
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { describe, test } from "node:test";
+import { canonicalJson } from "../../src/agent/evidence.ts";
 import { Mailbox } from "../../src/agent/mailbox.ts";
 import { Session, type SessionOptions } from "../../src/agent/session.ts";
 import { parseAgentSettings } from "../../src/agent/settings.ts";
@@ -189,3 +190,124 @@ test("repeated edit_file misses on one file warn after 3 and stop after 6 even w
     const thirdTool = bodies()[3]?.messages.filter((m) => m.role === "tool").at(-1);
     assert.match(textOf(thirdTool), /edit_file failed on that file 3 times in a row/);
   }));
+
+describe("compaction evidence and canonical repeats", { concurrency: true }, () => {
+  test("canonicalJson sorts object keys recursively and drops undefined", () => {
+    assert.equal(canonicalJson({ b: 2, a: { z: 1, y: 2 }, u: undefined }), canonicalJson({ a: { y: 2, z: 1 }, b: 2 }));
+    assert.equal(canonicalJson([{ b: 1, a: 2 }]), '[{"a":2,"b":1}]');
+  });
+
+  test("compaction keeps path, merged line range, and scored key lines (skipping imports)", () =>
+    withDir(async (tmp) => {
+      const root = join(tmp, "wt");
+      const targetLines = [
+        "import { alpha } from './alpha.ts';",
+        "import { beta } from './beta.ts';",
+        "import { gamma } from './gamma.ts';",
+        "export function computeInvoiceTotal(items: number[]): number {",
+        "  return items.reduce((sum, x) => sum + x, 0);",
+        "}",
+        ...Array.from({ length: 40 }, (_, i) => `const spacer_${i} = ${i};`),
+        "export function formatInvoiceLabel(total: number): string {",
+        "  return `Total: ${total}`;",
+        "}",
+      ];
+      writeFiles(root, { "invoice.ts": `${targetLines.join("\n")}\n` });
+      const script = (i: number): Reply => {
+        if (i === 0) return tool("read_file", { path: "invoice.ts", start_line: 1, end_line: 15 });
+        if (i === 1) return tool("read_file", { path: "invoice.ts", start_line: 12, end_line: 50 });
+        if (i >= 24) return done();
+        return tool("write_file", { path: `fill${i}.txt`, content: `filler ${i} `.repeat(300) });
+      };
+      const llm = await FakeLlm.start({ chat: (_, i) => script(i) });
+      const client = testClient(llm.baseUrl, tmp, { caps: { contextTokens: 14_000, toolCalls: "native" }, profile: { maxOutputTokens: 1000 } });
+      const toolbox = new Toolbox({ root, stack: parseStack("s", { gates: {} }), settings: parseAgentSettings({ maxFilesPerTask: 50 }), writable: true });
+      try {
+        const session = new Session({ client, role: "implementer", system: "You work.", toolbox, label: "t" });
+        const r = await session.run("Update computeInvoiceTotal to handle discounts.", 60);
+        assert.equal(r.finished, "Done.");
+        const last = joined(llm.chats.at(-1));
+        assert.ok(last.includes("Key evidence kept from dropped steps"), "must include compact evidence section");
+        assert.ok(last.includes("- invoice.ts (lines 1-50 of 49)") || last.includes("- invoice.ts (lines 1-49 of 49)"), "must merge line ranges across reads");
+        assert.ok(last.includes("computeInvoiceTotal"), "must retain request-matching line");
+        assert.ok(!last.includes("Key lines read:\ninvoice.ts:\n   1| import"), "must skip import lines in key excerpts");
+        for (const b of llm.chats) {
+          assert.ok(estimateMessages(b.messages) + (b["tools"] ? estimate(JSON.stringify(b["tools"])) : 0) + b.max_tokens <= 14_000);
+        }
+      } finally {
+        llm.stop();
+      }
+    }));
+
+  test("writing to a file invalidates its prior evidence until re-read", () =>
+    withDir(async (tmp) => {
+      const root = join(tmp, "wt");
+      writeFiles(root, {
+        "target.ts": "export const value = 'oldSentinelValue';\n",
+        "other.ts": "export const keep = 'keepOtherValue';\n",
+      });
+      const script = (i: number): Reply => {
+        if (i === 0) return tool("read_file", { path: "target.ts", start_line: 1, end_line: 5 });
+        if (i === 1) return tool("read_file", { path: "other.ts", start_line: 1, end_line: 5 });
+        if (i === 2) return tool("search", { text: "SentinelValue" });
+        if (i === 3) return tool("edit_file", { path: "target.ts", search: "oldSentinelValue", replace: "newSentinelValue" });
+        if (i === 24) return tool("read_file", { path: "target.ts", start_line: 1, end_line: 5 });
+        if (i >= 25 && i < 48) return tool("write_file", { path: `more${i}.txt`, content: `more ${i} `.repeat(600) });
+        if (i >= 48) return done();
+        return tool("write_file", { path: `pad${i}.txt`, content: `pad ${i} `.repeat(600) });
+      };
+      const llm = await FakeLlm.start({ chat: (_, i) => script(i) });
+      const client = testClient(llm.baseUrl, tmp, { caps: { contextTokens: 10_000, toolCalls: "native" }, profile: { maxOutputTokens: 1000 } });
+      const toolbox = new Toolbox({ root, stack: parseStack("s", { gates: {} }), settings: parseAgentSettings({ maxFilesPerTask: 80 }), writable: true });
+      try {
+        const session = new Session({ client, role: "implementer", system: "You work.", toolbox, label: "t" });
+        await session.run("Inspect target and other files.", 60);
+        const beforeReread = joined(llm.chats[24]);
+        assert.ok(beforeReread.includes("Key evidence kept from dropped steps"), `missing section:\n${beforeReread.slice(0, 1200)}`);
+        assert.ok(beforeReread.includes("keepOtherValue"), `untouched file evidence must remain:\n${beforeReread.slice(0, 1600)}`);
+        assert.ok(beforeReread.includes("target.ts (changed since read; re-read if needed)"), "modified file must be marked stale");
+        const evidenceBlock = beforeReread.slice(beforeReread.indexOf("Key evidence kept from dropped steps"));
+        const firstEvidenceEnd = evidenceBlock.indexOf("</untrusted-data");
+        assert.ok(!evidenceBlock.slice(0, firstEvidenceEnd).includes("oldSentinelValue"), "stale lines must not appear in compacted evidence");
+
+        const afterReread = joined(llm.chats.at(-1));
+        const afterBlock = afterReread.slice(afterReread.indexOf("Key evidence kept from dropped steps"));
+        const afterEnd = afterBlock.indexOf("</untrusted-data");
+        assert.ok(afterBlock.slice(0, afterEnd).includes("newSentinelValue"), "fresh re-read must be preserved after next compaction");
+        assert.ok(!afterBlock.slice(0, afterEnd).includes("changed since read"), "fresh re-read must clear stale marker");
+        assert.ok(!afterBlock.slice(0, afterEnd).includes("oldSentinelValue"), "old content must stay dropped");
+      } finally {
+        llm.stop();
+      }
+    }));
+
+  test("repeated look-ups with differently ordered JSON keys point to the earlier live turn", () =>
+    withSession({}, (i) => {
+      if (i === 0) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 20 });
+      if (i === 1) return tool("read_file", { end_line: 20, start_line: 1, path: "big.txt" });
+      if (i === 2) return tool("read_file", { start_line: 1, path: "big.txt", end_line: 20 });
+      return done();
+    }, async ({ session, bodies }) => {
+      const r = await session.run("Read big.txt.", 10);
+      assert.equal(r.finished, "Done.");
+      const toolAt = (turnIdx: number) => textOf(bodies()[turnIdx]?.messages.filter((m) => m.role === "tool").at(-1));
+      assert.ok(toolAt(1).includes("line 1 of the big file"), "first read returns full contents");
+      assert.match(toolAt(2), /same result as turn 1 for read_file big\.txt lines 1-20; still in the conversation above/);
+      assert.ok(!toolAt(2).includes("line 1 of the big file"), "repeat while live must not resend full contents");
+      assert.match(toolAt(3), /<\/untrusted-data id="[0-9a-f]+">\n\nYou have made this exact call 3 times/);
+    }));
+
+  test("repeated look-up returns full content again after the earlier result is compacted away", () =>
+    withSession({ context: 14_000 }, (i) => {
+      if (i === 0) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 20 });
+      if (i >= 1 && i <= 22) return tool("write_file", { path: `c${i}.txt`, content: `chunk ${i} `.repeat(300) });
+      if (i === 23) return tool("read_file", { end_line: 20, start_line: 1, path: "big.txt" });
+      return done();
+    }, async ({ session, bodies }) => {
+      const r = await session.run("Check big.txt.", 40);
+      assert.equal(r.finished, "Done.");
+      const lastTool = textOf(bodies().at(-1)?.messages.filter((m) => m.role === "tool").at(-1));
+      assert.ok(lastTool.includes("line 1 of the big file"), "after compaction, re-reading must return full content");
+      assert.ok(!lastTool.includes("same result as turn 1"));
+    }));
+});

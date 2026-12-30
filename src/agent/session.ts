@@ -12,7 +12,8 @@ import type { ChatMessage } from "../model/wire.ts";
 import { type Json, isObject } from "../parse.ts";
 import { normalizedOrNull } from "../repo/paths.ts";
 import type { Note } from "../state/notes.ts";
-import { TAG, fence } from "../untrusted.ts";
+import { fence } from "../untrusted.ts";
+import { type EvidenceCall, EvidenceStore, MIN_EVIDENCE_TOKENS, canonicalJson, stripPathHits, unwrapFence } from "./evidence.ts";
 import { CHECK_TOOLS, type Toolbox, isWriteTool } from "./toolbox.ts";
 
 const NUDGE = "Use the tools to do the work. When it is done, call finish with a short summary.";
@@ -33,6 +34,12 @@ const WRITE_TRIM_BYTES = 200;
 /** Lines about dropped steps, and the longest dropped message of the user or the harness kept word for word. */
 const DROPPED_LINES = 25;
 const KEEP_WORDS = 1500;
+/** Share and cap of prompt room reserved for compact read/search evidence kept when dropping old steps. */
+const COMPACT_EVIDENCE_SHARE = 0.18;
+const MAX_COMPACT_EVIDENCE_TOKENS = 1800;
+/** Read-only look-ups whose identical results can point back to an earlier untrimmed turn. */
+const LOOKUP_TOOLS = new Set(["read_file", "search", "find_symbol", "list_dir"]);
+const EVIDENCE_TOOLS = new Set(["read_file", "search", "find_symbol", ...CHECK_TOOLS]);
 /** The same call with the same result and no change to a file in between: told after this many, stopped after that. */
 const REPEAT_TOLD = 3;
 const REPEAT_STOPPED = 6;
@@ -64,6 +71,21 @@ export interface SessionOptions {
 
 /** A tool call the model asked for. bad: why its arguments could not be read. */
 interface Requested { name: string; id: string; args: Json; bad: string | null }
+interface CallResult {
+  name: string;
+  id: string;
+  out: string;
+  seq: number | null;
+  lookup: { key: string; turn: number; state: string; bodyHash: string; path: string; label: string } | null;
+}
+interface LiveLookup {
+  turn: number;
+  msg: ChatMessage;
+  state: string;
+  bodyHash: string;
+  path: string;
+  label: string;
+}
 
 /**
  * One agent conversation: the model calls tools from a Toolbox until it calls finish or runs out of steps. Profiles with
@@ -84,11 +106,17 @@ export class Session {
   readonly #states = new Map<string, number>();
   #lastState: string | null = null;
   #stuck = false;
-  // What a compacted conversation keeps: the task, one line per dropped step, and short words of the user or the harness.
+  // What a compacted conversation keeps: the task, one line per dropped step, compact evidence, and short words of the user or the harness.
   #task: string | null = null;
   #merged: string | null = null;
   readonly #dropped: string[] = [];
   readonly #keptWords: string[] = [];
+  readonly #liveEvidence = new Map<number, { call: EvidenceCall; path: string }>();
+  readonly #droppedEvidence = new EvidenceStore();
+  readonly #resultSeqs = new WeakMap<ChatMessage, number>();
+  readonly #lookups = new Map<string, LiveLookup>();
+  #nextSeq = 1;
+  #pendingNextResult: CallResult | null = null;
 
   constructor(options: SessionOptions) {
     this.#o = options;
@@ -108,6 +136,7 @@ export class Session {
     this.#stuck = false;
     this.#repeats.clear(); // the harness sent it back: doing the same check again is reasonable
     this.#editMisses.clear();
+    this.#pendingNextResult = null;
     toolbox.finished = null;
     for (let next = prompt; ;) {
       // Out of steps: no further call is made, as unfinished work is not finished by asking once more.
@@ -124,9 +153,16 @@ export class Session {
       if (finished !== null) return { finished, text, stopped: null };
       if (this.#stuck) return { finished: null, text, stopped: "stuck" };
       if (this.#native) {
-        for (const r of results) this.#history.push({ role: "tool", tool_call_id: r.id, content: r.out });
+        for (const r of results) {
+          const msg: ChatMessage = { role: "tool", tool_call_id: r.id, content: r.out };
+          this.#history.push(msg);
+          this.#attachResultMessage(r, msg);
+        }
         next = GO_ON;
-      } else next = `Result of ${results[0]?.name}:\n${results[0]?.out}`;
+      } else {
+        next = `Result of ${results[0]?.name}:\n${results[0]?.out}`;
+        this.#pendingNextResult = results[0] ?? null;
+      }
     }
   }
 
@@ -151,7 +187,7 @@ export class Session {
   }
 
   // Run the calls of one reply. finish is ignored when an earlier write or check of the same reply failed.
-  async #runCalls(calls: readonly Requested[], budget: number): Promise<{ results: { name: string; id: string; out: string }[]; finished: string | null }> {
+  async #runCalls(calls: readonly Requested[], budget: number): Promise<{ results: CallResult[]; finished: string | null }> {
     const { toolbox, onStep } = this.#o;
     const refuse = (tool: string, message: string): string => {
       onStep?.({ kind: "tool", tool, ok: false, outcome: message.slice(0, 160) });
@@ -159,10 +195,12 @@ export class Session {
     };
     let failed = false;
     let finished: string | null = null;
-    const results = [];
+    const results: CallResult[] = [];
     for (const { name, id, args, bad } of calls) {
       const matters = isWriteTool(name) || CHECK_TOOLS.includes(name);
       let out: string;
+      let seq: number | null = null;
+      let lookup: CallResult["lookup"] = null;
       if (bad !== null) {
         this.steps = Math.min(this.steps + 1, budget);
         failed ||= matters;
@@ -173,17 +211,82 @@ export class Session {
         out = fence("error: step limit reached; call finish with what you have");
       } else {
         this.steps = Math.min(this.steps + 1, budget); // a finish is still taken when the budget was hit in this turn
-        out = await toolbox.call(name, args);
+        const rawOut = await toolbox.call(name, args);
+        out = rawOut;
         const call = toolbox.calls.at(-1);
         const { ok = false, outcome = "" } = call ?? {};
         if (name === "finish") finished = toolbox.finished;
-        else out = this.#watch(name, args, out, ok, outcome);
+        else {
+          const state = this.#fileState();
+          const rawPath = typeof args["path"] === "string" ? args["path"] : "";
+          const pathKey = rawPath === "" ? "" : (normalizedOrNull(rawPath) ?? rawPath);
+          const body = CHECK_TOOLS.includes(name) ? outcome : unwrapFence(rawOut);
+          if (isWriteTool(name) && ok && pathKey !== "" && !outcome.endsWith(": no change")) {
+            this.#invalidatePath(pathKey);
+          }
+          let deduped = false;
+          if (LOOKUP_TOOLS.has(name) && ok) {
+            const key = `${name}\0${canonicalJson(args)}`;
+            const bodyHash = createHash("sha256").update(body).digest("hex");
+            const prev = this.#lookups.get(key);
+            if (prev && prev.state === state && prev.bodyHash === bodyHash && this.#isLiveUntrimmed(prev.msg)) {
+              out = fence(`(same result as turn ${prev.turn} for ${prev.label}; still in the conversation above)`);
+              deduped = true;
+            } else {
+              const label = lookupLabel(name, args);
+              lookup = { key, turn: this.#turns, state, bodyHash, path: pathKey, label };
+            }
+          }
+          if (!deduped && ok && EVIDENCE_TOOLS.has(name)) {
+            if (name === "read_file" && pathKey !== "") this.#droppedEvidence.markFresh(pathKey);
+            seq = this.#nextSeq;
+            this.#nextSeq += 1;
+            this.#liveEvidence.set(seq, { call: { tool: name, args: { ...args }, output: rawOut }, path: name === "read_file" ? pathKey : "" });
+          }
+          out = this.#watch(name, args, out, ok, outcome, state, body, pathKey);
+        }
         failed ||= matters && (!ok || (CHECK_TOOLS.includes(name) && /:\s*(?:failed|timeout)\b/.test(outcome)));
         onStep?.({ kind: "tool", tool: name, ok, outcome });
       }
-      results.push({ name, id, out });
+      results.push({ name, id, out, seq, lookup });
     }
     return { results, finished };
+  }
+
+  #attachResultMessage(r: CallResult, msg: ChatMessage): void {
+    if (r.seq !== null) this.#resultSeqs.set(msg, r.seq);
+    if (r.lookup !== null) {
+      this.#lookups.set(r.lookup.key, {
+        turn: r.lookup.turn,
+        msg,
+        state: r.lookup.state,
+        bodyHash: r.lookup.bodyHash,
+        path: r.lookup.path,
+        label: r.lookup.label,
+      });
+    }
+  }
+
+  #isLiveUntrimmed(msg: ChatMessage): boolean {
+    return this.#history.includes(msg) && !contentOf(msg).startsWith("(earlier result");
+  }
+
+  #invalidatePath(pathKey: string): void {
+    let sawLiveRead = false;
+    for (const [seq, entry] of this.#liveEvidence) {
+      if (entry.call.tool === "read_file" && entry.path === pathKey) {
+        this.#liveEvidence.delete(seq);
+        sawLiveRead = true;
+      } else if (entry.call.tool === "search" || entry.call.tool === "find_symbol") {
+        const stripped = stripPathHits(entry.call.output, pathKey, entry.call.tool === "search");
+        if (stripped === "") this.#liveEvidence.delete(seq);
+        else entry.call = { ...entry.call, output: stripped };
+      }
+    }
+    for (const [key, entry] of this.#lookups) {
+      if (entry.path === pathKey) this.#lookups.delete(key);
+    }
+    this.#droppedEvidence.invalidatePath(pathKey, sawLiveRead);
   }
 
   // One model reply and the tool calls it made.
@@ -218,7 +321,12 @@ export class Session {
       calls = [c.value];
     }
     inbox?.commit(notes);
-    this.#history.push({ role: "user", content: prompt }, { role: "assistant", content: reply.text, ...(raw.length > 0 ? { tool_calls: raw } : {}) });
+    const userMsg: ChatMessage = { role: "user", content: prompt };
+    if (this.#pendingNextResult !== null) {
+      this.#attachResultMessage(this.#pendingNextResult, userMsg);
+      this.#pendingNextResult = null;
+    }
+    this.#history.push(userMsg, { role: "assistant", content: reply.text, ...(raw.length > 0 ? { tool_calls: raw } : {}) });
     onStep?.({ kind: "turn", reply });
     return { calls, text: reply.text };
   }
@@ -270,21 +378,33 @@ export class Session {
     this.#stripWrites(this.#history.length);
     const head = (): string => [this.#task, ...this.#keptWords.slice(-3)].join("\n\n");
     const kept = [{ role: "user", content: head() }];
+    const evidenceBudget = Math.min(MAX_COMPACT_EVIDENCE_TOKENS, Math.max(MIN_EVIDENCE_TOKENS, Math.floor(room * COMPACT_EVIDENCE_SHARE)));
+    const reserve = DROPPED_LINES * 60 + evidenceBudget;
     const cut = this.#history.findIndex((m, i) => i > 0 && m.role === "user" &&
-      size([...kept, ...this.#history.slice(i)]) + DROPPED_LINES * 60 <= room * COMPACT_TO);
+      size([...kept, ...this.#history.slice(i)]) + reserve <= room * COMPACT_TO);
     this.#drop(this.#history.slice(1, cut < 0 ? undefined : cut));
-    const first = [head(), ...this.#droppedText()].join("\n\n");
     const at = this.#history[cut];
+    const rest = at === undefined ? [] : this.#history.slice(cut + 1);
+    const mergedTail = at === undefined ? "" : `\n\n${contentOf(at)}`;
+    const buildFirst = (evBudget: number): string => [head(), ...this.#droppedText(evBudget)].join("\n\n");
+    let first = buildFirst(evidenceBudget);
+    const fits = (f: string): boolean =>
+      estimateMessages([{ role: "user", content: `${f}${mergedTail}` }, ...rest]) + estimate(prompt) + MESSAGE_OVERHEAD <= room * COMPACT_AT;
+    if (!fits(first)) {
+      const baseCost = estimateMessages([{ role: "user", content: `${head()}${mergedTail}` }, ...rest]) + estimate(prompt) + MESSAGE_OVERHEAD + DROPPED_LINES * 40;
+      const available = Math.max(0, Math.floor(room * COMPACT_AT) - baseCost);
+      first = buildFirst(available);
+    }
     if (at === undefined) {
       this.#history = [];
       return `${first}\n\n${prompt}`;
     }
     this.#merged = contentOf(at);
-    this.#history = [{ role: "user", content: `${first}\n\n${this.#merged}` }, ...this.#history.slice(cut + 1)];
+    this.#history = [{ role: "user", content: `${first}\n\n${this.#merged}` }, ...rest];
     return prompt;
   }
 
-  // Keep one line per step, and what the user or the harness said between steps when it is short.
+  // Keep one line per step, preserve compact evidence for dropped reads/searches, and keep short user/harness words.
   #drop(messages: readonly ChatMessage[]): void {
     const names = new Map(messages.flatMap((m) => m.tool_calls ?? []).filter(isObject).map((c) => [String(c["id"]), isObject(c["function"]) ? String(c["function"]["name"]) : ""]));
     for (const m of messages) {
@@ -292,34 +412,45 @@ export class Session {
       if (isResult(m)) {
         const name = m.role === "tool" ? names.get(m.tool_call_id ?? "") : /^Result of (\w+)/.exec(text)?.[1];
         this.#dropped.push(`${name}: ${firstLine(text, 140).replace(/^\(earlier result, trimmed: (.*)\)$/, "$1")}`);
+        const seq = this.#resultSeqs.get(m);
+        if (seq !== undefined) {
+          const ev = this.#liveEvidence.get(seq);
+          if (ev) {
+            this.#droppedEvidence.record(ev.call);
+            this.#liveEvidence.delete(seq);
+          }
+          this.#resultSeqs.delete(m);
+        }
       } else if (m.role === "user" && text !== NUDGE && text !== GO_ON && text.length <= KEEP_WORDS) this.#keptWords.push(text);
     }
   }
 
-  #droppedText(): string[] {
-    if (this.#dropped.length === 0) return [];
-    const older = this.#dropped.length - DROPPED_LINES;
-    const lines = [...(older > 0 ? [`(${older} older steps)`] : []), ...this.#dropped.slice(-DROPPED_LINES).map((l) => `- ${l}`)];
-    return [`Your earlier steps in this conversation (their full results were dropped to make room; read a file again when you need it):\n${fence(lines.join("\n"))}`];
+  #droppedText(evidenceBudget: number): string[] {
+    const out: string[] = [];
+    if (this.#dropped.length > 0) {
+      const older = this.#dropped.length - DROPPED_LINES;
+      const lines = [...(older > 0 ? [`(${older} older steps)`] : []), ...this.#dropped.slice(-DROPPED_LINES).map((l) => `- ${l}`)];
+      out.push(`Your earlier steps in this conversation (their full results were dropped to make room; read a file again when you need it):\n${fence(lines.join("\n"))}`);
+    }
+    if (evidenceBudget >= MIN_EVIDENCE_TOKENS && this.#droppedEvidence.hasAny) {
+      const evidence = this.#droppedEvidence.render(evidenceBudget, this.#task ?? "");
+      if (evidence !== "") {
+        out.push(`Key evidence kept from dropped steps (outdated files are omitted or marked; re-read if you need more):\n${fence(evidence)}`);
+      }
+    }
+    return out;
   }
 
   // Notice repeated calls and edits that go back and forth. A write that brings the files to a state not seen before is
   // progress; returning to an earlier state, or repeating a call in the same state, is not.
   // @returns the result, with a note once it repeats
-  #watch(name: string, args: Json, result: string, ok: boolean, outcome: string): string {
+  #watch(name: string, args: Json, result: string, ok: boolean, outcome: string, state: string, body: string, pathKey: string): string {
     const count = (map: Map<string, number>, key: string): number => {
       const n = (map.get(key) ?? 0) + 1;
       map.set(key, n);
       if (n >= REPEAT_STOPPED) this.#stuck = true;
       return n;
     };
-    const state = this.#fileState();
-    const rawPath = typeof args["path"] === "string" ? args["path"] : "";
-    const pathKey = rawPath === "" ? "" : (normalizedOrNull(rawPath) ?? rawPath);
-    // Check tools print timings (e.g. duration_ms), so key repeats by outcome instead of raw text.
-    const body = CHECK_TOOLS.includes(name)
-      ? outcome
-      : (result.startsWith(`<${TAG}`) ? result.split("\n").slice(1, -1).join("\n") : result); // the fence id differs each time
     let note = "";
     if (name === "edit_file" && !ok && pathKey !== "" && outcome.includes("matched 0 times")) {
       const misses = (this.#editMisses.get(pathKey) ?? 0) + 1;
@@ -343,7 +474,7 @@ export class Session {
       const times = count(this.#states, state);
       return times < REPEAT_TOLD ? result : `${result}\n\nYour edits have returned the files to an earlier state ${times} times. Stop oscillating and try a different approach.`;
     }
-    const times = count(this.#repeats, JSON.stringify([name, args, body, state]));
+    const times = count(this.#repeats, JSON.stringify([name, canonicalJson(args), body, state]));
     const repeatNote = times < REPEAT_TOLD ? "" : "\n\nYou have made this exact call " + `${times} times with the same result and no change in between. It will not work ` +
       "the next time either. Do something different: read the last error closely, look at the surrounding lines, or try another approach.";
     return `${result}${note}${repeatNote}`;
@@ -367,6 +498,20 @@ export class Session {
 }
 
 const contentOf = (m: ChatMessage | undefined): string => (typeof m?.content === "string" ? m.content : "");
+
+function lookupLabel(name: string, args: Json): string {
+  const path = typeof args["path"] === "string" ? args["path"] : "";
+  if (name === "read_file" && path !== "") {
+    const start = args["start_line"];
+    const end = args["end_line"];
+    const range = typeof start === "number" && typeof end === "number" ? ` lines ${start}-${end}` : "";
+    return `${name} ${path}${range}`;
+  }
+  if (name === "search") return `${name} ${JSON.stringify(String(args["text"] ?? ""))}`;
+  if (name === "find_symbol") return `${name} ${String(args["name"] ?? "")}`;
+  if (name === "list_dir" && path !== "") return `${name} ${path}`;
+  return name;
+}
 
 function isResult(m: ChatMessage): boolean {
   return m.role === "tool" || (m.role === "user" && contentOf(m).startsWith("Result of "));
