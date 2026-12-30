@@ -20,6 +20,7 @@ import type { ChatMessage, ThinkingControl } from "../model/wire.ts";
 import { type Json, isObject } from "../parse.ts";
 import type { AddonTools, ToolQuestion, ToolSet } from "../addons/tools.ts";
 import { placeOf } from "../model/place.ts";
+import { DOOR, openDoor } from "../addons/door.ts";
 import { McpClient, mcpForAssistant, mcpName } from "../mcp.ts";
 import { renderPrompt } from "../prompts.ts";
 import { toolOf } from "../providers/assistants.ts";
@@ -86,6 +87,8 @@ export interface ConversationOptions {
   env: Env;
   /** opens a project the user picked, for reading */
   tools?: (project: string, room: number) => Promise<ChatTools>;
+  /** whether an assistant can be given the address of tools */
+  takesServers?: (tool: string) => boolean;
   /** makes a copy of a project's last commit, for an assistant to read */
   folder?: (project: string) => Promise<string>;
   skills?: Skills;
@@ -295,8 +298,9 @@ export class Conversation {
     if (last?.mode === "agent" && !reminder) return this.#agentReply(chat, profile, model, caps, signal, events, remote);
     const reading = reminder ? null : await this.#reading(last?.reads, caps);
     const assistant = toolOf(profile.baseUrl) === null || reminder ? null : await this.#assistantExtras(last?.reads, events);
+    const takesDoor = assistant !== null && this.#o.takesServers?.(toolOf(profile.baseUrl) ?? "") === true;
     const trusted = !remote && this.#o.desk !== undefined && this.#o.trusts?.(profile, model === "auto" ? caps.modelId : model) === true;
-    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(chat.id, profile, caps, reading, assistant, this.#designsOf(chat, caps), trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events, remote || caps.toolCalls !== "native" ? undefined : this.#addonTools(profile, model === "auto" ? caps.modelId : model, false, signal, events));
+    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(chat.id, profile, caps, reading, assistant, this.#designsOf(chat, caps), trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events, remote || !(caps.toolCalls === "native" || takesDoor) ? undefined : this.#addonTools(profile, model === "auto" ? caps.modelId : model, false, signal, events));
     if (signal.aborted) return events.event("done", { finish: "stopped" });
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
@@ -314,18 +318,21 @@ export class Conversation {
     const chosenThinking = chat.model?.thinking ?? null;
     const ask = async (off: ThinkingControl | null): Promise<StreamResult> => {
       filter = inText ? new RequestFilter({ page: reminder ? "only" : trusted ? "too" : null }) : null;
+      const offered = takesDoor ? bench.addonTools : [];
+      const door = offered.length === 0 ? null : await openDoor(offered, async (name, args) => await bench.addon(name, isObject(args) ? args : null) ?? { ok: false, text: "error: there is no such tool" });
+      const extras = assistant === null || door === null ? assistant : { ...assistant, mcp: { servers: { ...assistant.mcp?.servers, [DOOR]: door.server }, tools: [...(assistant.mcp?.tools ?? []), ...door.tools], env: assistant.mcp?.env ?? [] } };
       const answer = await this.#o.stream.call({
         profile, model, messages, maxTokens: profile.maxOutputTokens, signal, thinkingOff: off,
         ...(chosenThinking !== null && off === null ? { thinking: { level: chosenThinking, control: caps.thinkingControl } } : {}),
         tools: tools?.definitions ?? null, toolChoice: tools !== null && !tools.more ? "none" : null,
-        countTokens: caps.streamUsage === "native", ...(assistant === null ? {} : { assistant }),
+        countTokens: caps.streamUsage === "native", ...(extras === null ? {} : { assistant: extras }),
         onPiece: (piece) => {
           thinkingTime.piece(piece.kind);
           if (piece.kind === "text") return show(filter === null ? piece.text : filter.feed(piece.text));
           thinking += piece.text;
           events.event("thinking", { text: piece.text });
         },
-      });
+      }).finally(() => door?.close());
       if (answer.usage) uses.push(withTime(answer.usage, caps.promptTps));
       if (filter !== null) show((filter as RequestFilter).flush(answer.finish === "length"));
       return answer;
@@ -647,6 +654,7 @@ export class Conversation {
     }
     return { readFrom, steps, mcp: { servers: mcpForAssistant(servers), tools: tools.flat(), env: servers.flatMap((s) => s.keyEnv ?? []) },
       onRead: (tool, target) => {
+        if (tool.startsWith(`mcp__${DOOR}__`)) return; // the workbench notes it, with what came of it
         const step = { tool: /grep|search|glob/i.test(tool) ? "search" : tool, target: readFrom === null ? target : target.replaceAll("\\", "/").replace(`${readFrom}/`, ""), ok: true };
         steps.push(step);
         events.event("read", step);

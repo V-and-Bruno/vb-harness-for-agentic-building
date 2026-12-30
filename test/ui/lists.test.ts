@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renamedList } from "../../src/taskmaster.ts";
 // @ts-expect-error a module of the page, in plain JavaScript
-import { cutList, freeName, listNames, renameList, shortName } from "../../src/ui/public/js/lists.js";
+import { cutList, dropList, freeName, listNames, renameList, shortName } from "../../src/ui/public/js/lists.js";
 import { withDir } from "../support/helpers.ts";
 import { withUi } from "../support/ui.ts";
 
@@ -35,6 +35,14 @@ test("a tab shows about 20 characters of a name", () => {
   assert.equal(shortName("Garden"), "Garden");
   assert.equal(shortName("x".repeat(20)), "x".repeat(20));
   assert.equal(shortName("In five short lines: the two colours"), "In five short lines:…");
+});
+
+test("a deleted list takes nothing else with it", () => {
+  assert.equal(dropList(PAGE, "Website"), "- [ ] Buy flour\n\n# Garden\n- [ ] Water the beds");
+  assert.equal(dropList(PAGE, "Garden"), "- [ ] Buy flour\n\n# Website\n- [ ] Photos\n## Later\n- [ ] Map");
+  assert.equal(dropList("# Only\n- [ ] One", "Only"), "");
+  assert.equal(dropList("# First\n- [ ] One\n\n# Second\n", "First"), "# Second\n");
+  assert.equal(dropList(PAGE, "None"), PAGE);
 });
 
 test("a renamed list is told apart from one that was added, removed or moved", () => {

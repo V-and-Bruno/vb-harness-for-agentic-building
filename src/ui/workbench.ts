@@ -202,19 +202,27 @@ export class Workbench {
       const tool = tools.find((t) => mcpName(client.server.name, t.name) === name);
       if (tool !== undefined) return this.#mcp(client, tool.name, args);
     }
-    const offered = this.#o.addons?.find(name);
-    if (offered !== undefined) {
-      const step = { tool: "addon", target: `${offered.addon}: ${offered.tool.name}` };
-      if (this.#sawPage && offered.tool.addresses.length > 0) return this.#step({ ...step, ok: false }, "error: you have read the user's private page in this reply, so nothing may go to an add-on that can send it on");
-      const { ok, text } = await this.#o.addons!.call(offered, args);
-      return this.#step({ ...step, ok }, text);
-    }
+    const fromAddon = await this.addon(name, args);
+    if (fromAddon !== null) return fromAddon.text;
     const { reading } = this.#o;
     if (reading === null) return this.#step({ tool: name.slice(0, 40), target: "", ok: false }, `error: there is no tool ${JSON.stringify(name.slice(0, 40))} here`);
     const out = await reading.call(name, raw);
     const step = reading.steps.at(-1);
     if (step !== undefined) this.#note(step);
     return out;
+  }
+
+  /** The tools of add-ons in this reply. */
+  get addonTools(): readonly ToolDefinition[] { return this.#o.addons?.definitions ?? []; }
+
+  /** Run a tool of an add-on. @returns null when there is none of that name */
+  async addon(name: string, args: Json | null): Promise<{ ok: boolean; text: string } | null> {
+    const offered = this.#o.addons?.find(name);
+    if (offered === undefined) return null;
+    const step = { tool: "addon", target: `${offered.addon}: ${offered.tool.name}` };
+    if (this.#sawPage && offered.tool.addresses.length > 0) return { ok: false, text: this.#step({ ...step, ok: false }, "error: you have read the user's private page in this reply, so nothing may go to an add-on that can send it on") };
+    const { ok, text } = await this.#o.addons!.call(offered, args);
+    return { ok, text: this.#step({ ...step, ok }, text) };
   }
 
   async #design(figma: FigmaTools, args: Json | null): Promise<string> {

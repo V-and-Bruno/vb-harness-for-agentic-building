@@ -390,7 +390,7 @@ function drawCommand() {
     await post(`/api/agent/commands/${d.id}`, { allow }).catch((e) => say(e.message, true));
   };
   if (d.addon?.ask === "show") {
-    return ask(`command ${d.id}`, `Show ${d.addon.addon}'s data to ${d.addon.model}?`, [el("p", { class: "note", text: `This model answers ${d.addon.place === "online" ? "online" : "on another computer"}: what the add-on's tools find is sent there. Your yes counts from now on, for this add-on and this model.` })],
+    return ask(`command ${d.id}`, `Show data from ${d.addon.addon} to ${d.addon.model}?`, [el("p", { class: "note", text: `This model answers ${d.addon.place === "online" ? "online" : "on another computer"}: what the add-on's tools find is sent there. Your yes counts from now on, for this add-on and this model.` })],
       button("Don't show it", () => answer(false), { quiet: true }), button("Show it", () => answer(true), { primary: true }));
   }
   if (d.addon?.ask === "send") {

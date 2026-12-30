@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { asksFor, asksMore, parseManifest } from "../../src/addons/manifest.ts";
+import { openDoor } from "../../src/addons/door.ts";
 import { inputsOf, isFixed } from "../../src/addons/tools.ts";
 import { ParseError } from "../../src/errors.ts";
 import { join } from "../../src/fsx.ts";
@@ -11,6 +12,7 @@ import { FileRequestFilter, fileRequestAsWritten } from "../../src/ui/folder-ben
 import { onlyTheUsersWords } from "../../src/ui/conversation.ts";
 import { parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
 import { type ChatBody, isChatStream, ok, withLlm } from "../support/fake-llm.ts";
+import { fakeTools } from "../support/fake-tools.ts";
 import { eventsIn, rawConfig, streamed, withUi } from "../support/ui.ts";
 
 const BOOK = { api: 1, id: "book", name: "Book", version: "1.0.0", allow: { addresses: ["https://api.example.com"] }, settings: [{ name: "shop", label: "Your shop", kind: "address" }], tools: [
@@ -240,3 +242,64 @@ test("an add-on that asks for a model opens without one, and can choose it later
   assert.equal((await post("/api/addons/writer/call", { method: "info" })).json.result.model, null);
   assert.match((await post("/api/addons/writer/ask", { prompt: "Hi" })).body, /choose a model for this add-on first/);
 })));
+
+test("an assistant gets a door of its own for one reply, and the user is asked before it sees anything", () => withDir((tmp) => {
+  const tools = fakeTools(tmp);
+  const me = join(tmp, "me");
+  writeFiles(tmp, { "home/addons/book/addon.json": JSON.stringify(BOOK), "home/addons/book/index.html": "x", "home/addons/book/tools.js": "export const total = () => 1;", "me/x": "" });
+  return withUi(tmp, { assistantsFile: tools.file, env: { ...process.env, HOME: me, USERPROFILE: me } as never }, async (ui) => {
+    await ui.post("/api/addons/book/agree", { settings: { shop: "https://shop.example.com" } });
+    for (const id of ["one", "two"]) await ui.post("/api/assistants/connect", { id });
+    const say = async (profile: string, text: string, yes: boolean) => {
+      const { id } = (await ui.post("/api/chats", { model: { profile, model: "default" } })).json;
+      const { stream } = (await ui.post(`/api/chats/${id}/send`, { mode: "chat", text })).json;
+      const res = await fetch(`http://127.0.0.1:${ui.port}/api/streams/${stream}`);
+      let [seen, done] = ["", 0];
+      for await (const piece of res.body!.pipeThrough(new TextDecoderStream())) {
+        seen += piece;
+        const all = eventsIn(seen.slice(0, seen.lastIndexOf("\n\n") + 2));
+        for (const [name, d] of all.slice(done)) {
+          if (name === "command") await ui.post(`/api/agent/commands/${d.id}`, { allow: yes });
+          if (name === "tool") await ui.post(`/api/addon-tools/${d.run}/end`, { result: { sum: 7 } });
+        }
+        done = all.length;
+      }
+      return { events: eventsIn(seen), chat: (await ui.get(`/api/chats/${id}`)).json };
+    };
+    const no = await say("one", "BOOK please", false);
+    assert.equal(no.events.find(([n]) => n === "command")?.[1].addon.ask, "show");
+    assert.equal(no.events.some(([n]) => n === "tool"), false);
+    assert.match(no.chat.messages.at(-1).content, /does not want this model to see/);
+
+    const yes = await say("one", "BOOK please", true);
+    assert.match(yes.chat.messages.at(-1).content, /BOOK SAYS <untrusted-data[^]*"sum": 7/);
+    assert.deepEqual(yes.chat.messages.at(-1).read.filter((r: any) => r.tool !== "Read"), [{ tool: "addon", target: "book: total", ok: true }], "noted once, so a command needs a click (I16)");
+    const { url, tools: listed } = tools.asked().at(-1) as any;
+    assert.deepEqual(listed.map((t: any) => [t.name, t.annotations.readOnlyHint]), [["addon_book_total", true], ["addon_book_week", true], ["addon_book_find", true]]);
+    assert.ok(tools.asked().some((a) => a.args?.at(-2)?.includes("mcp__vbh_addons__addon_book_total") === true), "it may call these tools without asking");
+    await assert.rejects(fetch(url, { method: "POST", body: "{}" }), "closed when the reply is over");
+
+    await say("two", "hello", true);
+    assert.equal(tools.asked().at(-1)!.args.includes("--mcp"), false, "one that takes no servers gets none");
+  });
+}));
+
+test("the door answers only who knows it, and only about its tools", async () => {
+  const door = await openDoor([{ type: "function", function: { name: "addon_x_y", description: "d", parameters: { type: "object", properties: {}, required: [] } } }], async (_, args) => ({ ok: true, text: JSON.stringify(args) }));
+  try {
+    const { url } = door.server as { url: string };
+    assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}$/);
+    const post = (body: unknown, headers: Record<string, string> = {}, to = url) => fetch(to, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
+    const ask = async (method: string, params: object) => (await post({ jsonrpc: "2.0", id: 1, method, params })).json() as Promise<any>;
+    assert.equal((await post({}, {}, new URL("/", url).href)).status, 404);
+    assert.equal((await post({ id: 1, method: "ping" }, { Origin: "https://evil.example" })).status, 404, "a website");
+    assert.equal((await fetch(url)).status, 405);
+    assert.equal((await post("no json")).status, 400);
+    assert.equal((await post("x".repeat(300_000))).status, 400);
+    assert.equal((await ask("other", {})).error.code, -32601);
+    assert.equal((await ask("tools/call", { name: "read_file" })).result.isError, true);
+    assert.equal((await ask("tools/call", { name: "addon_x_y", arguments: { a: 1 } })).result.content[0].text, '{"a":1}');
+  } finally {
+    await door.close();
+  }
+});

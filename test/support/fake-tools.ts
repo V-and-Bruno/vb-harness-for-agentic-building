@@ -37,6 +37,18 @@ else if (mode === "serve") {
   console.log("not json");
   if (last.includes("ASK") && !prompt.includes("Answer of")) for (const t of ["Let me check. <as", 'k model="other">What is 2+2?</a', "sk>"]) say({ type: "text", t });
   else for (const t of ["You said: ", last, " ünï"]) say({ type: "text", t });
+  if (last.includes("BOOK")) {
+    const { mcpServers } = JSON.parse(fs.readFileSync(args[args.indexOf("--mcp") + 1], "utf8"));
+    const { url } = mcpServers.vbh_addons;
+    const ask = async (method, params, id = 1) => (await (await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params }) })).text());
+    await ask("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "1" } });
+    await ask("notifications/initialized", {}, null);
+    const { tools } = JSON.parse(await ask("tools/list", {})).result;
+    say({ type: "used", list: [{ kind: "tool", name: "mcp__vbh_addons__" + tools[0].name }] });
+    const { result } = JSON.parse(await ask("tools/call", { name: tools[0].name, arguments: { client: "Ann" } }));
+    log({ url, tools, result });
+    say({ type: "text", t: " BOOK SAYS " + result.content[0].text });
+  }
   say({ type: "limits", five: 0.42, at: 1900000000 });
   if (last.includes("COUNT")) for (const reused of [30, 50]) say({ type: "count", fresh: 10, reused, wrote: 2 });
   say({ type: "end", bad: false });
