@@ -4,6 +4,7 @@
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { buildFindingsFromEvidence, isAnnouncementOnly } from "../../src/agent/investigator.ts";
+import { News } from "../../src/agent/news.ts";
 import { join } from "../../src/fsx.ts";
 import { estimate } from "../../src/model/tokens.ts";
 import { ok } from "../support/fake-llm.ts";
@@ -186,3 +187,33 @@ test("resumed run reuses saved investigation.md without calling investigate agai
   const secondPlan = lastOf(f.llm.chats.filter((b) => stepOf(b) === "plan").at(-1)!);
   assert.ok(secondPlan.includes(PRICE));
 }));
+
+test("an investigation ends when three calls in a row show nothing new, and hands on what it found", () => withFixture({
+  top: { mode: "agent", agent: { maxInvestigateSteps: 30 } },
+  script: { plan: planReply([T1]), investigate: [READ_PRICE, READ_PRICE, READ_PRICE, READ_PRICE, ok("price() lives in src/lib/price.ts and returns n unchanged.")] },
+}, async (f) => {
+  const result = await pipelineFor(f).start({ repo: f.repo, request: "Make prices double.", planOnly: true });
+  assert.equal(result.status, "planned");
+  assert.equal(f.llm.chats.filter((b) => stepOf(b) === "investigate").length, 5, "one reading, three more of the same, the summary");
+  const store = storeOf(f, result.runId);
+  assert.match(fs.readFileSync(join(store.dir, "investigation.md"), "utf8"), /Summary:[\s\S]*Key lines read:[\s\S]*return n;/);
+  assert.match(fs.readFileSync(store.eventsPath, "utf8"), /4 tool calls, nothing new came up any more/);
+}));
+
+const file = (from: number, ...lines: string[]): string => `src/a.ts lines ${from}-${from + lines.length - 1} of 90:\n${lines.map((l, i) => `${String(from + i).padStart(5)}|${l}`).join("\n")}\n(80 more lines; read on from line 9)`;
+
+test("News counts a line once, however it was found", () => {
+  const news = new News();
+  const quiet = (tool: string, args: Record<string, unknown>, output: string): boolean => (news.add(tool, args, output), news.isOver);
+  for (let i = 0; i < 5; i += 1) assert.equal(quiet("search", { text: "x" }, 'no match for "x"'), false, "no code was read yet");
+  assert.equal(quiet("read_file", { path: "src/a.ts" }, file(1, "const a = 1;", "", "const b = 2;")), false);
+  quiet("read_file", { path: "src/a.ts", from: 3 }, file(3, "const b = 2;"));
+  quiet("search", { text: "a = 1" }, "1 matches:\nsrc/a.ts:1: const a = 1;");
+  assert.equal(quiet("read_file", { path: "src/a.ts", from: 3 }, file(3, "const b = 2;", "const c = 3;")), false, "one new line is news");
+  quiet("run_gate", { name: "test" }, "test: passed in 120 ms");
+  quiet("run_gate", { name: "test" }, "test: passed in 98 ms");
+  quiet("read_file", { path: "src/b.ts" }, "error: src/b.ts does not exist");
+  assert.equal(quiet("search", { text: "a = 1" }, "1 matches:\nsrc/a.ts:1: const a = 1;"), true, "a check again, an error, a known line");
+  assert.equal(quiet("list_dir", { path: "src" }, "src:\na.ts\nb.ts"), false, "it can go on from there");
+  assert.equal(quiet("list_dir", { path: "test" }, "test:\na.ts"), false, "the same name in another folder is new");
+});

@@ -42,7 +42,7 @@ export interface SessionResult {
   finished: string | null;
   text: string;
   /** why it stopped without finishing */
-  stopped: "exhausted" | "stuck" | "silent" | null;
+  stopped: "exhausted" | "stuck" | "silent" | "enough" | null;
 }
 
 /** For events: a model reply, or a finished tool call. */
@@ -58,6 +58,8 @@ export interface SessionOptions {
   /** step name for records, e.g. "T1.agent" */
   label: string;
   onStep?: (step: SessionStep) => void;
+  /** asked after each reply's calls; true ends the stretch, as going on would add nothing */
+  isEnough?: () => boolean;
   /** the user's notes that arrived since the last call; added to the next prompt as the user's words */
   inbox?: { peek(): Note[]; commit(notes: readonly Note[]): void };
 }
@@ -123,6 +125,7 @@ export class Session {
       const { results, finished } = await this.#runCalls(reply.calls, budget);
       if (finished !== null) return { finished, text, stopped: null };
       if (this.#stuck) return { finished: null, text, stopped: "stuck" };
+      if (this.#o.isEnough?.() === true) return { finished: null, text, stopped: "enough" };
       if (this.#native) {
         for (const r of results) this.#history.push({ role: "tool", tool_call_id: r.id, content: r.out });
         next = GO_ON;

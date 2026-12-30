@@ -1623,3 +1623,17 @@ asks, or is glad that it is finished.
 - **Off in Settings, Look:** the spinner is back everywhere, also on the phone. With "reduce motion" on the computer it stands still.
 - **No ears:** pointed ones can be taken for horns, so it wears headphones.
 - The colour choices in Settings, Look, were squeezed together since 1.7.0, as the book's colours had the same class names.
+
+## An investigation ends once it learns nothing new (1.10.0)
+
+With a small model, the investigation before planning almost never called `finish`: it found the main file early and then read the same lines again until its 30 calls were used up.
+
+- **Three calls in a row without anything new end it** (`agent/news.ts`). New is a line of code not seen before, whether read or found by a search, a new name in a folder, or a new outcome of a
+  check. The count starts once some code was read. The findings go to the planner as before.
+- **Not a lower limit:** a number would fit the model it was measured with. A model that keeps finding things goes on.
+- **A line read again counts as known, also after the conversation dropped it**, as the findings are built from every call.
+- **Only investigations end this way.** An agent that changes files can have good reasons to look at the same lines twice.
+- **Measured** on 20 recorded investigations: 283 calls instead of 589, and the main file's key lines reached the planner in 16 instead of 15. Then six live ones, once each, with the mark fixed
+  beforehand: main file read and handed on in 5 of 6, as before, for 38 % fewer prompt tokens; two of the six took more tokens than before. One run was repeated, as the model server had been
+  stopped. This shows the same findings for less work, not better builds.
+- **Tried and dropped:** keeping key lines or the newest results when a long conversation is shortened. It read less again but took 29 % more tokens and found the main file less often.

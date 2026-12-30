@@ -1146,7 +1146,7 @@ changed only when the plan names them, so an agent cannot make a gate pass by we
 | `agent.maxRounds` | 6 | How often the harness may send a task back after its gates failed. |
 | `agent.maxFilesPerTask` | 12 | Files one task may change (replaces `maxFilesPerTask` in agent mode). |
 | `agent.investigate` | `true` | Explore the repository before planning. |
-| `agent.maxInvestigateSteps` | 30 | Tool calls for that exploration. |
+| `agent.maxInvestigateSteps` | 30 | The most tool calls for that exploration. It ends sooner when three calls in a row show nothing new. |
 | `agent.commands` | `{}` | Named commands the agent may run, as above. |
 | `agent.askTimeoutSec` | 900 | How long an agent's question waits for your answer; 0 means it cannot ask. |
 | `agent.maxRecoveries` | 3 | Further tries when an agent stops without finishing; 0 blocks the task at once. |

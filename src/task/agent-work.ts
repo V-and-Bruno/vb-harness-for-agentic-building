@@ -123,7 +123,8 @@ export class AgentWork {
     }
     a.save("applied");
     if (result !== null && result.stopped === null) return result.finished;
-    const stop: Stop = result?.stopped ?? "overflow";
+    // "enough" is only for investigations; work on files does not end that way.
+    const stop: Stop = result === null ? "overflow" : result.stopped === "enough" || result.stopped === null ? "silent" : result.stopped;
     let failing: Failing[] | null = null;
     if (result !== null && this.#locked.length > 0) {
       // A test written apart from the implementer is better evidence than its word.
