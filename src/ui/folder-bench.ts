@@ -8,7 +8,7 @@ import { type Json, isObject } from "../parse.ts";
 import { fence } from "../untrusted.ts";
 import type { HelperAnswer, ReadStep } from "./chats.ts";
 import type { Draft } from "./changes.ts";
-import { type OpenFolders, withoutKeys } from "./folders.ts";
+import { type FolderPlace, type OpenFolders, folderToOpen, locate, withoutKeys } from "./folders.ts";
 import type { EventSink } from "./http.ts";
 import { type OwnCommand, SAFE_COMMANDS, SHELL, checkOwn, describeCommands, runOwn, runSafe } from "./safe-commands.ts";
 
@@ -17,7 +17,7 @@ export interface FileRequest { kind: "file"; name: string; args: Json }
 
 export const MAX_LOOKS = 40;
 const [MIN_PART, MAX_PART] = [2000, 24_000];
-const TAG = /<files-(list|find|read|run)(?:\s+(?:part|name)="(\w{1,40})")?\s*>([^<>]{0,500})<\/files-(?:list|find|read|run)>/;
+const TAG = /<files-(list|find|read|run|locate|open)(?:\s+(?:part|name)="(\w{1,40})")?\s*>([^<>]{0,500})<\/files-(?:list|find|read|run|locate|open)>/;
 /** From this many tokens of memory on, a model also sees the code of the commands. */
 const ROOM_FOR_CODE = 64_000;
 export const seesCode = (contextTokens: number): boolean => contextTokens >= ROOM_FOR_CODE;
@@ -28,7 +28,7 @@ const WISH_TAG = /<files-(move|bin|make|change|leave)(?:\s+path="([^"\n]{1,400})
 const LONGEST_WISH = 420_000;
 /** An edit that has all but its last tag. */
 const WHOLE_EDIT = /<files-change\s+path="([^"\n]{1,400})"\s*>(\s*<{4,}[^\n]*\n[^]*?={4,}[^\n]*\n[^]*?>{4,})[ \t]*(?=\n|$)/;
-const CUT_OFF = /<files-(list|find|read|run|own|move|bin|make|change|leave)\b[^>\n]*(?:>|$)/;
+const CUT_OFF = /<files-(list|find|read|run|locate|open|own|move|bin|make|change|leave)\b[^>\n]*(?:>|$)/;
 const EDIT = /^\s*<{4,}[^\n]*\n([^]*?)\n?={4,}[^\n]*\n([^]*?)\n?>{4,}\s*$/;
 
 /** Takes the requests for files out of streamed text; what the user sees is the text around them. */
@@ -48,7 +48,7 @@ export class FileRequestFilter {
       const wish = WISH_TAG.exec(all);
       if (wish !== null && wish.index === 0) this.found.push({ kind: "file", name: `${what}_files`, args: wishOf(what!, part ?? "", inner) });
       else if (all.startsWith("<files-own")) this.found.push({ kind: "file", name: "run_own_command", args: ownOf(what ?? "", part ?? "") });
-      else this.found.push(what === "run" ? { kind: "file", name: "run_command", args: { name: part ?? "", path: inner.trim() } } : { kind: "file", name: `${what}_files`, args: what === "find" ? { words: inner.trim() } : { path: inner.trim(), ...(part === undefined ? {} : { part: Number(part) }) } });
+      else this.found.push(what === "run" ? { kind: "file", name: "run_command", args: { name: part ?? "", path: inner.trim() } } : { kind: "file", name: `${what}_files`, args: what === "find" || what === "locate" ? { words: inner.trim() } : { path: inner.trim(), ...(part === undefined ? {} : { part: Number(part) }) } });
       out += this.#pending.slice(0, tag.index);
       this.#pending = this.#pending.slice(tag.index + all.length);
     }
@@ -126,6 +126,8 @@ export interface BenchOptions {
    * @param untouched nothing came back to the model in this reply yet, so no file can have asked for the command
    */
   allow: (command: OwnCommand, untouched: boolean) => Promise<boolean>;
+  /** Reaching outside of the open folders. open asks the user, always, and remembers their yes for this chat. */
+  outside?: { place: FolderPlace; open: (folder: string, why: string) => Promise<boolean> };
 }
 
 /**
@@ -157,6 +159,8 @@ export class FolderBench {
       tool("list_files", "List what is in one folder.", { path: text("the folder, beginning with the name of an open folder") }, ["path"]),
       tool("find_files", "Find files by words in their name, and lines in plain text files that hold the words.", { words: { type: "string" } }, ["words"]),
       tool("read_files", "Read one file: a PDF, a document, a table or text. A long file comes in parts.", { path: text("the file, beginning with the name of an open folder"), part: { type: "integer", description: "which part, from 1" } }, ["path"]),
+      tool("locate_files", "Find where something is outside the open folders, by words of its name. It gives places, not what is in them.", { words: { type: "string" } }, ["words"]),
+      tool("open_files", "Ask the user to open a place outside the open folders, so that you can read there.", { path: text("the place, as locate_files gave it"), why: text("what you need it for, in a few plain words") }, ["path"]),
       tool("move_files", "Put files on the list to get another name or place. New folders are made by themselves.", { moves: { type: "array", items: { type: "object", properties: { from: text("the file"), to: text("its whole new path, beginning with an open folder, with the same ending") }, required: ["from", "to"] } } }, ["moves"]),
       tool("bin_files", "Put files on the list to go to the bin, from where the user can get them back.", { paths: { type: "array", items: { type: "string" } } }, ["paths"]),
       tool("make_files", "Put a new text file on the list, such as a summary (.md) or a table (.csv).", { path: text("the new file, beginning with an open folder"), text: text("all that is in it") }, ["path", "text"]),
@@ -187,6 +191,11 @@ export class FolderBench {
     return `${out.join("\n\n")}\n\n${this.more ? "Ask for more in the same way, or answer the user now. Do not repeat what you already wrote." : "You cannot look at more files in this reply. Answer the user now with what you have, and say what you did not look at."}`;
   }
 
+  #outside(): NonNullable<BenchOptions["outside"]> {
+    if (this.#o.outside === undefined) throw new ParseError("nothing outside the open folders can be reached here");
+    return this.#o.outside;
+  }
+
   async #look(name: string, args: Json | null): Promise<string> {
     const paths = Array.isArray(args?.["paths"]) ? args["paths"].map(String) : [];
     const moves = Array.isArray(args?.["moves"]) ? args["moves"].filter(isObject).map((m) => ({ from: String(m["from"] ?? ""), to: String(m["to"] ?? "") })) : [];
@@ -194,7 +203,7 @@ export class FolderBench {
     const what = many > 1 ? `${many} files` : String(args?.["path"] ?? args?.["words"] ?? paths[0] ?? moves[0]?.from ?? "").slice(0, 300);
     const command = SAFE_COMMANDS.find((c) => c.name === args?.["name"]);
     const note = (ok: boolean, target = what): void => {
-      const step = { tool: ["list_files", "find_files", "read_files", "run_command", "run_own_command", ...WISHES].includes(name) ? name : "files", target: target.slice(0, 160), ok };
+      const step = { tool: ["list_files", "find_files", "read_files", "locate_files", "open_files", "run_command", "run_own_command", ...WISHES].includes(name) ? name : "files", target: target.slice(0, 160), ok };
       this.steps.push(step);
       this.#events.event("read", step);
     };
@@ -211,7 +220,20 @@ export class FolderBench {
       if (name === "list_files") shown = this.#folders.list(what);
       else if (name === "find_files") shown = this.#folders.find(what);
       else if (name === "read_files") ({ shown, path: target } = await this.#folders.read(what, Math.max(1, Math.floor(Number(args["part"] ?? 1)) || 1), this.#part));
-      else if (WISHES.includes(name)) {
+      else if (name === "locate_files") shown = locate(what, this.#outside().place);
+      else if (name === "open_files") {
+        const { place, open } = this.#outside();
+        const real = folderToOpen(what, place);
+        target = real;
+        if (!this.#folders.holds(real)) {
+          if (this.#folders.isFull) throw new ParseError("no more folders can be opened in this chat: tell the user which one you need");
+          if (!(await open(real, String(args["why"] ?? "").replace(/[\p{Cc}\p{Cf}]+/gu, " ").trim().slice(0, 200))) || this.#o.signal.aborted) {
+            note(false, target);
+            return fence("error: the user did not open it. Do not ask for it again; go on without it");
+          }
+        }
+        shown = `The user opened it. It is called ${JSON.stringify(this.#folders.open(real))} from now on: begin paths with that name.`;
+      } else if (WISHES.includes(name)) {
         const { draft, question } = this.#o;
         const sources = `${question}\n${this.#seen}`;
         shown = name === "move_files" ? await draft.move(moves) : name === "bin_files" ? await draft.bin(paths) : name === "leave_files" ? draft.leave(paths)

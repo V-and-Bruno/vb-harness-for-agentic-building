@@ -31,7 +31,8 @@ function where(s, root) {
   return el("span", { class: "path", title: `${s.from} → ${s.to}` }, el("i", { text: folderOf(s.from) }), nameOf(s.from), el("b", { text: " → " }), !stays && el("i", { text: folderOf(s.to) }), stays || nameOf(s.from) !== nameOf(s.to) ? nameOf(s.to) : "");
 }
 
-export function changesCard(id) {
+/** @param isFresh the answer it belongs to has just been written: only then does Quick go ahead */
+export function changesCard(id, isFresh = false) {
   const node = el("section", { class: "changes-card", "aria-label": "Changes to your files" });
   const chosen = new Set();
   let all = null;
@@ -46,6 +47,9 @@ export function changesCard(id) {
       node.append(problem(e.message));
     }
   };
+
+  /** Whether the user ticks this one: in Careful all of them, in Balanced what is taken away or changed inside. */
+  const needsYes = (s) => all.care === "careful" || (all.care !== "quick" && (s.kind === "bin" || s.kind === "change"));
 
   const row = (s) => {
     const roots = new Set(all.steps.flatMap((x) => [x.from, x.to]).filter(Boolean).map((path) => path.slice(0, path.indexOf("/") + 1)));
@@ -68,7 +72,7 @@ export function changesCard(id) {
     } }, el("summary", { class: "line" }, line, icon("right", "turns")), inside);
     // A tick is no wish to open the text.
     box && box.addEventListener("click", (ev) => ev.stopPropagation());
-    if (waits && all.care === "careful") text.open = true;
+    if (waits && needsYes(s)) text.open = true;
     return el("li", { "data-state": s.state }, text, notes);
   };
 
@@ -78,7 +82,7 @@ export function changesCard(id) {
     if (all.state === "waiting") {
       const go = button(chosen.size === all.steps.length ? "Do it" : `Do ${chosen.size} of ${all.steps.length}`, act("do"), { primary: true });
       go.disabled = chosen.size === 0;
-      return foot.replaceChildren(go, button("Not now", act("drop"), { quiet: true }), el("span", { class: "note", text: "You can undo this." }));
+      return foot.replaceChildren(go, button("Not now", act("drop"), { quiet: true }), el("span", { class: "note", text: all.steps.some((s) => needsYes(s) && !chosen.has(s.n)) ? "Tick what may be done. You can undo it." : "You can undo this." }));
     }
     if (all.state === "stopped") return foot.replaceChildren(button("Finish it", act("do"), { primary: true }), button("Undo", act("undo"), { icon: "back", quiet: true }));
     if (all.state !== "done" || all.forgotten || count("done") === 0) return foot.replaceChildren();
@@ -112,9 +116,9 @@ export function changesCard(id) {
 
   void get(`/api/agent/changes/${id}`).then((now) => {
     all = now;
-    // Careful: what changes the inside of a file, or takes one away, is ticked by the user.
-    for (const s of all.steps) if (all.care !== "careful" || s.kind === "make" || s.kind === "move") chosen.add(s.n);
+    for (const s of all.steps) if (!needsYes(s)) chosen.add(s.n);
     draw();
+    if (isFresh && all.care === "quick" && all.state === "waiting") void act("do")();
   }, (e) => node.append(el("p", { class: "note", text: e.message })));
   return node;
 }

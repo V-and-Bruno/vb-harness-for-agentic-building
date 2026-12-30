@@ -11,7 +11,9 @@ import { type OpenFolders, withoutKeys } from "./folders.ts";
 // What Agent would like to change, as a list. Nothing here writes: each wish is checked and noted, the user sees the list, and only
 // carrier.ts carries it out (I16). A file is on the list once.
 
-export type Care = "careful" | "balanced";
+/** Careful: a yes for each file. Balanced: one yes, and one more for each file that is taken away or changed inside. Quick: the page says yes at once. */
+export const CARES = ["careful", "balanced", "quick"] as const;
+export type Care = (typeof CARES)[number];
 export type StepKind = "make" | "change" | "move" | "bin";
 /** What a file was when the list was made. */
 export interface Print { size: number; time: number; hash: string | null }
@@ -31,7 +33,7 @@ export interface Step {
 }
 export interface Wish { step: Step; text: string | null }
 
-export const MOST: Record<Care, number> = { careful: 50, balanced: 200 };
+export const MOST: Record<Care, number> = { careful: 50, balanced: 200, quick: 200 };
 const [MAX_TEXT, MAX_CHANGED, HASHED, MAX_BINNED] = [400_000, 2 * 1024 * 1024, 32 * 1024 * 1024, 2 * 1024 ** 3];
 /** Plain text that no program runs. */
 const WRITES = /\.(?:txt|md|csv|tsv|json|xml|ya?ml|ics|srt|vtt|tex)$/i;

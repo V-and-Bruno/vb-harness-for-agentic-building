@@ -33,6 +33,7 @@ import { REASON_TEXT } from "../state/reasons.ts";
 import { VERSION } from "../version.ts";
 import { loadLook, lookCss, saveLook } from "./appearance.ts";
 import { Carrier } from "./carrier.ts";
+import { CARES } from "./changes.ts";
 import { Documentation } from "./documentation.ts";
 import { type FolderPlace, MAX_FOLDERS, openable } from "./folders.ts";
 import { NamedFiles } from "./named-files.ts";
@@ -448,7 +449,7 @@ export class App {
 
   #folderPlace(): FolderPlace { return { env: this.#o.env, own: this.#home }; }
 
-  // The user opened these folders on the page, and was told there when the model is not on this computer (I16).
+  // The user chose these folders and pressed Send. The line under the box says when what is read there leaves this computer (I16).
   async #sendAgent(id: string, data: Json, remote: boolean): Promise<Reply> {
     if (remote) return errorReply(403, "Agent is only available on this computer");
     const text = String(data["text"] ?? "");
@@ -465,7 +466,7 @@ export class App {
     // A yes counts for these folders and this model: another folder or model asks again.
     const known = folders.every((f) => before.agent?.folders.includes(f)) ? before.agent?.agreed ?? [] : [];
     if (place !== "here" && !known.includes(key) && data["agreed"] !== true) return errorReply(409, "say first that these files may be sent to this model");
-    this.#chats.update(id, (c) => { c.agent = { folders, care: data["care"] === "careful" ? "careful" : "balanced", agreed: place === "here" ? known : [...new Set([...known, key])] }; });
+    this.#chats.update(id, (c) => { c.agent = { folders, care: CARES.find((c) => c === data["care"]) ?? "balanced", agreed: place === "here" ? known : [...new Set([...known, key])] }; });
     this.#chats.append(id, { role: "user", content: text, mode: "agent" });
     conversation.stopChat(id);
     return jsonReply({ stream: conversation.prepare(id) });

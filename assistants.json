@@ -1,5 +1,5 @@
 {
-  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask', 'thinking' and 'limits' are fixed arguments; only {model}, {thinking}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead ('alone' those for its own empty folder: without tools there, it cannot look for the user's files with them and find nothing), 'atLeast' is the first version that keeps to them (an older one is not used), 'onlyAnswers' says that it can run no commands, change no files and send nothing, which a reminder needs, 'ownCommands' is an ESCAPE HATCH with a risk: in Agent a command it wrote runs without a click, not held to the open folders and without undo, as long as the chat holds nothing but the user's own words; after the first file it must ask, and without this setting it asks every time, 'images' says how it is given pictures: in one JSON line instead of the words ('input', with '{prompt}' and '{images}'), or as files in its working folder, named in 'each' or in 'end'; 'listModels.images' is where a tool says which of its models see them, 'usage' says where a tool counts its tokens ('in' lists every part of what was read, as some tools count reused tokens apart), and what a tool is asked goes to its standard input.",
+  "_comment": "The assistants VB Harness can hand a chat to: command-line tools you install and sign in to yourself. The harness never sees a password or key. Everything it knows about a tool is here, so a new one needs no code. 'ask', 'thinking' and 'limits' are fixed arguments; only {model}, {thinking}, {file} and {tools} are filled in, 'clear' names a project's own settings that are taken out of the copy the tool reads, 'settings' are the harness's instead ('alone' those for its own empty folder: without tools there, it cannot look for the user's files with them and find nothing), 'atLeast' is the first version that keeps to them (an older one is not used), 'onlyAnswers' says that it can run no commands, change no files and send nothing, which a reminder needs, 'ownCommands' is an ESCAPE HATCH with a risk: in Agent a command it wrote runs without a click, not held to the open folders and without undo, as long as the chat holds nothing but the user's own words; after the first file it must ask, and without this setting it asks every time, 'quick' says that Agent's Quick needs no extra warning with it, 'images' says how it is given pictures: in one JSON line instead of the words ('input', with '{prompt}' and '{images}'), or as files in its working folder, named in 'each' or in 'end'; 'listModels.images' is where a tool says which of its models see them, 'usage' says where a tool counts its tokens ('in' lists every part of what was read, as some tools count reused tokens apart), and what a tool is asked goes to its standard input.",
   "_skills": [".agents/skills", ".claude/skills"],
   "claude": {
     "label": "Claude",
@@ -12,6 +12,7 @@
     "contextTokens": 200000,
     "recommendedMode": "quick",
     "autoTrust": ["*"],
+    "quick": true,
     "ownCommands": true,
     "models": [
       { "id": "default", "label": "Your plan's default" },
@@ -80,6 +81,7 @@
     "contextTokens": 128000,
     "recommendedMode": "quick",
     "autoTrust": ["*"],
+    "quick": true,
     "ownCommands": true,
     "models": [{ "id": "default", "label": "The tool's own choice" }],
     "status": { "argv": ["login", "status"] },

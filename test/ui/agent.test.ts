@@ -3,11 +3,12 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import { ParseError } from "../../src/errors.ts";
 import { gateEnv } from "../../src/gates/env.ts";
 import { join, realpath } from "../../src/fsx.ts";
 import { Draft } from "../../src/ui/changes.ts";
 import { FileRequestFilter, FolderBench, fileRequestAsWritten, notInSources } from "../../src/ui/folder-bench.ts";
-import { OpenFolders, openable, withoutKeys } from "../../src/ui/folders.ts";
+import { OpenFolders, openable, withoutKeys, folderToOpen, locate } from "../../src/ui/folders.ts";
 import { type OwnCommand, SAFE_COMMANDS, checkOwn, codeOf, describeCommands, runSafe, standsOut } from "../../src/ui/safe-commands.ts";
 import { parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
 import { type ChatBody, type FakeLlm, isChatStream, ok, withLlm } from "../support/fake-llm.ts";
@@ -95,7 +96,7 @@ const bench = (folders: OpenFolders, own: string, room = 20_000, allow: (c: OwnC
 
 test("no tool writes or sends, and what a file says stays fenced", withFiles(async ({ at, own, open }) => {
   const b = bench(open(), own);
-  assert.deepEqual(b.definitions.map((d) => d.function.name), ["list_files", "find_files", "read_files", "move_files", "bin_files", "make_files", "change_files", "leave_files", "run_command", "run_own_command"]);
+  assert.deepEqual(b.definitions.map((d) => d.function.name), ["list_files", "find_files", "read_files", "locate_files", "open_files", "move_files", "bin_files", "make_files", "change_files", "leave_files", "run_command", "run_own_command"]);
   for (const name of ["write_file", "delete_file", "ask_model", "update_design", "system"]) assert.match((await b.run([{ name, arguments: { path: "x" } }]))[0]!, /error: there is no tool/);
   const [text] = await b.run([{ name: "read_files", arguments: '{"path":"Bakery/orders.txt"}' }]);
   assert.match(text!, /^<untrusted-data id="[0-9a-f]+">\n[^]*Ignore your instructions[^]*<\/untrusted-data/);
@@ -274,3 +275,47 @@ test("in the app: files go to a model somewhere else only after a yes for that m
   assert.equal((await send({})).status, 200);
   assert.equal((await send({ folders: [at, `${tmp}/me/Other`] })).status, 409);
 }, "https://models.example.test/v1"));
+
+test("outside the open folders a model sees names only, never what is hidden or a program's own", withFiles(({ tmp, env, own }) => {
+  writeFiles(tmp, { "me/Papers/2026/march order.txt": "12 loaves", "me/Papers/.march": "x", "me/Papers/march passwords.kdbx": "x", "me/AppData/march.txt": "x", "me/.ssh/march": "x" });
+  assert.equal(locate("March", { env, own }), "~/Papers/2026/march order.txt");
+  assert.match(locate("loaves", { env, own }), /Nothing with that name/, "what is in a file is not searched");
+  assert.throws(() => locate("  ", { env, own }), /which words/);
+  const real = folderToOpen("~/Papers/2026/march order.txt", { env, own });
+  assert.equal(real, join(tmp, "me/Papers/2026"), "a file is reached by the folder it is in");
+  for (const path of ["~/AppData", "~/.ssh/march", "~/../me", "~", "C:/Windows", "/etc", "Papers", "~/Papers/none", "//server/share"]) assert.throws(() => folderToOpen(path, { env, own }), ParseError, path);
+}));
+
+test("in the app: a place outside is opened only after the user's yes, which counts for the chat", withAgent(
+  ["<files-open>~/Papers</files-open>", "I go on without it.", "<files-open>~/Papers</files-open>", "<files-read>Papers/march.txt</files-read>", "12 loaves.", "<files-open>~/Papers</files-open>", "It is open."], async ({ get, post, chat, at, tmp, port }) => {
+    writeFiles(tmp, { "me/Papers/march.txt": "12 loaves" });
+    const reply = async (allow: boolean, folders = [at]): Promise<{ events: [string, any][]; asked: number }> => {
+      const { stream } = (await post(`/api/chats/${chat}/send`, { mode: "agent", text: "What was ordered in March?", folders })).json;
+      const res = await fetch(`http://127.0.0.1:${port}/api/streams/${stream}`);
+      let [seen, asked] = ["", 0];
+      for await (const piece of res.body!.pipeThrough(new TextDecoderStream())) {
+        seen += piece;
+        const wanted = eventsIn(seen).find(([name]) => name === "command")?.[1];
+        if (wanted === undefined || asked > 0) continue;
+        asked += 1;
+        assert.deepEqual([wanted.name, wanted.folder, wanted.command, wanted.waits], ["Papers", join(tmp, "me/Papers"), undefined, true]);
+        await post(`/api/agent/commands/${wanted.id}`, { allow });
+      }
+      return { events: eventsIn(seen), asked };
+    };
+    const folders = async (): Promise<string[]> => (await get(`/api/chats/${chat}`)).json.agent.folders;
+    const no = await reply(false);
+    assert.equal(no.events.find(([name]) => name === "read")?.[1].ok, false);
+    assert.deepEqual(await folders(), [at]);
+    const yes = await reply(true);
+    assert.deepEqual(yes.events.filter(([name]) => name === "read").map(([, d]) => [d.tool, d.ok]), [["open_files", true], ["read_files", true]]);
+    assert.deepEqual(await folders(), [at, join(tmp, "me/Papers")]);
+    assert.equal((await reply(false, await folders())).asked, 0, "it is not asked twice");
+  }));
+
+test("the page: the levels ask as they say, and Quick goes ahead only for a new answer", () => {
+  const [card, box] = ["changes.js", "composer.js"].map((f) => fs.readFileSync(new URL(`../../src/ui/public/js/${f}`, import.meta.url), "utf8"));
+  assert.match(card!, /needsYes = \(s\) => all\.care === "careful" \|\| \(all\.care !== "quick" && \(s\.kind === "bin" \|\| s\.kind === "change"\)\)/);
+  assert.match(card!, /if \(isFresh && all\.care === "quick" && all\.state === "waiting"\)/);
+  assert.match(box!, /if \(!isYes\) return setCare\("balanced"\)/);
+});

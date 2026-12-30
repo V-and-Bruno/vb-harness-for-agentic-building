@@ -31,10 +31,15 @@ export class DocsRoutes {
         const data = bodyOf(r);
         const project = typeof data["project"] === "string" && data["project"] !== "" ? data["project"] : null;
         if (project !== null) this.#p.ready().projects.find(project);
-        let chat = String(data["chat"] ?? "");
+        // What the user wrote themselves is a chat of its own: the book is written from what is said there.
+        const about = project === null && typeof data["about"] === "string" ? data["about"].trim() : null;
+        if (about === "") throw new ParseError("write what it is about");
+        let chat = about === null ? String(data["chat"] ?? "") : "";
+        if (chat === "" && project === null && about === null) throw new ParseError("choose a project first");
         if (chat === "") {
           chat = this.#p.chats.create().id;
           this.#p.chats.rename(chat, `Documentation${project === null ? "" : ` of ${project}`}`);
+          if (about !== null) this.#p.chats.append(chat, { role: "user", content: about });
         }
         if (project === null && !this.#p.chats.get(chat).messages.some((m) => m.role === "user")) throw new ParseError("choose a project first");
         return jsonReply(await this.#p.docs.create(data, this.#p.chats.get(chat).id, project));

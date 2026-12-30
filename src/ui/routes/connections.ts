@@ -40,12 +40,12 @@ export class ConnectionRoutes {
   ];
 
   /** Profiles that are assistants, by profile name. */
-  connected(): { profile: string; id: string; label: string; model: string; recommendedMode: string | null; models: readonly { id: string; label: string }[]; plans: boolean; builds: boolean }[] {
+  connected(): { profile: string; id: string; label: string; model: string; recommendedMode: string | null; models: readonly { id: string; label: string }[]; plans: boolean; builds: boolean; quick: boolean }[] {
     const roles = this.#p.loaded()?.config.roles;
     return [...(this.#p.loaded()?.config.profiles.values() ?? [])].flatMap((p) => {
       const id = toolOf(p.baseUrl);
       const a = id === null ? undefined : this.#p.assistants.all.get(id);
-      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, recommendedMode: a.recommendedMode, models: a.models, plans: roles?.planner === p.name && roles?.implementer !== p.name, builds: roles?.implementer === p.name }];
+      return a === undefined ? [] : [{ profile: p.name, id: a.id, label: a.label, model: p.model, recommendedMode: a.recommendedMode, models: a.models, plans: roles?.planner === p.name && roles?.implementer !== p.name, builds: roles?.implementer === p.name, quick: a.quick }];
     });
   }
 
