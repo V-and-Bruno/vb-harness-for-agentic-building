@@ -54,9 +54,41 @@ export function workOn(chat) {
   [fresh, chosen] = [false, named(own) ? own : remembered("project")];
 }
 export const setMode = (now) => {
+  const was = heights();
   mode = now;
   say(null);
+  glide(was);
 };
+
+// Agent has a row for folders above the text, and the line below the box differs by mode. The box takes its new height
+// in one movement, and what stands around it moves along.
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+const GLIDE = { duration: 200, easing: "cubic-bezier(0.3, 0, 0.1, 1)" };
+let gliding = [];
+/** @returns the room above the text and below the box, as it is on the screen now */
+function heights() {
+  const [box, text] = [input().closest(".box").getBoundingClientRect(), input().closest(".field").getBoundingClientRect()];
+  const below = $("starters").hidden ? $("composer").getBoundingClientRect().bottom : $("starters").getBoundingClientRect().top;
+  return { above: text.top - box.top, below: below - box.bottom };
+}
+
+function glide(was) {
+  for (const a of gliding) a.cancel(); // from where it stands, when the mode is changed again at once
+  gliding = [];
+  if (still.matches || $("composer").hidden) return;
+  const now = heights();
+  const [above, below] = [was.above - now.above, was.below - now.below];
+  if (Math.abs(above) >= 1) {
+    gliding.push(input().closest(".field").animate([{ marginTop: `${above}px` }, { marginTop: "0px" }], GLIDE));
+    if (above < 0) gliding.push($("attached").animate([{ opacity: 0 }, { opacity: 1 }], GLIDE));
+  }
+  if (Math.abs(below) < 1) return;
+  if (!$("starters").hidden) gliding.push($("starters").animate([{ marginTop: `${below}px` }, { marginTop: "0px" }], GLIDE));
+  else {
+    const room = parseFloat(getComputedStyle($("composer")).paddingBottom);
+    gliding.push($("composer").animate([{ paddingBottom: `${Math.max(0, room + below)}px` }, { paddingBottom: `${room}px` }], GLIDE));
+  }
+}
 export const toggleMode = () => setMode({ chat: "build", build: REMOTE ? "chat" : "agent", agent: "chat" }[mode]);
 
 const THINKING_ORDER = ["off", "low", "medium", "high", "max"];
