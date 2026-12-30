@@ -40,3 +40,7 @@ desktop/out/
 /addons/
 /addons-data/
 /addons.json
+
+# Books the user had written, and which shipped one was put on the shelf
+/documentation/books/
+/documentation/shipped.json

@@ -78,14 +78,15 @@ async function git(args: readonly string[], cwd: string, env: Env, noHooks: stri
 
 /**
  * Fast-forward a local Git copy of VB Harness after an explicit localhost confirmation.
- * Refuses dirty checkouts, disables git hooks (I3), and only ever runs `git pull --ff-only` (never package installs or arbitrary commands).
+ * Refuses when files of VB Harness were changed. New files, such as the user's own books, do not count: Git leaves them alone,
+ * and stops by itself when an update would write over one. Disables git hooks (I3), and only ever runs `git pull --ff-only` (never package installs or arbitrary commands).
  */
 export async function updateGitCheckout(folder: string, env: Env, cacheDir?: string): Promise<UpdateResult> {
   if (!isDir(folder) || !fs.existsSync(join(folder, ".git"))) {
     throw new ConfigError("this copy of VB Harness is not a Git folder; download the installer instead");
   }
   const noHooks = emptyHooksDir(cacheDir);
-  const status = await git(["status", "--porcelain"], folder, env, noHooks);
+  const status = await git(["status", "--porcelain", "--untracked-files=no"], folder, env, noHooks);
   if (!status.ok) throw new ConfigError("could not check the VB Harness folder before updating");
   if (status.out !== "") {
     throw new ConfigError("this VB Harness folder has local changes; commit or stash them first, then try Update now again");
