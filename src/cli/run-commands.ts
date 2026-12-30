@@ -17,9 +17,10 @@ const FLAGS = {
   run: { ...COMMON, repo: { type: "string" }, request: { type: "string" }, "from-plan": { type: "string" }, "plan-only": { type: "boolean" }, "dry-run": { type: "boolean" }, "require-green-baseline": { type: "boolean" } },
   answer: { ...CONTINUE, answers: { type: "string" } },
   resume: CONTINUE,
+  repair: CONTINUE,
 } as const;
 
-/** harness run, answer and resume. Progress goes to err, the result to out. @returns the exit code (DESIGN.md 5.5) */
+/** harness run, answer, resume and repair. Progress goes to err, the result to out. @returns the exit code (DESIGN.md 5.5) */
 export async function runCommand(name: keyof typeof FLAGS, args: readonly string[], io: Io): Promise<number> {
   const p = parseFlags(args, FLAGS[name]);
   const review = choice("review", p.value("review"), REVIEW_MODES);
@@ -35,7 +36,7 @@ export async function runCommand(name: keyof typeof FLAGS, args: readonly string
   const loaded = loadConfig(configPath, io.env);
   const config = { ...loaded, ...(review ? { review } : {}), ...(mode ? { mode } : {}), ...(p.flag("require-green-baseline") ? { requireGreenBaseline: true } : {}) };
   const pipeline = pipelineFor(config, dirname(absolute(configPath)), io.env, io.err);
-  const result = await (name === "run" ? start(pipeline, p) : name === "resume" ? pipeline.resume(id ?? "", { acceptChanges: p.flag("accept-changes") })
+  const result = await (name === "run" ? start(pipeline, p) : name === "resume" || name === "repair" ? pipeline[name](id ?? "", { acceptChanges: p.flag("accept-changes") })
     : pipeline.answer(id ?? "", await answers(p.value("answers"), pipeline.questions(id ?? ""), io), { acceptChanges: p.flag("accept-changes") }));
   if (p.flag("json")) io.out(JSON.stringify(resultJson(result), null, 2));
   else resultLines(result).forEach((l) => io.out(l));
@@ -76,6 +77,8 @@ function resultLines(r: RunResult): string[] {
         return `  ${t.id.padEnd(6)} ${t.status.padEnd(8)} ${extra} (fix rounds: ${t.fixRounds})`;
       }),
       ...outcome.integration.map((c) => `  integration ${c.gate}: ${c.verdict}`),
+      ...outcome.defects.map((d) => `  still wrong, a test shows it: ${d.file}:${d.line} ${d.problem}${d.tried ? " (a repair did not work)" : ""}`),
+      ...(outcome.defects.length > 0 && r.status === "done" ? [`  repair with: harness repair ${r.runId}`] : []),
     ]),
   ];
 }

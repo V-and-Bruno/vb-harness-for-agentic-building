@@ -43,6 +43,7 @@ export class RunRoutes {
     }],
     ["POST", /^\/api\/runs\/([\w-]+)\/stop$/, (_, [id = ""]) => jsonReply({ stopping: this.#p.buildsOf(id).stop(id) })],
     ["POST", /^\/api\/runs\/([\w-]+)\/resume$/, (_, [id = ""]) => jsonReply({ run: this.#p.buildsOf(id).resume(id) })],
+    ["POST", /^\/api\/runs\/([\w-]+)\/repair$/, (_, [id = ""]) => jsonReply({ run: this.#p.buildsOf(id).repair(id) })],
     ["POST", /^\/api\/runs\/([\w-]+)\/note$/, (r, [id = ""]) => jsonReply({ note: this.#p.buildsOf(id).note(id, bodyOf(r)["text"]) })],
     ["POST", /^\/api\/runs\/([\w-]+)\/fix$/, (r, [id = ""]) => this.#runFix(id, bodyOf(r))],
     ["GET", /^\/api\/runs\/([\w-]+)\/changes$/, async (_, [id = ""]) => jsonReply(await this.#diff(id))],

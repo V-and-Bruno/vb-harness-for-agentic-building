@@ -19,13 +19,13 @@ import type { Events } from "../state/events.ts";
 import type { RunStore } from "../state/run-store.ts";
 import type { TaskReviewer } from "../task/attempt.ts";
 import { type Confirmation, Confirmer } from "./confirm.ts";
+import { type Defect, type FollowUp, addDefects, followUp, isFollowUp, readDefects, writeDefects } from "./defects.ts";
 import type { Claim, ReviewContext } from "./context.ts";
 import type { Scope } from "./coverage.ts";
 import { type Change, reviewChange } from "./discover.ts";
 import type { Level } from "./findings.ts";
 
 /** A follow-up fix task made from a confirmed claim, and the failing test it must make pass. */
-export interface FollowUp { task: Task; test: { path: string; content: string } }
 
 /** One claim in a review record. */
 export interface ClaimRecord {
@@ -71,12 +71,11 @@ export interface ReviewerOptions {
 }
 
 export const TYPE_PARSERS: readonly string[] = ["tsc", "astro_check", "mypy", "pyright", "go_vet", "cargo_check"];
-const FOLLOW_UP_ID = /R\d+$/;
 
 /**
  * The review hook of the task loop, and the final review (DESIGN.md 5.4 step 6, 5.5, 8). Review never blocks a commit:
- * claims confirmed by a failing test become follow-up fix tasks (at most maxReviewFixTasks per task), and everything
- * else is recorded for the report.
+ * claims confirmed by a failing test become follow-up fix tasks (at most maxReviewFixTasks per task) or defects that the
+ * build names at its end, and everything else is recorded for the report.
  */
 export class Reviewer implements TaskReviewer {
   readonly #o: ReviewerOptions;
@@ -96,16 +95,18 @@ export class Reviewer implements TaskReviewer {
   /** Review one task's change before its commit. */
   async review({ task, diff, gates }: { task: Task; diff: string; gates: readonly Comparison[] }): Promise<void> {
     const { store, config, events } = this.#o;
-    const isFollowUp = FOLLOW_UP_ID.test(task.id);
+    const isFix = isFollowUp(task.id);
     const typed = gates.filter((c) => TYPE_PARSERS.includes(this.#o.stack.gates.get(c.gate)?.parser ?? ""));
     const typecheckPassed = typed.length > 0 && typed.every(isOkComparison);
     // A follow-up has one defect to fix, so it is not held to the whole request.
-    const request = isFollowUp ? null : store.readRequest();
+    const request = isFix ? null : store.readRequest();
     const scope: Scope | null = request === null ? null : { request, task: taskText(task), others: this.#otherTasks(task) };
     try {
       const { record, confirmed } = await this.#run(task.id, task.id, { diff, subject: `task ${task.id}`, typecheckPassed, scope });
-      // Its confirmed claims are recorded but make no further tasks, so fixes do not chain.
-      if (!isFollowUp) this.#followUps.set(task.id, confirmed.slice(0, config.limits.maxReviewFixTasks).map((c, i) => followUp(task, c, i + 1)));
+      // Its confirmed claims make no further tasks, so fixes do not chain. What gets no task is told when the build ends.
+      const most = isFix ? 0 : config.limits.maxReviewFixTasks;
+      if (!isFix) this.#followUps.set(task.id, confirmed.slice(0, most).map((c, i) => followUp(task, defectOf(c, task.id), `${task.id}R${i + 1}`)));
+      addDefects(store, confirmed.slice(most).map((c) => defectOf(c, task.id)));
       store.writeTaskFile(task.id, "review.json", record);
     } catch (error) {
       if (!(error instanceof ModelUnavailableError)) throw error;
@@ -121,20 +122,25 @@ export class Reviewer implements TaskReviewer {
   }
 
   /**
-   * Review the whole run's diff after integration. Confirmed claims are findings in the report; at this point they make
-   * no follow-up tasks.
+   * Review the whole run's diff after integration. Confirmed claims make no tasks at this point: the build ends, says
+   * what is wrong, and repairs it when the user asks.
+   * @returns whether the model was there to do it
    */
-  async final(diff: string, typecheckPassed: boolean): Promise<void> {
+  async final(diff: string, typecheckPassed: boolean): Promise<boolean> {
     const { events, store } = this.#o;
     events.emit("final_review", "stage_started");
     const request = store.readRequest();
     try {
-      const { record } = await this.#run(null, "final", { diff, subject: "the whole run", typecheckPassed, scope: request === null ? null : { request, task: null, others: [] } });
+      const { record, confirmed } = await this.#run(null, "final", { diff, subject: "the whole run", typecheckPassed, scope: request === null ? null : { request, task: null, others: [] } });
       writeJson(store.finalReviewPath, record);
+      writeDefects(store, readDefects(store).filter((d) => d.task !== null || d.tried)); // an earlier review of the whole is replaced
+      addDefects(store, confirmed.map((c) => defectOf(c, null)));
       events.emit("final_review", "stage_finished", { detail: `${record.findings.length} findings, ${record.questions.length} questions` });
+      return true;
     } catch (error) {
       if (!(error instanceof ModelUnavailableError)) throw error;
       events.emit("final_review", "rejected", { reason: "model.unavailable", detail: error.message.slice(0, 300) });
+      return false;
     }
   }
 
@@ -162,7 +168,7 @@ export class Reviewer implements TaskReviewer {
   #otherTasks(task: Task): string[] {
     const { planPath } = this.#o.store;
     if (!isFile(planPath)) return [];
-    return parsePlan(readJson(planPath) as Json).tasks.filter((t) => t.id !== task.id && !FOLLOW_UP_ID.test(t.id))
+    return parsePlan(readJson(planPath) as Json).tasks.filter((t) => t.id !== task.id && !isFollowUp(t.id))
       .map((t) => `${t.id}: ${t.title} (${[...t.files.create, ...t.files.modify].join(", ")})`);
   }
 }
@@ -174,15 +180,4 @@ function recordOf({ id, finding: f, severity, outcome, reason, reasons, citation
     citations: citations.map(({ evidence: e, quote }) => ({ id: e.id, ref: e.ref, url: e.url, quote })) };
 }
 
-function followUp(task: Task, { claim, test }: Confirmed, n: number): FollowUp {
-  const { problem, file } = claim.finding;
-  return {
-    test,
-    task: {
-      id: `${task.id}R${n}`, title: `Fix: ${problem.slice(0, 80)}`, type: "fix", dependsOn: [task.id],
-      intent: `A review of ${task.id} found this defect, and the test ${test.path} confirms it: ${problem} Make that test pass without weakening it.`,
-      files: { create: [], modify: [file], read: [], delete: [] },
-      acceptance: [{ kind: "test", path: test.path, write: true, describe: "fails while the defect is present" }, ...task.acceptance.filter((a) => a.kind === "gate")],
-    },
-  };
-}
+const defectOf = ({ claim, test }: Confirmed, task: string | null): Defect => ({ file: claim.finding.file, line: claim.finding.line ?? 0, problem: claim.finding.problem, test, task, tried: false });

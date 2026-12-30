@@ -12,6 +12,7 @@ import { type Plan, type Task, ordered, planJson, writable } from "./plan/plan.t
 import { RepoMap } from "./repo/map.ts";
 import { normalizePath, normalizedOrNull, resolveInWorktree } from "./repo/paths.ts";
 import { writeReport } from "./report/render.ts";
+import { addDefects, repairedBy, shownDefects } from "./review/defects.ts";
 import { Reviewer, TYPE_PARSERS } from "./review/reviewer.ts";
 import type { TaskContext } from "./task/attempt.ts";
 import { type Outcome, REVIEW_CONTEXT, TaskLoop } from "./task/loop.ts";
@@ -25,6 +26,8 @@ export interface RunOutcome {
   integration: Comparison[];
   /** 0: all done and integration green, 1: blocked or regressed, 2: stopped or the model went away */
   exitCode: 0 | 1 | 2;
+  /** mistakes that a test proved and that are still there: everything was built, and this is wrong with it */
+  defects: ReturnType<typeof shownDefects>;
 }
 
 export interface RunOptions {
@@ -99,6 +102,7 @@ export class Run {
     const integration = halt === null ? await this.#integrate() : [];
     stopped();
     if (halt === null) await this.#finalReview(integration, [...outcomes.values()]);
+    if (halt === null) plan = this.#giveUpRepairs(plan, outcomes);
     return this.#finish([...outcomes.values()], halt === null ? integration : [], halt !== null);
   }
 
@@ -139,6 +143,21 @@ export class Run {
     return tasks;
   }
 
+  // A repair that did not work is undone, so the build is what it was before: finished, with the mistake still in it.
+  #giveUpRepairs(plan: Plan, outcomes: Map<string, TaskOutcome>): Plan {
+    const { store } = this.#o.setup;
+    const failed = [...outcomes.values()].flatMap((o) => {
+      const defect = o.status === "blocked" ? repairedBy(store, o.id) : null;
+      return defect === null ? [] : [{ id: o.id, defect }];
+    });
+    if (failed.length === 0) return plan;
+    addDefects(store, failed.map(({ defect }) => ({ ...defect, tried: true })));
+    for (const { id } of failed) outcomes.delete(id);
+    const left = { ...plan, tasks: plan.tasks.filter((t) => !failed.some((f) => f.id === t.id)) };
+    writeJson(store.planPath, planJson(left));
+    return left;
+  }
+
   // Write a follow-up task's failing test into the worktree before the task runs.
   #seed(task: Task): string[] {
     const { store, worktree, stack } = this.#o.setup;
@@ -174,13 +193,14 @@ export class Run {
 
   // The review of everything the run committed (DESIGN.md 5.5 step 2).
   async #finalReview(integration: readonly Comparison[], outcomes: readonly TaskOutcome[]): Promise<void> {
-    const { worktree, stack } = this.#o.setup;
-    if (this.#reviewer === null || (await worktree.head()) === worktree.baseSha) return;
+    const { worktree, stack, store } = this.#o.setup;
+    const head = await worktree.head();
+    if (this.#reviewer === null || head === worktree.baseSha || store.readRun()["reviewedHead"] === head) return;
     const typed = [...stack.gates.values()].filter((g) => TYPE_PARSERS.includes(g.parser ?? "")).map((g) => g.name);
     const ran = integration.filter((c) => typed.includes(c.gate));
     const done = outcomes.filter((o) => o.status === "done");
     const passed = ran.length > 0 ? ran.every(isOkComparison) : done.length > 0 && typed.some((g) => done.every((o) => o.gates.includes(g)));
-    await this.#reviewer.final(await worktree.rangePatch(REVIEW_CONTEXT), passed);
+    if (await this.#reviewer.final(await worktree.rangePatch(REVIEW_CONTEXT), passed)) store.updateRun({ reviewedHead: head });
   }
 
   async #finish(tasks: TaskOutcome[], integration: Comparison[], stopped: boolean): Promise<RunOutcome> {
@@ -188,12 +208,13 @@ export class Run {
     const green = tasks.every((t) => t.status === "done") &&
       integration.every((c) => isOkComparison(c) || stack.gates.get(c.gate)?.blocking === false || this.#neverRan(c));
     const exitCode = stopped ? 2 : green ? 0 : 1;
-    store.updateRun({ status: STATUS[exitCode], exitCode, head: await worktree.head() });
+    const defects = shownDefects(store);
+    store.updateRun({ status: STATUS[exitCode], exitCode, head: await worktree.head(), defects });
     writeJson(join(store.dir, "integration.json"), integration.map((c) => ({ gate: c.gate, verdict: c.verdict, status: c.current.status, reason: c.current.reason })));
     events.emit("report", "stage_started");
     writeReport(store);
     events.emit("report", "stage_finished", { detail: "report.md" });
-    return { tasks, integration, exitCode };
+    return { tasks, integration, exitCode, defects };
   }
 
   // A gate whose tool is missing now and was missing at intake says nothing about this run's changes.

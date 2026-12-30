@@ -105,8 +105,11 @@ export function factsOf(store: RunStore): RunFacts {
       parts.push({ at: e.at, first: !fixed.has(e.task) });
     }
   }
-  return { parts, complete: parts.length > 0 && store.readRun()["status"] === "done" && done.size === plannedParts(store), caught, ...aboutRun(store), ...(reused > 0 ? { reused } : {}), ...(savedMs > 0 ? { savedMs } : {}) };
+  return { parts, complete: parts.length > 0 && isWhole(store.readRun()) && done.size === plannedParts(store), caught, ...aboutRun(store), ...(reused > 0 ? { reused } : {}), ...(savedMs > 0 ? { savedMs } : {}) };
 }
+
+/** finished, and no proven mistake is left in it */
+const isWhole = ({ status, defects }: Json): boolean => status === "done" && !(Array.isArray(defects) && defects.length > 0);
 
 function aboutRun(store: RunStore): { title?: string; project?: string } {
   const title = (store.readRequest() ?? "").split("\n").map((l) => l.replace(/^[\s#*-]+/, "").trim()).find((l) => l !== "") ?? "";

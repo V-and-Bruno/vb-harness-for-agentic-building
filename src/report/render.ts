@@ -56,10 +56,12 @@ export function plainSummary(data: RunFiles): PlainSummary {
   const made = all.filter((t) => isDone(t.id)).map((t) => t.title);
   const open = all.filter((t) => !isDone(t.id)).map((t) => `${t.title} (${plainState(data.states.get(t.id))})`);
   const noPlan = status === "dry_run" ? "Nothing was started: this was a dry run." : status === "failed" ? "The build ended before a plan was made." : status === "done" ? "Nothing was built: the plan had no pieces." : "No plan has been made yet.";
-  const left = all.length === 0 ? [noPlan] : open.length === 0 ? ["Nothing: every piece of the plan is finished."] : open;
+  const wrong = shown(run["defects"]).map((d) => `Still wrong, and a test shows it: ${d}`);
+  const left = all.length === 0 ? [noPlan] : open.length + wrong.length === 0 ? ["Nothing: every piece of the plan is finished."] : [...open, ...wrong];
   const next: string[] = [];
   if (stringsOf(run["questions"]).length > 0) next.push(`Answer the questions in the app (or with ${code(`harness answer ${data.runId}`)}): the build waits for you.`);
   if (status === "stopped") next.push(`Resume the build in the app (or with ${code(`harness resume ${data.runId}`)}): it continues where it stopped.`);
+  if (status === "done" && wrong.length > 0) next.push(`Let it fix what is wrong: press Fix it in the app (or run ${code(`harness repair ${data.runId}`)}).`);
   if (["running", "planning", "starting"].includes(status)) next.push("Wait for the build to finish.");
   else if (open.length > 0 && status !== "stopped") next.push("Some pieces were not finished. Build again, or describe the missing piece in a new request.");
   if (typeof run["branch"] === "string" && made.length > 0) {
@@ -70,6 +72,8 @@ export function plainSummary(data: RunFiles): PlainSummary {
   next.push("Local AI makes mistakes: check the result before you rely on it.");
   return { made, left, next };
 }
+
+const shown = (defects: unknown): string[] => (Array.isArray(defects) ? defects.filter(isObject).map((d) => `${String(d["problem"])} (${String(d["file"])})`) : []);
 
 function plainState(s: TaskStatus | undefined): string {
   if (s?.state === "blocked" && s.reason === "task.no_changes") return "it made no changes";

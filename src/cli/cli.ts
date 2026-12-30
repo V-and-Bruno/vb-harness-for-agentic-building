@@ -27,6 +27,7 @@ const COMMANDS: ReadonlyMap<string, Command> = new Map([
   ["status", { text: "where a run is: tasks, current step, rejections", usage: `[RUN_ID] [--watch] ${CONFIG} [--json]`, run: statusCommand }],
   ["answer", { text: "answer a run's blocking questions", usage: `RUN_ID [--answers FILE] [--accept-changes] ${RUN_OPTIONS}`, run: (args, io) => runCommand("answer", args, io) }],
   ["resume", { text: "continue a stopped run", usage: `RUN_ID [--accept-changes] ${RUN_OPTIONS}`, run: (args, io) => runCommand("resume", args, io) }],
+  ["repair", { text: "fix the mistakes that the review of a finished run proved", usage: `RUN_ID [--accept-changes] ${RUN_OPTIONS}`, run: (args, io) => runCommand("repair", args, io) }],
   ["steer", { text: "send a note to a running agent-mode run", usage: `RUN_ID TEXT... ${CONFIG}`, run: steerCommand }],
   ["report", { text: "write a run's report.md", usage: `RUN_ID ${CONFIG} [--json]`, run: reportCommand }],
   ["taskmaster", { text: "your page for other sessions: read it, ask for changes",

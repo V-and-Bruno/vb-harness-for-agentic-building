@@ -34,7 +34,7 @@ export const LOST = "this build ended before it saved its status, so its reason 
 export interface BuildsOptions {
   runsDir: string;
   /** made when a run starts, so config changes apply */
-  pipeline: (choice?: ModelChoice | null) => Pick<Pipeline, "start" | "answer" | "resume">;
+  pipeline: (choice?: ModelChoice | null) => Pick<Pipeline, "start" | "answer" | "resume" | "repair">;
   /** what the build card needs beyond run.json: one-click fixes, whether there is a preview */
   extras?: (run: Json) => Promise<Json>;
   pollMs?: number;
@@ -99,6 +99,14 @@ export class Builds {
     if (error === LOST) throw new ConfigError(LOST);
     if (status !== "stopped" && status !== "failed") throw new ConfigError(`run ${id} cannot be resumed (status: ${String(status)}); only a stopped or failed run can`);
     this.#background(id, (stop) => this.#o.pipeline(this.#choices.get(id)).resume(id, { stop }));
+    return id;
+  }
+
+  /** Go on with a finished run to fix the mistakes a test proved. @throws ConfigError */
+  repair(id: string): string {
+    const { status, defects } = this.store(id).readRun();
+    if (status !== "done" || !Array.isArray(defects) || defects.length === 0) throw new ConfigError(`run ${id} has nothing to repair`);
+    this.#background(id, (stop) => this.#o.pipeline(this.#choices.get(id)).repair(id, { stop }));
     return id;
   }
 
@@ -182,8 +190,8 @@ export class Builds {
       }
       const key = JSON.stringify([run["status"], run["repo"], run["worktree"], run["setupNeeds"]]);
       if (key !== extrasFor) [extras, extrasFor] = [await (this.#o.extras?.(run) ?? {}), key];
-      const { status = null, questions, questionOptions, askedAt, exitCode, branch, agentQuestion, mode, error: why, edits } = run;
-      const view = { status, questions, questionOptions, askedAt, exitCode, branch, agentQuestion, mode, error: why, edits, tasks: tasksOf(store), stopping: running && job?.stopping === true, ...extras };
+      const { status = null, questions, questionOptions, askedAt, exitCode, branch, agentQuestion, mode, error: why, edits, defects } = run;
+      const view = { status, questions, questionOptions, askedAt, exitCode, branch, agentQuestion, mode, error: why, edits, defects, tasks: tasksOf(store), stopping: running && job?.stopping === true, ...extras };
       const text = JSON.stringify(view);
       if (text !== sent) {
         send("run", view);

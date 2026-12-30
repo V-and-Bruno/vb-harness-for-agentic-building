@@ -87,6 +87,21 @@ test("a run that never saved a status shows as failed and its stream ends", () =
   assert.equal(builds.status(ID), null, "a live lock: the command line is still at intake");
 }));
 
+test("the app sees what is wrong with a finished run, and only that can be repaired", () => withDir(async (tmp) => {
+  const asked: string[] = [];
+  const builds = buildsWith(tmp, unused, { pipeline: () => ({ repair: async (id: string) => { asked.push(id); throw new Error("no model"); } }) as unknown as Pipeline });
+  const store = saved(tmp, { status: "done", defects: [] });
+  assert.throws(() => builds.repair(ID), /nothing to repair/);
+  const defects = [{ file: "index.html", line: 3, problem: "The link leads nowhere.", tried: false }];
+  store.updateRun({ defects });
+  const sink = new Recorder();
+  await builds.events(ID, 0, sink);
+  assert.deepEqual((sink.sent.find(([name]) => name === "run")?.[1] as Json)["defects"], defects);
+  builds.repair(ID);
+  while (builds.isRunning(ID)) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual([asked, builds.status(ID)], [[ID], "done"], "a repair that could not begin takes nothing away");
+}));
+
 // Regression: on Windows, reading run.json while another process renames a new copy over it fails on either side.
 test("the stream survives run.json being rewritten while it reads", () => withDir(async (tmp) => {
   const builds = buildsWith(tmp, async (store) => {

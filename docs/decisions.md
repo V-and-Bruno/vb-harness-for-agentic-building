@@ -1597,3 +1597,17 @@ once in a clean chat, and waited in the same chat after a file had been read. Wh
 - **OpenCode keeps a folder's settings in mind.** Its working folder is named after the settings, so that new ones count at once.
 - **A date is no command:** `yyyy-MM-dd` read as `dd`, and the card said that files may be changed.
 - **On Linux a model may write `bakery` for `Bakery`**, as it could elsewhere.
+
+## Finished, but not right (1.8.9)
+
+The review of the whole build comes last. What it proved with a failing test went into the report file only, and the build said "Finished". The same held for proven mistakes
+over `maxReviewFixTasks`, and for those found in a fix.
+
+- **The build names them at its end:** in the app, the command line, the report and `run.json` (`defects`). Its status stays `done` and its exit code 0, as everything planned is
+  built and all checks pass; there is no stamp and no reward for a whole build.
+- **"Fix it" goes on in the same build** (`harness repair`). A new build starts from the project, where work that was not kept is missing. Each mistake becomes one task that must
+  make its test pass.
+- **It is not repaired without asking:** a small model needs minutes for each, and the user may be happy with what is there.
+- **A repair that does not work is undone.** The build is then what it was before and can still be kept; the card says that it was tried.
+- **The same code is not reviewed twice** (`reviewedHead`).
+- What is left open: a repair that passes its own test and breaks another check ends the build as failed, as any other task does. "Continue" goes on from there.
