@@ -125,6 +125,7 @@ build would not start, each with what to do, without changing anything or asking
 - [Quick start: the app](#quick-start-the-app)
 - [Assistants: Claude, GPT, Gemini and OpenCode](#assistants-claude-gpt-gemini-and-opencode)
 - [Documentation: a book about your project](#documentation-a-book-about-your-project)
+- [Add-ons: pages of your own](#add-ons-pages-of-your-own)
 - [Taskmaster: a notepad you and your AI sessions share](#taskmaster-a-notepad-you-and-your-ai-sessions-share)
 - [Skills, tool servers and long chats](#skills-tool-servers-and-long-chats)
 - [Points, levels and milestones](#points-levels-and-milestones)
@@ -496,6 +497,19 @@ cannot be found is marked **to check** in the contents, so read those pages with
 The first time, about 235 MB of fixed versions are downloaded into VB Harness's own folder, after your click. That needs Node.js 22.23.4 or newer.
 Your project is only read, and each book belongs to one chat. VB Harness's own documentation is on the shelf from the start: it is your copy, so try
 the looks on it, or delete it. Paired phones do not have Documentation.
+
+## Add-ons: pages of your own
+
+An add-on gives VB Harness a new page at the side, such as a weekly report from your shop's numbers. **Updates leave your add-ons, their settings and their data alone.**
+
+- **Make your own:** give it a name, copy the prompt, and paste it into an AI that can write files. Press **Reload** to see what it made. You need no build and no packages.
+- **Add from GitHub:** paste `owner/name`. You see what it wants before it comes in, and again when an update wants more.
+- **Publish on GitHub:** VB Harness looks for missing parts and forgotten keys, then leads you through three steps on GitHub's own pages.
+
+An add-on is a web page and never a program on your computer. It can ask the model you chose, read the addresses you agreed to, and remember things. It cannot see your files, chats or keys.
+Nobody checks the add-ons on GitHub, so add only what you trust.
+
+How this works and what stays the same: [docs/add-ons.md](docs/add-ons.md). The prompt for an AI: [addon-kit/PROMPT.md](addon-kit/PROMPT.md).
 
 ## Taskmaster: a notepad you and your AI sessions share
 

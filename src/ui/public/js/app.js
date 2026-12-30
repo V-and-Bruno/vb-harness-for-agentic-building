@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import { closeAddons, drawAddonList, openAddons } from "./addons.js";
 import { REMOTE, app, banner, get, go, loadState, post, probed } from "./api.js";
 import { DEMO, isOver, latest, resultOf } from "./build.js";
 import { drawChat, drawHome, runDemo, streamOf } from "./chat.js";
@@ -23,12 +24,18 @@ const BUSY = ["starting", "planning", "running"];
 let settingsOpen = false;
 let padOpen = false;
 let docsOpen = false;
+/** null, "" for the list of add-ons, or the id of the open one */
+let addonOpen = /** @type {string | null} */ (null);
 
 /** Every change of view goes through here. @returns false when the user stays with an unsaved edit */
-async function leave({ settings = false, notepad = false, docs = false } = {}) {
+async function leave({ settings = false, notepad = false, docs = false, addon = /** @type {string | null} */ (null) } = {}) {
   if (!await closePanel()) return false;
   if (!docs) closeDocs();
   docsOpen = docs;
+  closeAddons();
+  addonOpen = addon;
+  $("open-addons").toggleAttribute("aria-current", addon === "");
+  drawAddonList(addon);
   padOpen = notepad;
   $("open-taskmaster").toggleAttribute("aria-current", notepad);
   $("open-docs").toggleAttribute("aria-current", docs);
@@ -131,6 +138,17 @@ async function openDocumentation(opts = {}) {
   await Promise.all([openDocs({ ...opts, chat }), drawChats()]);
 }
 
+/** The add-ons, or one of them. */
+async function openAddon(id = "") {
+  if (!await leave({ addon: id })) return;
+  document.body.classList.remove("at-home");
+  $("composer").hidden = true;
+  app.chat = null;
+  if (location.hash.startsWith("#chat=")) history.replaceState(null, "", location.pathname + location.search);
+  drawTop();
+  await Promise.all([openAddons(id), drawChats()]);
+}
+
 const closeSettings = () => app.chat ? openChat(app.chat.id) : openHome();
 
 /** The title row: which chat this is, how full it is, and what its build changed. */
@@ -139,7 +157,7 @@ function drawTop() {
   const project = chat?.messages.findLast((m) => m.role === "build")?.project;
   $("crumb").hidden = !project;
   $("crumb").textContent = project === DEMO ? "Demo" : project ?? "";
-  $("title").textContent = settingsOpen ? "Settings" : padOpen ? "Taskmaster" : docsOpen ? "Documentation" : chat?.title ?? "";
+  $("title").textContent = settingsOpen ? "Settings" : padOpen ? "Taskmaster" : docsOpen ? "Documentation" : addonOpen !== null ? "Add-ons" : chat?.title ?? "";
   $("chat-menu").hidden = chat === null;
   document.title = chat ? `${chat.title} · VB Harness` : "VB Harness";
   drawPanelButton(chat);
@@ -171,7 +189,7 @@ function drawPanelButton(chat) {
   if (!$("open-panel").hidden) {
     $("open-panel").replaceChildren(icon("panel"), REMOTE ? "Summary" : "Changes", ...(result ? [el("span", { class: "plus", text: `+${result.plus}` }), el("span", { class: "minus", text: `−${result.minus}` })] : []));
   }
-  const canCanvas = !REMOTE && app.state.configured && !settingsOpen && !padOpen && !docsOpen;
+  const canCanvas = !REMOTE && app.state.configured && !settingsOpen && !padOpen && !docsOpen && addonOpen === null;
   const kind = canCanvas ? canvasKindFor(chat) : null;
   $("open-diagram").hidden = kind !== "diagram";
   if (kind === "diagram") {
@@ -389,7 +407,7 @@ function toggleSide() {
 }
 
 app.views = {
-  home: openHome, taskmaster: openTaskmaster, docs: openDocumentation, refresh: () => loadState().then(drawChats), find: finder, chat: openChat, settings: openSettings, panel: openPanel, keep,
+  home: openHome, taskmaster: openTaskmaster, docs: openDocumentation, addons: openAddon, refresh: () => loadState().then(drawChats), find: finder, chat: openChat, settings: openSettings, panel: openPanel, keep,
   design: (opts = {}) => {
     const card = opts.card ?? (app.chat ? latest() : null);
     const activeProj = opts.project ?? selectedProject()?.name ?? card?.project ?? null;
@@ -430,6 +448,8 @@ $("new-chat").addEventListener("click", () => openHome());
 $("find").addEventListener("click", finder);
 $("open-taskmaster").hidden = REMOTE;
 $("open-docs").hidden = REMOTE;
+$("open-addons").hidden = REMOTE;
+$("open-addons").addEventListener("click", () => openAddon());
 $("open-docs").addEventListener("click", () => openDocumentation());
 $("open-taskmaster").addEventListener("click", openTaskmaster);
 $("open-settings").addEventListener("click", () => openSettings());

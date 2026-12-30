@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "shop-report",
+  "name": "Shop report",
+  "version": "1.0.0",
+  "about": "Reads a shop's numbers and lets your model write what happened. Without an address it shows a made-up bakery.",
+  "author": "V and Bruno LLC",
+  "page": "index.html",
+  "icon": "chart",
+  "settings": [
+    { "name": "shop", "label": "Address of your numbers", "kind": "address", "example": "https://shop.example.com/api/week", "help": "Leave it empty to try the add-on with a made-up bakery." },
+    { "name": "shopKey", "label": "Key for that address", "kind": "key", "to": "shop", "help": "Only when the address needs one." }
+  ],
+  "allow": { "model": true }
+}

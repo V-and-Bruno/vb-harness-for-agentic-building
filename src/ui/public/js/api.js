@@ -37,6 +37,25 @@ export const get = (path) => call(path);
 export const post = (path, body = {}, more = {}) => call(path, { ...more, method: "POST", headers: { "Content-Type": "application/json", "X-Harness-Token": TOKEN }, body: JSON.stringify(body) });
 
 /**
+ * A reply that comes in pieces.
+ * @param {string} path @param {any} body @param {{signal?: AbortSignal, on: (event: string, data: any) => void}} options
+ */
+export async function pieces(path, body, { signal, on }) {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Harness-Token": TOKEN }, body: JSON.stringify(body), signal });
+  if (!res.ok) throw new ApiError((await res.json().catch(() => null))?.error ?? `The harness answered ${res.status}`, res.status);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    const all = (rest + part.value).split("\n\n");
+    rest = all.pop() ?? "";
+    for (const one of all) {
+      const [, event, data] = /^event: (\w+)\ndata: (.*)$/s.exec(one) ?? [];
+      if (event) on(event, JSON.parse(data));
+    }
+  }
+}
+
+/**
  * For actions that first show the exact command.
  * @returns {Promise<{done?: any, confirm?: any}>} the plan to confirm, or the result
  */

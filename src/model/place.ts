@@ -15,7 +15,11 @@ const PASSED_ON = /(?:^|[-:/_])cloud$/i;
 /** What is not surely nearer counts as online: an assistant is signed in to a service, so it is online too. */
 export function placeOf(profile: Pick<Profile, "baseUrl">, model: string): Place {
   if (profile.baseUrl.startsWith("tool:") || PASSED_ON.test(model)) return "online";
-  const { hostname } = new URL(profile.baseUrl);
+  return placeOfHost(new URL(profile.baseUrl).hostname);
+}
+
+/** @param hostname as URL gives it */
+export function placeOfHost(hostname: string): Place {
   if (HERE.has(hostname)) return "here";
   const isAddress = /^[\d.]+$|^\[/.test(hostname);
   return (isAddress ? OWN_ADDRESS : OWN_NAME).test(hostname) ? "network" : "online";

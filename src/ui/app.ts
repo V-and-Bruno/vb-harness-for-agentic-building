@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { Fetch } from "../addons/github.ts";
 import { type Config, loadConfig } from "../config.ts";
 import { demoEnv } from "../demo.ts";
 import { ConfigError, GitError, ModelUnavailableError, ParseError, PathError } from "../errors.ts";
@@ -52,6 +53,7 @@ import { type Reply, type Request, bodyOf, errorReply, jsonReply, streamReply, t
 import { RELEASE_API, updateGitCheckout, updateView } from "./update.ts";
 import { Previews } from "./previews.ts";
 import { Publisher, type PublishRunner } from "./publish.ts";
+import { AddonRoutes } from "./routes/addons.ts";
 import { ConnectionRoutes } from "./routes/connections.ts";
 import { type Core, type Loaded, type Routes, modeList } from "./routes/core.ts";
 import { DesignRoutes } from "./routes/design.ts";
@@ -88,6 +90,8 @@ export interface AppOptions {
   assistantsFile?: string;
   /** test hook for running `vbs deploy --json` */
   publishRunner?: PublishRunner;
+  /** how add-ons are fetched and reach their addresses, instead of the real network */
+  fetcher?: Fetch;
   /** the time, for reminders */
   now?: () => Date;
   /** test hook for the installation folder checked/updated by /api/update */
@@ -129,6 +133,7 @@ export class App {
   // The areas of the app. Each names what it needs in its own file, and gets no more.
   readonly #models: ModelRoutes;
   readonly #connectionRoutes: ConnectionRoutes;
+  readonly #addons: AddonRoutes;
   readonly #runs: RunRoutes;
   readonly #previewRoutes: PreviewRoutes;
   readonly #routes: Routes;
@@ -243,13 +248,14 @@ export class App {
     const projects = new ProjectRoutes(core);
     this.#models = new ModelRoutes({ ...core, assistants, detect: options.detect, onlyAnswers: (profile) => this.#onlyAnswers(profile) });
     this.#connectionRoutes = new ConnectionRoutes({ ...core, assistants, skills: this.#skills, nameOf: (choice) => this.#nameOf(choice) });
+    this.#addons = new AddonRoutes({ ...core, fetcher: options.fetcher ?? fetch, nameOf: (choice) => this.#nameOf(choice), onlyAnswers: (profile) => this.#onlyAnswers(profile), choiceOf: (data) => this.#modelChoice(data) });
     this.#runs = new RunRoutes({ ...core, demoDir: this.#demoDir, pipelineFor: options.pipelineFor, applyFix: (fixes, path, data) => projects.applyFix(fixes, path, data) });
     this.#previewRoutes = new PreviewRoutes({ ...core, previews, publisher: this.#publisher, isKept: (repo, branch) => this.#runs.isKept(repo, branch) });
     const design = new DesignRoutes({ ...core, previews, directions: new DesignDirections(this.#home), designStore: this.#designStore,
       changes: (id, writing) => this.#runs.changes(id, writing), buildContext: (builds) => this.#runs.buildContext(builds) });
     const progress = new ProgressRoutes({ ...core, taskText: () => this.#notepad.text(), progress: this.#progress, pageOf: (id) => this.#runs.pageOf(id), statusOf: (chat, builds) => this.#statusOf(chat, builds) });
     this.#routes = [this.#own, new DocsRoutes({ ...core, docs: this.#docs }).routes, this.#runs.routes, this.#previewRoutes.routes, design.routes, this.#models.routes, new ImportRoutes({ ...core, assistants }).routes,
-      this.#connectionRoutes.routes, progress.routes, projects.routes].flat();
+      this.#connectionRoutes.routes, this.#addons.routes, progress.routes, projects.routes].flat();
     this.#load();
   }
 
@@ -276,7 +282,7 @@ export class App {
 
   /** Stop what the app started that outlives a request. */
   async close(): Promise<void> {
-    await Promise.all([this.#publisher.stopAll(), this.#previews.stopAll(), this.#docs.stopAll(), this.reminding.stop()]);
+    await Promise.all([this.#publisher.stopAll(), this.#previews.stopAll(), this.#docs.stopAll(), this.#addons.close(), this.reminding.stop()]);
   }
 
   // --- the page and its state ---

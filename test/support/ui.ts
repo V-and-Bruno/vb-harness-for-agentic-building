@@ -69,14 +69,14 @@ export interface Ui {
 const NOWHERE = { lmstudio: "http://127.0.0.1:9/v1", ollama: "http://127.0.0.1:9" };
 
 /** Run body against the app in <tmp>/home; no provider of this machine is ever asked. */
-export async function withUi(tmp: string, o: { config?: unknown; env?: Env; detect?: AppOptions["detect"]; assistantsFile?: string; now?: () => Date; installDir?: string }, body: (ui: Ui) => Promise<void>): Promise<void> {
+export async function withUi(tmp: string, o: { config?: unknown; env?: Env; detect?: AppOptions["detect"]; assistantsFile?: string; now?: () => Date; installDir?: string; fetcher?: AppOptions["fetcher"] }, body: (ui: Ui) => Promise<void>): Promise<void> {
   const home = join(tmp, "home");
   fs.mkdirSync(home, { recursive: true });
   const configPath = join(home, "config.json");
   if (o.config !== undefined) fs.writeFileSync(configPath, JSON.stringify(o.config));
   const env = o.env ?? (process.env as Env);
   const pipelineFor = (config: Config, dir: string, runEnv: Env): Pipeline => new Pipeline({ config, home: dir, env: runEnv, clientFor: (store) => runClient(config, store) });
-  const app = new App({ configPath, token: TOKEN, env: { ...env }, pipelineFor, detect: { clis: {}, urls: NOWHERE, ...o.detect }, ...(o.assistantsFile === undefined ? {} : { assistantsFile: o.assistantsFile }), ...(o.now === undefined ? {} : { now: o.now }), ...(o.installDir === undefined ? {} : { installDir: o.installDir }) });
+  const app = new App({ configPath, token: TOKEN, env: { ...env }, pipelineFor, detect: { clis: {}, urls: NOWHERE, ...o.detect }, ...(o.assistantsFile === undefined ? {} : { assistantsFile: o.assistantsFile }), ...(o.now === undefined ? {} : { now: o.now }), ...(o.installDir === undefined ? {} : { installDir: o.installDir }), ...(o.fetcher === undefined ? {} : { fetcher: o.fetcher }) });
   const server = await Server.start({ app, token: TOKEN }, 0);
   const { port } = server;
   const origin = { Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/json" };

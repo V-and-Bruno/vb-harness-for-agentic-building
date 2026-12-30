@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "id": "{{ID}}",
+  "name": "{{NAME}}",
+  "version": "0.1.0",
+  "about": "",
+  "author": "",
+  "page": "index.html",
+  "settings": [],
+  "allow": {}
+}

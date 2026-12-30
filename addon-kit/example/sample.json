@@ -1,0 +1,11 @@
+{
+  "shop": "Harbour Bakery (made up)",
+  "week": "Monday to Sunday",
+  "rows": [
+    { "what": "Website visitors", "thisWeek": 1840, "lastWeek": 1610 },
+    { "what": "Visitors from search", "thisWeek": 920, "lastWeek": 700 },
+    { "what": "Visitors from ads", "thisWeek": 310, "lastWeek": 420 },
+    { "what": "Orders", "thisWeek": 96, "lastWeek": 88 },
+    { "what": "Spent on ads", "thisWeek": 140, "lastWeek": 140 }
+  ]
+}

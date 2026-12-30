@@ -35,3 +35,8 @@ skills/
 node_modules/
 dist/
 desktop/out/
+
+# Add-ons, what they stored, and what the user decided about them
+/addons/
+/addons-data/
+/addons.json
