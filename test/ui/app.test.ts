@@ -286,6 +286,30 @@ test("a build streams its events, waits for answers, replays and shows its repor
     assert.equal((await get("/api/runs/..%2F..%2Fsecret/report")).status, 404);
   }));
 
+test("another message puts a build's question aside, and a new build keeps what was asked", withBuild({ script: { plan: [planReply([T1], [{ text: "Which currency?", blocking: true }]), planReply([T1])], "T1 implement": DOUBLE } },
+  async ({ get, post, chat, build, store, endOf }) => {
+    const statusOf = async (): Promise<unknown> => (await get("/api/chats")).json.find((c: any) => c.id === chat).runStatus;
+    const first = await build("Double the price.");
+    await endOf(first);
+    assert.equal(await statusOf(), "waiting");
+    store(first).updateRun({ askedAt: "2999-01-01T00:00:00Z" });
+    const second = await build("In dollars");
+    await endOf(second);
+    const request = store(second).readRequest() ?? "";
+    for (const part of ["Double the price.", "- Which currency?", "In dollars"]) assert.ok(request.includes(part), part);
+    assert.equal(await statusOf(), "done");
+    // Told apart by time: only a message after the question puts it aside.
+    store(second).updateRun({ status: "waiting", questions: ["Sure?"], askedAt: "2999-01-01T00:00:00Z" });
+    await post(`/api/chats/${chat}/send`, { text: "Never mind", mode: "chat" });
+    assert.equal(await statusOf(), "waiting", "written before the question came");
+    store(second).updateRun({ askedAt: "2020-01-01T00:00:00Z" });
+    assert.equal(await statusOf(), "skipped");
+    assert.equal((await post(`/api/runs/${second}/answer`, { answers: ["Yes", "No"] })).status, 400, "it can still be answered");
+    const third = await build("Now something new");
+    await endOf(third);
+    assert.equal(store(third).readRequest()?.trim(), "Now something new", "the question was already put aside");
+  }));
+
 test("Stop ends a build between tasks, and Resume continues it", () => {
   const reached = Promise.withResolvers<void>();
   const go = Promise.withResolvers<void>();

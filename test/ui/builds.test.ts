@@ -119,6 +119,19 @@ test("stop asks a running build to stop, and it ends stopped", () => withDir(asy
   assert.throws(() => builds.stop("../escape"), ConfigError);
 }));
 
+test("stop works from the first moment, before the run has any files", () => withDir(async (tmp) => {
+  const go = Promise.withResolvers<void>();
+  const builds = buildsWith(tmp, async (store, { stop }) => {
+    await go.promise;
+    store.writeRun({ status: stop?.() === true ? "stopped" : "done" });
+  });
+  const id = builds.start("build it", tmp);
+  assert.equal(builds.stop(id), true);
+  go.resolve();
+  await ended(builds, id);
+  assert.equal(builds.status(id), "stopped");
+}));
+
 test("extras are asked once per state, and only a running agent-mode run takes notes", () => withDir(async (tmp) => {
   let asked = 0;
   const store = saved(tmp, { status: "done", mode: "pipeline" });

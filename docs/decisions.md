@@ -1538,3 +1538,13 @@ In the benchmark, 18 of 28 harness runs left no `investigation.md` because the a
 - **Tool-free summary + deterministic evidence.** When a read-only investigation stops without calling `finish`, `investigate()` asks once without tools for a concrete summary (dropping it if empty or announcement-only), then always builds findings from the recorded tool calls (`read_file` paths and merged line ranges, `search` / `find_symbol` hits, and checks run). Unfinished edit sessions are never asked to finish.
 - **Line and file ranking from the request and calls only.** Key excerpts skip `import` lines, merge the best-scoring lines across all reads of a file (preferring matches to request words and the model's own search terms, with 1-line context, then definitions), and order files by match count then most recently read. Nothing uses external file lists or scenario ids.
 - **Always saved and fenced (I9).** Findings are written to `investigation.md` so resumed/answered runs reuse them instead of starting over, stay fenced as `<untrusted-data>`, and `planner.ts` trims `overview()` room when `findings` is large.
+
+## Tried again as a new user (1.8.4)
+
+- **A question steps aside when the user writes something else.** The chat no longer says "Needs you", and the card folds to "Question skipped", with one button to answer
+  after all. A question that came after the user's last message stays open, which is why a run notes when it asked (`askedAt`).
+- **Words written right under a question may be its answer.** "Sage green please" used to start a build that knew nothing of the page it was about. The new build now gets
+  the first request, the questions and those words, and is told to do only the new thing when they ask for something else.
+- **Each chat builds in its own project.** The project chosen last counted for every chat, so a follow-up in an older chat could change another project. A new chat still
+  takes the last one, but says so and offers a new project.
+- **Stop works at any time before the first task**: also in the first second, and it never ends in a question.

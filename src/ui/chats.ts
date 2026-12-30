@@ -88,8 +88,8 @@ export interface Chat {
   tasks?: string;
 }
 
-/** What the sidebar shows; run is the chat's latest build. */
-export interface ChatSummary { id: string; title: string; updated: string; run?: string; reminder?: string; archived?: boolean; tasks?: string }
+/** What the sidebar shows; run is the chat's latest build, and said is when the user last wrote after it. */
+export interface ChatSummary { id: string; title: string; updated: string; run?: string; said?: string; reminder?: string; archived?: boolean; tasks?: string }
 
 /** Chats, saved as chats/<id>.json (git-ignored, DESIGN.md 11.3). */
 export class Chats {
@@ -118,8 +118,10 @@ export class Chats {
     const known = this.#index.get(id);
     if (known?.sig === sig) return known.summary;
     const chat = this.#read(id);
-    const run = chat?.messages.findLast((m) => m.role === "build")?.runId;
-    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run }), ...(chat.reminder === undefined ? {} : { reminder: chat.reminder }), ...(chat.archived === true ? { archived: true } : {}), ...(chat.tasks === undefined ? {} : { tasks: chat.tasks }) };
+    const at = chat?.messages.findLastIndex((m) => m.role === "build") ?? -1;
+    const run = chat?.messages[at]?.runId;
+    const said = chat?.messages.slice(at + 1).findLast((m) => m.role === "user")?.at;
+    const summary = chat === null ? null : { id, title: chat.title, updated: chat.updated, ...(run === undefined ? {} : { run, ...(said == null ? {} : { said }) }), ...(chat.reminder === undefined ? {} : { reminder: chat.reminder }), ...(chat.archived === true ? { archived: true } : {}), ...(chat.tasks === undefined ? {} : { tasks: chat.tasks }) };
     this.#index.set(id, { sig, summary });
     return summary;
   }

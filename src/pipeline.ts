@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import fs from "node:fs";
 import { investigate } from "./agent/investigator.ts";
 import type { Config } from "./config.ts";
 import { ConfigError, GitError, ModelOutputError, ParseError } from "./errors.ts";
@@ -11,6 +12,7 @@ import { FigmaSource } from "./figma/source.ts";
 import { FigmaTools } from "./figma/tools.ts";
 import { absolute, isFile, join, readJson, writeJson } from "./fsx.ts";
 import type { Results } from "./gates/baseline.ts";
+import { isoSeconds } from "./text.ts";
 import { type Diagnostic, danglingTestsOption } from "./gates/gate.ts";
 import { type Setup, discard, intake, observe, reattach } from "./intake.ts";
 import type { Client } from "./model/client.ts";
@@ -172,6 +174,7 @@ export class Pipeline {
       const run = store.readRun();
       const { status } = run;
       if (status === "waiting") return waiting(store);
+      if (status === "stopped" && stringsOf(run["questions"]).length > 0) return ask(store);
       if (status === "dry_run") throw new ConfigError(`run ${runId} was a dry run and has no worktree; start a new run without --dry-run`);
       const session = this.#pickUp(store, run, o);
       if (status === "planning" || !isFile(store.planPath)) return this.#planAndRun(session, requestOf(store), answersOf(run));
@@ -240,6 +243,10 @@ export class Pipeline {
   // the reason, so status, the report and --json say what happened instead of leaving it "planning".
   async #planAndRun(session: Session, request: string, answers: [string, string][]): Promise<RunResult> {
     const { store, setup, client, config } = session;
+    if (session.stop?.() === true) {
+      fs.rmSync(store.planPath, { force: true }); // a plan from before the user's answers must not come back
+      return stoppedEarly(store);
+    }
     if (isScoot(setup.stack)) return this.#planned(session, scootPlan(), []);
     const map = new RepoMap(setup.worktree.root, { cacheDir: this.#cacheDir, protectedPaths: setup.stack.protectedPaths });
     try {
@@ -269,8 +276,8 @@ export class Pipeline {
     const questions = asked.map((q) => q.text);
     if (questions.length > 0) {
       for (const q of questions) setup.events.emit("plan", "question", { detail: q.slice(0, 300) });
-      store.updateRun({ status: "waiting", questions, questionOptions: asked.map((q) => q.options), exitCode: EXIT_WAITING });
-      return waiting(store);
+      store.updateRun({ questions, questionOptions: asked.map((q) => q.options) });
+      return session.stop?.() === true ? stoppedEarly(store) : ask(store); // who has just said stop is asked when the run goes on
     }
     if (store.readRun()["planOnly"] === true) {
       store.updateRun({ status: "planned", exitCode: 0 });
@@ -365,6 +372,17 @@ export class Pipeline {
 
 function result(store: RunStore, status: string, exitCode: number, fields: Partial<RunResult> = {}): RunResult {
   return { runId: store.runId, status, exitCode, outcome: null, questions: [], issues: [], planPath: null, error: null, dryRun: null, ...fields };
+}
+
+// Stopped before the first task: resume plans again, or goes on from the plan that is there.
+function stoppedEarly(store: RunStore): RunResult {
+  store.updateRun({ status: "stopped", exitCode: 2 });
+  return result(store, "stopped", 2);
+}
+
+function ask(store: RunStore): RunResult {
+  store.updateRun({ status: "waiting", askedAt: isoSeconds(new Date()), exitCode: EXIT_WAITING });
+  return waiting(store);
 }
 
 function waiting(store: RunStore): RunResult {

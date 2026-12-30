@@ -4,7 +4,7 @@
 import { REMOTE, app, banner, get, go, loadState, post, probed } from "./api.js";
 import { DEMO, isOver, latest, resultOf } from "./build.js";
 import { drawChat, drawHome, runDemo, streamOf } from "./chat.js";
-import { MOD, askDesign, buildFrom, chooseProject, loadAbilities, loadDraft, pickModel, project as selectedProject, setMode, sync, toggleMode, wireComposer } from "./composer.js";
+import { MOD, askDesign, buildFrom, chooseProject, loadAbilities, loadDraft, pickModel, project as selectedProject, setMode, sync, toggleMode, wireComposer, workOn } from "./composer.js";
 import { hasSavedDiagrams } from "./diagram.js";
 import { $, button, confirmed, dialog, el, icon, menu, remember, remembered } from "./dom.js";
 import { close as closeDocs, openDocs } from "./docs.js";
@@ -68,6 +68,7 @@ async function openChat(id, focusIndex = null) {
   if (seq !== openSeq) return;
   $("view").removeAttribute("aria-busy");
   app.chat = chat;
+  workOn(chat);
   loadDraft();
   setMode(chat.messages.at(-1)?.role === "build" ? "build" : chat.messages.at(-1)?.mode === "agent" ? "agent" : "chat");
   drawChat(focusIndex);
@@ -91,6 +92,7 @@ async function openHome({ refreshProgress = true } = {}) {
   if (refreshProgress) await loadProgress();
   app.chat = null;
   if (location.hash.startsWith("#chat=")) history.replaceState(null, "", location.pathname + location.search);
+  workOn(null);
   loadDraft();
   setMode(REMOTE ? "chat" : remembered("homeMode") || "build"); // a build works in a copy: nothing changes until the user keeps it
   drawHome();
