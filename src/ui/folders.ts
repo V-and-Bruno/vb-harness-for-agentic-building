@@ -208,7 +208,9 @@ export class OpenFolders {
 
   #split(path: string): { root: Entry; rest: string[] } {
     const parts = path.trim().replaceAll("\\", "/").split("/").filter((p) => p !== "" && p !== ".");
-    const first = this.#roots.find((r) => same(r.label, parts[0] ?? ""));
+    const wanted = parts[0] ?? "";
+    // A model may write other capitals, as with the names further down. The folder is still one the user opened.
+    const first = this.#roots.find((r) => r.label === wanted) ?? this.#roots.find((r) => r.label.toLowerCase() === wanted.toLowerCase());
     const root = first ?? (this.#roots.length === 1 ? this.#roots[0] : undefined);
     if (root === undefined) throw new ParseError(`begin with one of the open folders: ${this.labels.join(", ")}`);
     return { root: this.#root(root), rest: first === undefined ? parts : parts.slice(1) };

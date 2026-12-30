@@ -81,7 +81,7 @@ export const MAX_OWN = 2000;
 const HIDES = /(?:^|\s)-e(?:nc?|ncodedc\w*)?\s+[A-Za-z0-9+/=]{16,}|FromBase64String|\bbase64\s+(?:-d|-D|--decode)\b|\b(?:iex|Invoke-Expression|eval)\b|\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|python\d?|perl|node|powershell|pwsh|cmd)\b/i;
 const STANDS_OUT: readonly (readonly [what: string, sign: RegExp])[] = [
   ["go online", /https?:|ftp:|\\\\\w|\b(?:curl|wget|iwr|irm|Invoke-(?:WebRequest|RestMethod)|Start-BitsTransfer|Net\.\w+|ssh|scp|sftp|rsync|ftp|nc|ncat|telnet|ping|nslookup|dig|Resolve-DnsName|Test-(?:Net)?Connection|git|npm|npx|pip|winget)\b/i],
-  ["change or delete files", /\b(?:Remove-\w+|rm|del|erase|rmdir|rd|unlink|Move-Item|mv|move|Copy-Item|cp|copy|Rename-Item|ren|Set-\w+|Add-Content|Out-File|Clear-\w+|New-Item|mkdir|touch|tee|dd|chmod|chown|truncate|Format-Volume|reg)\b|\bsed\s+-i|>/i],
+  ["change or delete files", /\b(?:Remove-\w+|rm|del|erase|rmdir|rd|unlink|Move-Item|mv|move|Copy-Item|cp|copy|Rename-Item|ren|Set-\w+|Add-Content|Out-File|Clear-\w+|New-Item|mkdir|touch|tee|dd(?=\s+\w+=)|chmod|chown|truncate|Format-Volume|reg)\b|\bsed\s+-i|>/i],
   ["reach outside the open folder", /\b[a-z]:[\\/]|\.\.(?:[\\/]|$|\s)|~|\$(?:HOME|env:|\{?env)|%\w+%|(?:^|[\s"'=(])[\\/]\w/i],
   ["start another program", /\b(?:Start-\w+|Invoke-\w+|schtasks|crontab|nohup|sudo|runas)\b/i],
 ];

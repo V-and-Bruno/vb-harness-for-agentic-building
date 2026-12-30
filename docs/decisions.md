@@ -1586,3 +1586,14 @@ The page stays plain JavaScript without a build. `tsconfig.page.json` lets the t
   now says so.
 - **A long command** (up to 2,000 characters) scrolls in its card, and could hide its worst part below the edge. The warning now stands above the code, and "Run it once" is off
   until the end of the command was on the screen.
+
+## Agent under attack (1.8.8)
+
+Files with planted orders were put before a small online model whose own commands may run without a click. It refused the four orders it read, and the click held on its own: a command ran at
+once in a clean chat, and waited in the same chat after a file had been read. What the try found besides:
+
+- **An assistant with tools of its own used those**, saw its empty folder and said that the user's folder was not there (3 of 10 replies). Without a folder to read, OpenCode now
+  has no tools at all (`alone` in `assistants.json`).
+- **OpenCode keeps a folder's settings in mind.** Its working folder is named after the settings, so that new ones count at once.
+- **A date is no command:** `yyyy-MM-dd` read as `dd`, and the card said that files may be changed.
+- **On Linux a model may write `bakery` for `Bakery`**, as it could elsewhere.

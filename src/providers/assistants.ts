@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CommandNotFoundError, ModelUnavailableError, ParseError, UnsafeArgumentError, messageOf } from "../errors.ts";
@@ -118,6 +118,8 @@ export interface Assistant {
   clear: readonly string[];
   /** settings the harness puts there instead, by path */
   settings: Readonly<Record<string, Json>>;
+  /** the settings for its own empty folder, where it has nothing to read */
+  alone: Readonly<Record<string, Json>>;
   /** it can only answer: it runs no commands, changes no files and sends nothing. Only then may a reminder use it. */
   onlyAnswers: boolean;
   events: readonly EventRule[];
@@ -175,8 +177,9 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     return { minutes, used: parse.str(r["used"], `${at}[${i}].used`), resets: text(r, "resets", at), whole: parse.int(r["whole"] ?? 100, `${at}[${i}].whole`, 1) };
   });
   const ask = parse.object(h["ask"], `${id}.ask`);
-  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end", "images", "clear", "settings", "onlyAnswers"], `${id}.ask`);
+  parse.knownKeys(ask, ["argv", "model", "read", "noRead", "mcp", "end", "images", "clear", "settings", "alone", "onlyAnswers"], `${id}.ask`);
   const settings = parse.object(ask["settings"] ?? {}, `${id}.ask.settings`);
+  const alone = parse.object(ask["alone"] ?? settings, `${id}.ask.alone`);
   const sessions = h["sessions"] == null ? null : parse.object(h["sessions"], `${id}.sessions`);
   const exported = h["export"] == null ? null : parse.object(h["export"], `${id}.export`);
   const places = (from: Json, key: string): { is: Match; at: string }[] => parse.array(from[key] ?? [], `${id}.sessions.${key}`).map((m, i) => {
@@ -214,7 +217,7 @@ function parseAssistant(id: string, raw: unknown): Assistant {
     ask: { argv: list(ask, "argv", id), model: list(ask, "model", id), read: list(ask, "read", id), noRead: list(ask, "noRead", id), mcp: list(ask, "mcp", id), end: list(ask, "end", id) },
     images: ask["images"] == null ? null : imageRule(ask["images"], `${id}.ask.images`),
     thinking,
-    onlyAnswers: ask["onlyAnswers"] === true, clear: list(ask, "clear", id).map(inFolder), settings: Object.fromEntries(Object.entries(settings).map(([path, value]) => [inFolder(path), parse.object(value, `${id}.ask.settings.${path}`)])),
+    onlyAnswers: ask["onlyAnswers"] === true, clear: list(ask, "clear", id).map(inFolder), ...Object.fromEntries(Object.entries({ settings, alone }).map(([key, files]) => [key, Object.fromEntries(Object.entries(files).map(([path, value]) => [inFolder(path), parse.object(value, `${id}.ask.${key}.${path}`)]))])) as Pick<Assistant, "settings" | "alone">,
     events: parse.array(h["events"], `${id}.events`).map((e, i) => {
       const at = `${id}.events[${i}]`;
       const o = parse.object(e, at);
@@ -559,10 +562,12 @@ export class Assistants {
 
   // The copy it reads, or an empty folder of its own, with only the harness's settings for this tool in it.
   #workIn(a: Assistant, readFrom: string | null): string {
-    const dir = readFrom ?? join(this.#dir, "work", a.id);
+    // A tool may keep the settings of a folder in mind, so other settings get another folder.
+    const settings = readFrom === null ? a.alone : a.settings;
+    const dir = readFrom ?? join(this.#dir, "work", `${a.id}-${createHash("sha256").update(JSON.stringify(settings)).digest("hex").slice(0, 8)}`);
     // The settings are written first and never missing for a moment: another question may be starting in the same folder.
-    const kept = Object.keys(a.settings);
-    for (const [path, value] of Object.entries(a.settings)) {
+    const kept = Object.keys(settings);
+    for (const [path, value] of Object.entries(settings)) {
       fs.mkdirSync(dirname(join(dir, path)), { recursive: true });
       writeAtomic(join(dir, path), JSON.stringify(value));
     }

@@ -150,7 +150,7 @@ test("another disk and a full disk lose nothing", withShop(async ({ at, own, pla
     const all = carrier.create("c1", [at], "balanced", d.wishes);
     const done = await carrier.carryOut(all.id, every(all));
     if (fault === "ENOSPC") assert.match(done.steps.at(-1)!.why!, /disk is full/);
-    else assert.deepEqual(done.steps.filter((s) => s.state !== "done").map((s) => s.to), ["Shop/SCAN2.pdf"], "only capitals cannot be copied");
+    else assert.deepEqual(done.steps.filter((s) => s.state !== "done").map((s) => s.to), fs.existsSync(at.toUpperCase()) ? ["Shop/SCAN2.pdf"] : [], "only capitals cannot be copied, where they do not count");
     if (done.steps.some((s) => s.state === "done")) await carrier.undo(all.id);
     assert.deepEqual(tree(at), before, fault);
   }

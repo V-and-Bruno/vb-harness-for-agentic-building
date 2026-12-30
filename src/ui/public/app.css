@@ -1201,6 +1201,7 @@ dialog[open] { animation: dialog-in 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
 .asking.wide .code pre { min-height: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .asking.wide > .row { flex: none; align-items: center; }
 .asking.wide > .row > .note { margin: 0 auto 0 0; }
+@container composer (max-width: 560px) { .asking.wide > .row { flex-wrap: wrap; } .asking.wide > .row > .note { width: 100%; } }
 button.chip { border: 0; background: none; color: inherit; font-family: inherit; }
 
 /* Documentation: the shelf, and the book that opens. A book wears the colours of its look: --light-… and --dark-…, set by the page. */

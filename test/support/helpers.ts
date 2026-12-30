@@ -59,7 +59,7 @@ export async function git(dir: string, env: Env, ...args: string[]): Promise<str
 export function writeFiles(dir: string, files: Record<string, string>): void {
   for (const [path, content] of Object.entries(files)) {
     fs.mkdirSync(dirname(join(dir, path)), { recursive: true });
-    fs.writeFileSync(join(dir, path), content);
+    fs.writeFileSync(join(dir, path), content, path.includes("/.bin/") ? { mode: 0o755 } : {});
   }
 }
 
