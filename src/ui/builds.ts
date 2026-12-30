@@ -69,6 +69,14 @@ export class Builds {
     });
   }
 
+  /** @returns the request for a new build: when the run waits for an answer, with what it was asked and what it asked back */
+  withQuestion(id: string, text: string): string {
+    if (this.status(id) !== "waiting") return text;
+    const store = this.store(id);
+    const questions = stringsOf(store.readRun()["questions"]);
+    return `${store.readRequest() ?? ""}\n\n## You asked\n\n${questions.map((q) => `- ${q}`).join("\n")}\n\n## The user wrote back\n\n${text}\n\n(If this answers a question, do the request above with it. If it asks for something else, do only that.)`;
+  }
+
   /** Run something that makes a run with the given id, such as the demo. */
   begin(work: (runId: string, stop: () => boolean) => Promise<unknown>): string {
     const id = newRunId();
@@ -96,8 +104,8 @@ export class Builds {
 
   /** Ask a run going in this process to stop between tasks. @returns whether one was going. @throws ConfigError */
   stop(id: string): boolean {
-    this.store(id);
     const job = this.#jobs.get(id);
+    if (job === undefined) this.store(id); // a build that has just begun has no files yet
     if (job?.running !== true) return false;
     job.stopping = true;
     return true;
@@ -138,6 +146,9 @@ export class Builds {
     }
   }
 
+  /** When a waiting run asked its question; 0 for a run from before that was noted. */
+  askedAt(id: string): number { return Date.parse(String(this.#open(id).readRun()["askedAt"] ?? "")) || 0; }
+
   /** Whether a build is still going: not finished, and not waiting for the user. */
   isGoing(id: string): boolean {
     const status = this.status(id);
@@ -171,8 +182,8 @@ export class Builds {
       }
       const key = JSON.stringify([run["status"], run["repo"], run["worktree"], run["setupNeeds"]]);
       if (key !== extrasFor) [extras, extrasFor] = [await (this.#o.extras?.(run) ?? {}), key];
-      const { status = null, questions, questionOptions, exitCode, branch, agentQuestion, mode, error: why, edits } = run;
-      const view = { status, questions, questionOptions, exitCode, branch, agentQuestion, mode, error: why, edits, tasks: tasksOf(store), stopping: running && job?.stopping === true, ...extras };
+      const { status = null, questions, questionOptions, askedAt, exitCode, branch, agentQuestion, mode, error: why, edits } = run;
+      const view = { status, questions, questionOptions, askedAt, exitCode, branch, agentQuestion, mode, error: why, edits, tasks: tasksOf(store), stopping: running && job?.stopping === true, ...extras };
       const text = JSON.stringify(view);
       if (text !== sent) {
         send("run", view);

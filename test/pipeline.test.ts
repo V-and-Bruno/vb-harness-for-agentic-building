@@ -189,6 +189,17 @@ test("questions that block pause the run until they are answered", () => withPip
     await assert.rejects(async () => p.pipeline.answer(r.runId, ["again"]), { name: "ConfigError" });
   }));
 
+test("stop before the first task ends the run without a question, and resume goes on", () => withPipeline(
+  { script: { ...built, plan: [planReply([T1], [{ text: "Which currency?", blocking: true }]), planReply([T1])] } }, async (p) => {
+    const early = await p.start({ request: "Show prices.", stop: () => true });
+    assert.deepEqual([...status(early), p.asked("plan").length], [2, "stopped", 0], "no model was asked");
+    const asked = await p.start({ request: "Show prices.", stop: () => p.asked("plan").length > 0 });
+    assert.deepEqual([...status(asked), asked.questions], [2, "stopped", []]);
+    assert.deepEqual(status(await p.pipeline.resume(asked.runId)), [3, "waiting"], "now the question comes");
+    assert.deepEqual(status(await p.pipeline.answer(asked.runId, ["USD"], { stop: () => true })), [2, "stopped"]);
+    assert.deepEqual(status(await p.pipeline.resume(asked.runId)), [0, "done"], "planned again, with the answer");
+  }));
+
 test("a plan can be edited before it is built", () => withPipeline({ script: built }, async (p) => {
   const r = await p.start({ planOnly: true });
   assert.deepEqual([...status(r), p.asked("T1 implement").length], [0, "planned", 0]);
@@ -250,12 +261,13 @@ test("resume does not commit twice, and keeps finished tasks", async () => {
 });
 
 test("a stop ends the run between tasks, and resume continues it", async () => {
-  const second = (): GoOptions["stop"] => {
+  // Asked before planning, before T1 and before T2: the third time is after T1.
+  const afterFirst = (): GoOptions["stop"] => {
     let asked = 0;
-    return () => (asked += 1) > 1;
+    return () => (asked += 1) > 2;
   };
   await withPipeline({ script: { ...built, plan: planReply([T1, task("T2", "Raise the tax", [TAX])]), "T2 implement": replace(TAX, "0.2", "0.25") } }, async (p) => {
-    const r = await p.start({ stop: second()! });
+    const r = await p.start({ stop: afterFirst()! });
     const states = (x: RunResult) => x.outcome?.tasks.map((t) => [t.id, t.status]);
     assert.deepEqual([...status(r), states(r)], [2, "stopped", [["T1", "done"], ["T2", "skipped"]]]);
     assert.match(String(p.store(r).readTaskState("T2")?.["reason"]), /stopped by the user/);
@@ -264,7 +276,7 @@ test("a stop ends the run between tasks, and resume continues it", async () => {
     assert.equal(p.asked("T1 implement").length, 1);
   });
   await withPipeline({ script: built }, async (p) => {
-    const r = await p.start({ stop: second()! });
+    const r = await p.start({ stop: afterFirst()! });
     assert.deepEqual([...status(r), r.outcome?.tasks[0]?.status, r.outcome?.integration.length], [2, "stopped", "done", 0]);
     const again = await p.pipeline.resume(r.runId);
     assert.deepEqual([...status(again), again.outcome?.integration.length], [0, "done", 1]);

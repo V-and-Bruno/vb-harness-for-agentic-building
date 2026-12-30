@@ -45,7 +45,14 @@ function lastPicked() {
 let opened = { chat: null, folders: [] }; // what Agent may look into, for one chat: nothing, until the user says so
 
 const named = (name) => app.projects.find((p) => p.name === name) ?? null;
-export const project = () => mode === "build" ? named(chosen) ?? app.projects[0] ?? null : named(looksAt);
+/** Set by "Make a new project": what is sent next starts one of its own. */
+let fresh = false;
+export const project = () => mode !== "build" ? named(looksAt) : fresh ? null : named(chosen) ?? app.projects[0] ?? null;
+/** Build goes on in the project of the open chat; a new chat takes the one used last. */
+export function workOn(chat) {
+  const own = chat?.messages.findLast((m) => m.role === "build")?.project;
+  [fresh, chosen] = [false, named(own) ? own : remembered("project")];
+}
 export const setMode = (now) => {
   mode = now;
   say(null);
@@ -224,6 +231,7 @@ async function newProject(text) {
       const made = await post("/api/projects/create", { name: n === 1 ? base : `${base}-${n}`, template: "blank", confirm: true });
       await loadState();
       remember("project", chosen = made.name);
+      fresh = false;
       return;
     } catch (e) {
       if (n === 20 || !/already exists/.test(e.message)) throw e;
@@ -242,9 +250,11 @@ function hint(building, p) {
   if (p === null && REMOTE) return "Add a project on the computer first.";
   if (lacks("git")) return needs("Building needs Git, which is free.", "Get Git", "https://git-scm.com/downloads");
   if (p === null && !lacks("npm") && wantsWebsite(input().value)) return ["For a website, VB Scoot works best.", button("Use VB Scoot", () => makeWebsite(nameFrom(input().value)), { primary: true })];
-  if (p === null) return ["It goes into a new project.", button("Use a folder I have", () => addProject(), { quiet: true })];
+  if (p === null) return ["It goes into a new project.", fresh ? button(`Use ${(named(chosen) ?? app.projects[0]).name}`, () => { fresh = false; sync(); }, { quiet: true }) : button("Use a folder I have", () => addProject(), { quiet: true })];
   if (p.error !== null) return [el("span", { class: "needs", text: `${sentence(p.error)} ` }), ...(REMOTE ? [] : p.fixes.map((f) => button(f.label, () => applyFix("/api/projects/fix", { name: p.name, fix: f.id }, () => sync()), { title: f.command })))];
   if (lacks("npm")) return needs("Checks need Node.js, which is free.", "Get Node.js", "https://nodejs.org/en/download");
+  // A new idea must not land in the last project unnoticed.
+  if (!app.chat && !REMOTE) return [`It goes into ${p.name}.`, button("Make a new project", () => { fresh = true; sync(); }, { quiet: true })];
   return "Your project changes only when you keep the result.";
 }
 
@@ -354,6 +364,7 @@ function askOnline(m) {
 export function chooseProject(name) {
   if (name) {
     chosen = name;
+    fresh = false;
     remember("project", name);
     mode = "build";
   }
@@ -374,8 +385,10 @@ function pickProject() {
     { heading: building ? "Build in" : "The model may look at" },
     !building && { label: "No project", icon: "x", checked: now === "", action: () => { looksAt = ""; say(null); } },
     ...app.projects.map((p) => ({ label: p.name, detail: p.error ? "needs a fix first" : null, icon: "folder", checked: p.name === now, action: () => {
-      if (building) remember("project", chosen = p.name);
-      else looksAt = p.name;
+      if (building) {
+        fresh = false;
+        remember("project", chosen = p.name);
+      } else looksAt = p.name;
       say(null);
     } })),
     ...(REMOTE ? [] : [{ line: true }, { label: "Add a folder…", icon: "folderPlus", action: () => addProject() }, { label: "New project…", icon: "plus", action: () => addProject("create") }]),

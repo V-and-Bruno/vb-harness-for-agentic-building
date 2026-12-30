@@ -173,6 +173,14 @@ function read(card) {
   return out;
 }
 
+/** What the open chat holds from the first message on that the user wrote after this build's question. */
+function movedOn(card) {
+  const messages = app.chat?.messages ?? [];
+  const at = messages.findLastIndex((m) => m.runId === card.runId);
+  const next = at < 0 ? -1 : messages.findIndex((m, i) => i > at && m.role === "user" && Date.parse(m.at) >= (Date.parse(card.run.askedAt) || 0));
+  return next < 0 ? [] : messages.slice(next);
+}
+
 function draw(card) {
   const { run, parts } = card;
   const facts = read(card);
@@ -180,18 +188,21 @@ function draw(card) {
   const all = run.tasks ?? [];
   const done = all.filter((t) => facts.tasks.get(t.id)?.state === "done").length;
   const over = isOver(card);
-  const waiting = status === "waiting";
-  const running = !over && !waiting && status !== "planned";
+  // The user wrote something else instead of answering: the question steps back, and can still be answered while no newer build took over.
+  const after = movedOn(card);
+  const skipped = status === "waiting" && after.length > 0 && !card.reopened;
+  const waiting = status === "waiting" && !skipped;
+  const running = !over && !waiting && !skipped && status !== "planned";
   const [first, last] = [card.events[0], card.events.at(-1)].map((e) => Date.parse(e?.at ?? ""));
   const took = time((over ? last : Date.now()) - first || 0);
   const empty = status === "done" && all.length === 0;
-  const title = waiting ? "I need an answer first" : empty ? "Nothing was built" : status === "done" ? (done === all.length ? "Finished" : `Finished, but ${count(all.length - done, "piece")} left out`) : status === "stopped" ? "Stopped" :
-    status === "plan_rejected" ? "No usable plan came out" : over ? "This did not work" : run.stopping ? "Stopping after this piece…" : stageWords(facts.stage);
-  card.node.dataset.state = waiting ? "waiting" : empty ? "stopped" : status === "done" ? "done" : status === "stopped" ? "stopped" : over ? "failed" : "running";
+  const title = waiting ? "I need an answer first" : skipped ? (after.some((m) => m.role === "build") ? "Continued below" : "Question skipped") : empty ? "Nothing was built" : status === "done" ? (done === all.length ? "Finished" : `Finished, but ${count(all.length - done, "piece")} left out`) : status === "stopped" ? "Stopped" :
+    status === "plan_rejected" ? "No usable plan came out" : over ? "This did not work" : run.stopping ? (all.length > 0 ? "Stopping after this piece…" : "Stopping after this step…") : stageWords(facts.stage);
+  card.node.dataset.state = waiting ? "waiting" : skipped || empty ? "stopped" : status === "done" ? "done" : status === "stopped" ? "stopped" : over ? "failed" : "running";
 
-  redraw(parts.head, [title, took, done, all.length, running, run.stopping, empty], () => [
-    running ? el("span", { class: "spin" }) : icon(waiting ? "question" : empty ? "circle" : status === "done" ? "done" : status === "stopped" ? "circle" : "failed"), el("h3", {}, running ? alive(title) : title), el("span", { class: "grow" }),
-    el("span", { class: "faint", text: [all.length > 0 && running ? `${done} of ${all.length}` : "", first ? took : ""].filter(Boolean).join(" · ") }), running && !run.stopping && stopButton(card)]);
+  redraw(parts.head, [title, skipped ? "" : took, done, all.length, running, run.stopping, empty], () => [
+    running ? el("span", { class: "spin" }) : icon(waiting ? "question" : skipped || empty ? "circle" : status === "done" ? "done" : status === "stopped" ? "circle" : "failed"), el("h3", {}, running ? alive(title) : title), el("span", { class: "grow" }),
+    el("span", { class: "faint", text: [all.length > 0 && running ? `${done} of ${all.length}` : "", first && !skipped ? took : ""].filter(Boolean).join(" · ") }), running && !run.stopping && stopButton(card)]);
 
   parts.progress.hidden = !running || all.length === 0;
   parts.progress.firstChild.style.width = `${all.length === 0 ? 0 : Math.max(3, (100 * done) / all.length)}%`;
@@ -227,8 +238,9 @@ function draw(card) {
   ]);
 
   const question = running ? run.agentQuestion : null;
-  redraw(parts.ask, [waiting ? run.questions : null, question, running && run.mode === "agent"], () =>
-    waiting ? questions(card, run.questions ?? [], run.questionOptions ?? []) : running && run.mode === "agent" ? noteBox(card, question) : null);
+  const canReturn = skipped && !after.some((m) => m.role === "build");
+  redraw(parts.ask, [waiting ? run.questions : null, question, running && run.mode === "agent", canReturn], () =>
+    canReturn ? el("div", { class: "row" }, button("Answer it now", () => { card.reopened = true; draw(card); })) : waiting ? questions(card, run.questions ?? [], run.questionOptions ?? []) : running && run.mode === "agent" ? noteBox(card, question) : null);
   if (over) void loadResult(card);
   const changed = over ? card.result?.files ?? [] : [];
   redraw(parts.results, changed.map((f) => [f.path, f.added, f.removed]), () => results(card, changed));

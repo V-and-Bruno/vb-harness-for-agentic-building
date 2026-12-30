@@ -494,7 +494,7 @@ export class App {
 
   // Each with the status of its latest build, so the list shows which chat is building or waits for an answer.
   #chatList(remote = false): (ChatSummary & { runStatus?: string | null })[] {
-    return this.#chats.list().filter((c) => !remote || c.reminder === undefined).map((c) => (c.run === undefined ? c : { ...c, runStatus: this.#buildsOf(c.run).status(c.run) }));
+    return this.#chats.list().filter((c) => !remote || c.reminder === undefined).map((c) => (c.run === undefined ? c : { ...c, runStatus: this.#statusOf(c, this.#buildsOf(c.run)) }));
   }
 
   async #chatAction(id: string, action: string | undefined, data: Json, remote = false): Promise<Reply> {
@@ -515,6 +515,12 @@ export class App {
     if (action === "model") return jsonReply(this.#switchModel(id, data));
     if (data["mode"] === "agent") return await this.#sendAgent(id, data, remote);
     return data["mode"] === "build" ? this.#sendBuild(id, data) : this.#sendChat(id, data);
+  }
+
+  // A question the user answered with another message waits for nobody.
+  #statusOf({ run = "", said }: ChatSummary, builds: Builds): string | null {
+    const status = builds.status(run);
+    return status === "waiting" && said !== undefined && Date.parse(said) >= builds.askedAt(run) ? "skipped" : status;
   }
 
   #switchModel(id: string, data: Json): Chat {
@@ -540,7 +546,9 @@ export class App {
     const { error } = await projects.status(project.path, project.name);
     if (error !== null) throw new ParseError(`${project.name}: ${error}`);
     const choice = this.#modelChoice(data["model"]) ?? chat.model;
-    const run = this.#builds.start(text, project.path, choice);
+    // Words written right under a build's question may well be the answer to it.
+    const asked = chat.messages.findLast((m) => m.role !== "note");
+    const run = this.#builds.start(asked?.role === "build" ? this.#buildsOf(asked.runId ?? "").withQuestion(asked.runId ?? "", text) : text, project.path, choice);
     this.#chats.append(id, { role: "user", content: text, mode: "build" });
     this.#chats.append(id, { role: "build", runId: run, project: project.name });
     return jsonReply({ run });
@@ -1277,7 +1285,7 @@ export class App {
   #lastBuild(): Json | null {
     for (const c of this.#chats.list()) {
       if (c.run === undefined || this.#demos.has(c.run)) continue;
-      const status = this.#builds.status(c.run);
+      const status = this.#statusOf(c, this.#builds);
       return ["done", "stopped", "waiting"].includes(status ?? "") ? { chat: c.id, title: c.title, status, at: c.updated } : null;
     }
     return null;
