@@ -36,6 +36,20 @@ export function freeName(text, wanted) {
 /** @returns the page with the list called something else */
 export const renameList = (text, name, now) => text.split("\n").map((l) => (nameAt(l) === name ? `# ${now}` : l)).join("\n");
 
+/**
+ * @param at the number of the line when it was shown: another tick may have moved it since
+ * @returns the lines with that ticket done, below the open ones beside it; the same lines when it is not there any more
+ */
+export function tickOff(lines, text, at) {
+  const [i] = lines.flatMap((l, n) => (l === text ? [n] : [])).sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
+  if (i === undefined) return lines;
+  let end = i;
+  while (end + 1 < lines.length && /^\s*[-*] \[[ xX]\]/.test(lines[end + 1])) end += 1;
+  const next = lines.toSpliced(i, 1);
+  next.splice(end, 0, text.replace("[ ]", "[x]"));
+  return next;
+}
+
 /** @returns the page without that list and what is below it */
 export function dropList(text, name) {
   const lines = text.split("\n");

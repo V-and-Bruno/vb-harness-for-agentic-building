@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renamedList } from "../../src/taskmaster.ts";
 // @ts-expect-error a module of the page, in plain JavaScript
-import { cutList, dropList, freeName, listNames, renameList, shortName } from "../../src/ui/public/js/lists.js";
+import { cutList, dropList, freeName, listNames, renameList, shortName, tickOff } from "../../src/ui/public/js/lists.js";
+// @ts-expect-error the same
+import { partsOf } from "../../src/ui/public/js/pad.js";
 import { withDir } from "../support/helpers.ts";
 import { withUi } from "../support/ui.ts";
 
@@ -43,6 +45,22 @@ test("a deleted list takes nothing else with it", () => {
   assert.equal(dropList("# Only\n- [ ] One", "Only"), "");
   assert.equal(dropList("# First\n- [ ] One\n\n# Second\n", "First"), "# Second\n");
   assert.equal(dropList(PAGE, "None"), PAGE);
+});
+
+test("a ticket is ticked off where it is now, not where it was", () => {
+  const lines = ["# A", "- [ ] one", "- [ ] two", "- [ ] three", "", "- [ ] one"];
+  const first = tickOff(lines, "- [ ] one", 1);
+  assert.deepEqual(first, ["# A", "- [ ] two", "- [ ] three", "- [x] one", "", "- [ ] one"]);
+  assert.deepEqual(tickOff(first, "- [ ] two", 2), ["# A", "- [ ] three", "- [x] one", "- [x] two", "", "- [ ] one"], "a quick second tick, after the first moved the lines");
+  assert.deepEqual(tickOff(lines, "- [ ] one", 5).at(-1), "- [x] one", "the nearer of two that are the same");
+  assert.equal(tickOff(lines, "- [ ] gone", 1), lines);
+});
+
+test("an empty bullet, number, ticket or heading is one, and other text is not", () => {
+  const kind = (text: string): string => partsOf(text).kind;
+  assert.deepEqual(["-", "- ", "*", "1.", "- [ ]", "#", "##", "  -"].map(kind), ["bullet", "bullet", "bullet", "number", "check", "h1", "h2", "bullet"]);
+  assert.deepEqual(["2026.", "-5 degrees", "#tag", "1.5 kg", "--", "**bold**", ""].map(kind), ["p", "p", "p", "p", "p", "p", "p"]);
+  assert.deepEqual([partsOf("1. a").rest, partsOf("12) b").rest, partsOf("- [x] c").box], ["a", "b", "x"]);
 });
 
 test("a renamed list is told apart from one that was added, removed or moved", () => {

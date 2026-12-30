@@ -4,7 +4,7 @@
 import { REMOTE, app, get, go, post } from "./api.js";
 import { nameOf } from "./composer.js";
 import { $, announce, button, confirmed, copy, dialog, el, icon, menu, problem, redraw } from "./dom.js";
-import { cutList, dropList, freeName, listNames, renameList, shortName } from "./lists.js";
+import { cutList, dropList, freeName, listNames, renameList, shortName, tickOff } from "./lists.js";
 import { merge } from "./merge.js";
 import { lineOf, pad } from "./pad.js";
 import { editReminder, nextReminder, onReminders, reminderList, unread, when } from "./reminders.js";
@@ -418,19 +418,10 @@ function drawHomeTasks() {
       el("span", { class: "note", text: open.length === 0 ? "Nothing to do" : `${open.length} to do` }), el("span", { class: "grow" }),
       asks + unread() > 0 ? el("span", { class: "count", text: asks > 0 ? `${asks} ${asks === 1 ? "needs" : "need"} your OK` : `${unread()} new` }) : next && el("span", { class: "note next" }, icon("bell"), `${next.title} · ${when(next.next)}`), icon("right")),
     ...open.slice(0, HOME_TASKS).map((t, i) => {
-      const row = el("div", { class: "task" });
+      const row = el("div", { class: "todo" });
       const box = el("input", { type: "checkbox", "aria-label": `Done: ${t.words}`, onchange: () => {
         row.classList.add("completing");
-        setTimeout(() => void edit((lines) => {
-          const i = lines.findIndex((l, idx) => idx === t.line && l === t.text);
-          if (i < 0) return lines;
-          const doneLine = lines[i].replace("[ ]", "[x]");
-          let end = i;
-          while (end + 1 < lines.length && /^\s*[-*] \[[ xX]\]/.test(lines[end + 1])) end += 1;
-          const next = lines.toSpliced(i, 1);
-          next.splice(end, 0, doneLine);
-          return next;
-        }), 360);
+        setTimeout(() => void edit((lines) => tickOff(lines, t.text, t.line)), 360);
       } });
       row.append(box, el("button", { type: "button", class: "path", title: "Put it in the box below", onclick: () => go("build", t.words) }, el("span", { text: t.words })));
       if (i === 0) row.append(button("Build it", () => go("build", t.words), { icon: "build" }));
@@ -457,11 +448,13 @@ function addTask() {
     ev.preventDefault();
     void add();
   });
-  return el("div", { class: "task add" }, icon("plus"), input);
+  return el("div", { class: "todo add" }, icon("plus"), input);
 }
 
 /** One change of the page from the start page, on top of what it is now. */
-async function edit(change) {
+let editing = Promise.resolve();
+const edit = (change) => (editing = editing.then(() => editNow(change))); // one after another: the second starts from what the first made
+async function editNow(change) {
   await save();
   try {
     const now = await get("/api/taskmaster");
@@ -503,7 +496,7 @@ function connect() {
 - Ask to remove some text: ${run} remove "- [ ] Old text" --from "Your name" --why "Reason"
 - See my answer: ${run} check REQUEST
 The page is Markdown; "- [ ]" is an open ticket and "- [x]" is a done one. You can only ask: I approve each change myself in VB Harness. Do not edit its files directly.`;
-  dialog("Share this page", el("div", { class: "share" },
+  dialog("Share this page", el("div", { class: "invite" },
     el("p", { text: "Copy the invitation and paste it into another AI session. It can then read this page and ask for changes. You approve each one here." }),
     button("Copy invitation", (b) => copy(text, b), { icon: "copy", primary: true }),
     el("details", {}, el("summary", {}, icon("right"), "What it says"), el("pre", { class: "notes", text }))));
