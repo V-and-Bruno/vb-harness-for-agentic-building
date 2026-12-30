@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import { runTool, stopTool } from "./addon-tools.js";
 import { runNow, when } from "./reminders.js";
 import { REMOTE, app, assistantNames, get, go, loadState, post, probed } from "./api.js";
 import { buildCard } from "./build.js";
@@ -262,10 +263,10 @@ function lookups(steps = []) {
   const label = el("span");
   let [n, project, files] = [0, true, false];
   const add = (s) => {
-    const verb = { list_files: "Looked into", find_files: "Searched for", read_files: "Read", locate_files: "Looked for", open_files: "Opened", run_command: "Ran", run_own_command: "Ran", move_files: "Would move", bin_files: "Would put in the bin", make_files: "Would make", change_files: "Would change", leave_files: "Took off the list", files: "Tried", search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", read_session_designs: "Read saved designs:", update_design: "Updated Design canvas:", diagram_manual: "Checked Diagram catalog:", update_diagram: "Updated Diagram:" }[s.tool] ?? "Looked at";
-    list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma"].includes(s.tool) ? " (it did not work)" : /^(?:move|bin|make|change|leave)_files$/.test(s.tool) ? " (it may not)" : s.tool === "open_files" ? " (you did not open it)" : " (not found)"}` }));
+    const verb = { addon: "Used", list_files: "Looked into", find_files: "Searched for", read_files: "Read", locate_files: "Looked for", open_files: "Opened", run_command: "Ran", run_own_command: "Ran", move_files: "Would move", bin_files: "Would put in the bin", make_files: "Would make", change_files: "Would change", leave_files: "Took off the list", files: "Tried", search: "Searched for", skill: "Followed the skill", mcp: "Used", figma: "Read the Figma design:", read_design: "Checked Design mode for", read_session_designs: "Read saved designs:", update_design: "Updated Design canvas:", diagram_manual: "Checked Diagram catalog:", update_diagram: "Updated Diagram:" }[s.tool] ?? "Looked at";
+    list.append(el("div", { text: `${verb} ${s.target}${s.ok ? "" : ["mcp", "figma", "addon"].includes(s.tool) ? " (it did not work)" : /^(?:move|bin|make|change|leave)_files$/.test(s.tool) ? " (it may not)" : s.tool === "open_files" ? " (you did not open it)" : " (not found)"}` }));
     files ||= /_files$|^run_\w*command$/.test(s.tool);
-    project &&= !["skill", "mcp", "figma"].includes(s.tool);
+    project &&= !["skill", "mcp", "figma", "addon"].includes(s.tool);
     label.textContent = `${files ? "Looked at your files" : project ? "Looked at your project" : "Looked things up"} (${n += 1})`;
   };
   steps.forEach(add);
@@ -332,6 +333,7 @@ export function streamReply(id, chat, again) {
     buddy.node.remove();
     if (streams.get(chat.id)?.id === id) streams.delete(chat.id);
     askCommand(chat.id, null);
+    runs.forEach(stopTool);
     if (app.chat?.id === chat.id) app.chat = await get(`/api/chats/${chat.id}`).catch(() => app.chat);
     go("chats");
     go("sync");
@@ -373,6 +375,16 @@ export function streamReply(id, chat, again) {
     node.insertBefore(el("details", { class: "thoughts" }, el("summary", {}, icon("right"), `Runs a command it wrote: ${d.description}`), el("div", {}, el("p", { text: d.action }), codeBlock(d.writtenFor, d.command))), body);
   });
   on("commandOver", () => askCommand(chat.id, null));
+  const runs = new Set();
+  on("tool", (d) => {
+    does("search");
+    runs.add(d.run);
+    runTool(d);
+  });
+  on("toolOver", (d) => {
+    runs.delete(d.run);
+    stopTool(d.run);
+  });
   on("helper", (d) => {
     does("think");
     if (asked === null) node.insertBefore((asked = helperRows()).node, body);

@@ -389,6 +389,14 @@ function drawCommand() {
     closeQuestion();
     await post(`/api/agent/commands/${d.id}`, { allow }).catch((e) => say(e.message, true));
   };
+  if (d.addon?.ask === "show") {
+    return ask(`command ${d.id}`, `Show ${d.addon.addon}'s data to ${d.addon.model}?`, [el("p", { class: "note", text: `This model answers ${d.addon.place === "online" ? "online" : "on another computer"}: what the add-on's tools find is sent there. Your yes counts from now on, for this add-on and this model.` })],
+      button("Don't show it", () => answer(false), { quiet: true }), button("Show it", () => answer(true), { primary: true }));
+  }
+  if (d.addon?.ask === "send") {
+    return ask(`command ${d.id}`, `Let ${d.addon.addon} send this?`, [el("ul", { class: "plain-steps" }, d.addon.inputs.map(([name, value]) => el("li", {}, `${name}: `, el("strong", { text: value })))), el("p", { class: "path", text: `To ${d.addon.to.join(", ")}` }),
+      el("p", { class: "note", text: "The model can read your files here. Look that nothing private is in it." })], button("Don't send it", () => answer(false), { quiet: true }), button("Send it", () => answer(true), { primary: true }));
+  }
   if (d.folder) {
     const m = model();
     return ask(`command ${d.id}`, `Let the model open ${d.name}?`, [el("p", { class: "path", title: d.folder, text: d.folder }), d.why && el("p", {}, el("strong", { text: "It says: " }), d.why),

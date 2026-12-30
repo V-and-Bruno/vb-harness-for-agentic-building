@@ -6,8 +6,9 @@ import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Bridge } from "../../addons/bridge.ts";
 import { type Fetch, checkPaths, download, newestCommit, sourceOf } from "../../addons/github.ts";
-import { type Manifest, MANIFEST, asksFor, originOf } from "../../addons/manifest.ts";
+import { type Manifest, MANIFEST, asksMore, originOf } from "../../addons/manifest.ts";
 import { type Addon, type AddonModel, AddonStore, type Files, type Source, isAgreed, manifestOf } from "../../addons/store.ts";
+import { AddonTools } from "../../addons/tools.ts";
 import { ConfigError, ParseError, messageOf } from "../../errors.ts";
 import { envLookup } from "../../exec.ts";
 import { join, readTextOrNull, slash, walk } from "../../fsx.ts";
@@ -25,6 +26,9 @@ import type { Core, Routes } from "./core.ts";
 export const KIT = slash(fileURLToPath(new URL("../../../addon-kit", import.meta.url)));
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; " +
   "connect-src 'self'; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors http://127.0.0.1:* http://localhost:*; webrtc 'block'";
+// A tool's frame has no origin, no page of the add-on and no way out: scripts of the add-on, in a worker, and that is all.
+const TOOL_POLICY = "default-src 'none'; script-src {own}; worker-src blob:; connect-src {own}; form-action 'none'; base-uri 'none'; frame-src 'none'; frame-ancestors http://127.0.0.1:* http://localhost:*; sandbox allow-scripts";
+// Its own address is written out, as 'self' means nothing to a frame without an origin.
 /** Looks like a key in a file that is about to be published. */
 const KEY_LIKE = /\b(?:gh[pousr]_|github_pat_|sk-|AKIA|xox[abpr]-)[A-Za-z0-9_-]{16,}|-{5}BEGIN [A-Z ]*PRIVATE KEY|(?:api[_-]?key|secret|token|password)["']?\s*[:=]\s*["'][A-Za-z0-9_\-./+=]{16,}["']/i;
 const STAGE_MS = 30 * 60_000;
@@ -43,6 +47,9 @@ export class AddonRoutes {
   readonly #store: AddonStore;
   readonly #bridge: Bridge;
   readonly #open = new Map<string, Promise<FolderServer>>();
+  readonly #frames = new Map<string, Promise<{ server: FolderServer; url: string }>>();
+  /** what the add-ons offer to Chat and Agent */
+  readonly tools: AddonTools;
   /** an add-on that was fetched and waits for the user's yes */
   #stage: { id: string; files: Files; source: Source; at: number } | null = null;
   readonly routes: Routes;
@@ -56,6 +63,9 @@ export class AddonRoutes {
       const author = await this.#p.ready().conversation.author({ model: c }, signal);
       return { ...info, room: author.room, ask: (messages, onText) => author.ask([...messages], onText) };
     } });
+    this.tools = new AddonTools({ store: this.#store, bridge: this.#bridge, frame: (id) => this.#frameOf(id) });
+    const RUN = "([0-9a-f]{32})";
+    const portOf = (r: Request): string => /:(\d+)$/.exec(r.headers["host"] ?? "")?.[1] ?? "80";
     const here = (run: (r: Request, id: string) => Promise<Reply> | Reply) => (r: Request, [id = ""]: string[]) => (r.remote ? errorReply(403, "add-ons are only available on this computer") : run(r, id));
     const ONE = "([a-z][a-z0-9-]{1,39})";
     const at = (action: string): RegExp => new RegExp(`^/api/addons/${ONE}/${action}$`);
@@ -67,6 +77,16 @@ export class AddonRoutes {
       })],
       ["POST", /^\/api\/addons\/add$/, here((r) => jsonReply(this.#add(String(bodyOf(r)["stage"] ?? ""))))],
       ["POST", /^\/api\/addons\/make$/, here((r) => jsonReply(this.#make(bodyOf(r))))],
+      ["POST", /^\/api\/addons\/folder$/, here(async () => {
+        fs.mkdirSync(this.#store.folder, { recursive: true });
+        await openProjectFolder(this.#store.folder, this.#p.env);
+        return jsonReply({ ok: true });
+      })],
+      ["POST", new RegExp(`^/api/addon-tools/${RUN}/call$`), here(async (r, run) => {
+        const { method, params } = bodyOf(r);
+        return jsonReply({ result: await this.tools.call(run, String(method ?? ""), isObject(params) ? params : {}, portOf(r)) });
+      })],
+      ["POST", new RegExp(`^/api/addon-tools/${RUN}/end$`), here((r, run) => jsonReply({ taken: this.tools.end(run, bodyOf(r)) }))],
       ["GET", at("prompt"), here((_, id) => textReply(this.#prompt(id)))],
       ["GET", at("check"), here((_, id) => jsonReply(this.#check(id)))],
       ["POST", at("open"), here(async (_, id) => jsonReply(await this.#show(id)))],
@@ -100,7 +120,7 @@ export class AddonRoutes {
       })],
       ["POST", at("call"), here(async (r, id) => {
         const { method, params } = bodyOf(r);
-        return jsonReply({ result: await this.#bridge.call(id, String(method ?? ""), isObject(params) ? params : {}, /:(\d+)$/.exec(r.headers["host"] ?? "")?.[1] ?? "80") });
+        return jsonReply({ result: await this.#bridge.call(id, String(method ?? ""), isObject(params) ? params : {}, portOf(r)) });
       })],
       ["POST", at("ask"), here((r, id) => {
         const params = bodyOf(r);
@@ -120,12 +140,28 @@ export class AddonRoutes {
   }
 
   /** Stop showing every add-on. */
-  async close(): Promise<void> { await Promise.all([...this.#open.keys()].map((id) => this.#shut(id))); }
+  async close(): Promise<void> { await Promise.all([...new Set([...this.#open.keys(), ...this.#frames.keys()])].map((id) => this.#shut(id))); }
 
   async #shut(id: string): Promise<void> {
     const server = this.#open.get(id);
     this.#open.delete(id);
     await (await server?.catch(() => undefined))?.stop();
+    const frame = this.#frames.get(id);
+    this.#frames.delete(id);
+    await (await frame?.catch(() => undefined))?.server.stop();
+  }
+
+  // The frame has no origin, so its files are given to any page that knows the address: the secret in it is what keeps others out.
+  async #frameOf(id: string): Promise<{ url: string }> {
+    let frame = this.#frames.get(id);
+    if (frame === undefined) {
+      const secret = randomBytes(16).toString("hex");
+      frame = serveFolder(this.#store.ready(id).dir, 0, { headers: { "Content-Security-Policy": TOOL_POLICY, "Referrer-Policy": "no-referrer", "Access-Control-Allow-Origin": "*" }, extra: { "/vbh/": join(KIT, "vbh") }, secret })
+        .then((server) => ({ server, url: `http://127.0.0.1:${server.port}/${secret}/vbh/tools-v1.html` }));
+      this.#frames.set(id, frame);
+      frame.catch(() => this.#frames.delete(id));
+    }
+    return { url: (await frame).url };
   }
 
   // Each add-on has an address of its own, so the browser keeps it apart from the app and from the other add-ons.
@@ -164,9 +200,10 @@ export class AddonRoutes {
   #about(m: Manifest, values: Readonly<Record<string, string>>): Json {
     return { id: m.id, name: m.name, version: m.version, about: m.about, author: m.author, icon: m.icon, asks: {
       model: m.allow.model, addresses: m.allow.addresses.map((address) => ({ address, place: placeOfHost(new URL(address).hostname) })),
+      tools: m.tools.map((t) => ({ name: t.name, about: t.about, readsByPost: t.readsByPost.map((r) => `${labelOf(m, r.to)}${r.path}`) })),
       settings: m.settings.map((s) => {
         const value = values[s.name] ?? "";
-        return { ...s, value, ...(s.kind === "key" ? { isSet: value !== "" && Boolean(envLookup(this.#p.env, value)), goesTo: m.settings.find((o) => o.kind === "address" && o.name === s.to)?.label ?? s.to } : {}) };
+        return { ...s, value, ...(s.kind === "key" ? { isSet: value !== "" && Boolean(envLookup(this.#p.env, value)), goesTo: labelOf(m, s.to) } : {}) };
       }) } };
   }
 
@@ -204,7 +241,7 @@ export class AddonRoutes {
     }
     this.#stage = { id: randomBytes(8).toString("hex"), files, source, at: Date.now() };
     return { stage: this.#stage.id, source, addon: this.#about(manifest, was?.decisions.settings ?? {}), was: was === undefined ? null : was.manifest.version,
-      asksMore: was !== undefined && asksFor(was.manifest) !== asksFor(manifest) };
+      asksMore: was !== undefined && asksMore(was.decisions.agreed, manifest) };
   }
 
   #add(stage: string): Json {
@@ -262,3 +299,6 @@ export class AddonRoutes {
     return { files, fix, ready: fix.length === 0, name: manifest.id, about: manifest.about };
   }
 }
+
+/** An address as the user knows it: by the label of its setting, or as it is. */
+const labelOf = (m: Manifest, to: string): string => m.settings.find((s) => s.kind === "address" && s.name === to)?.label ?? to;

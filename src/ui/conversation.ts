@@ -18,6 +18,8 @@ import { type TokenUse, sumUse, withTime } from "../model/usage.ts";
 import { MESSAGE_OVERHEAD, estimate } from "../model/tokens.ts";
 import type { ChatMessage, ThinkingControl } from "../model/wire.ts";
 import { type Json, isObject } from "../parse.ts";
+import type { AddonTools, ToolQuestion, ToolSet } from "../addons/tools.ts";
+import { placeOf } from "../model/place.ts";
 import { McpClient, mcpForAssistant, mcpName } from "../mcp.ts";
 import { renderPrompt } from "../prompts.ts";
 import { toolOf } from "../providers/assistants.ts";
@@ -93,6 +95,8 @@ export interface ConversationOptions {
   designStore?: DesignStore;
   /** what Agent needs to look into folders, and throws unless this model may be used for it in this chat */
   agent?: { place: FolderPlace; carrier: Carrier; env: Env; guard: (chat: Chat, profile: Profile, model: string) => void; /** "ownCommands": its own commands run without a click, but only while the chat holds nothing but the user's words */ trusts: (profile: Profile) => boolean };
+  /** the reading tools of the user's add-ons */
+  addons?: AddonTools;
   /** the user trusts this very model with the Taskmaster page */
   trusts?: (profile: Profile, model: string) => boolean;
   /** carries out a request that a trusted model left on the desk */
@@ -292,7 +296,7 @@ export class Conversation {
     const reading = reminder ? null : await this.#reading(last?.reads, caps);
     const assistant = toolOf(profile.baseUrl) === null || reminder ? null : await this.#assistantExtras(last?.reads, events);
     const trusted = !remote && this.#o.desk !== undefined && this.#o.trusts?.(profile, model === "auto" ? caps.modelId : model) === true;
-    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(chat.id, profile, caps, reading, assistant, this.#designsOf(chat, caps), trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events);
+    const bench = reminder ? this.#reminderBench(chat, trusted, events) : await this.#workbench(chat.id, profile, caps, reading, assistant, this.#designsOf(chat, caps), trusted ? this.#pageOf(nameOf(model, caps), caps) : undefined, events, remote || caps.toolCalls !== "native" ? undefined : this.#addonTools(profile, model === "auto" ? caps.modelId : model, false, signal, events));
     if (signal.aborted) return events.event("done", { finish: "stopped" });
     const tools = caps.toolCalls === "native" && bench.definitions.length > 0 ? bench : null;
     const inText = caps.toolCalls !== "native" && bench.definitions.length > 0;
@@ -417,6 +421,17 @@ export class Conversation {
     }
   }
 
+  // What add-ons offer to this reply. The page that shows it runs them, so there are none on a phone or in a reminder.
+  #addonTools(profile: Profile, model: string, isCareful: boolean, signal: AbortSignal, events: EventSink): ToolSet | undefined {
+    return this.#o.addons?.open({ reader: { key: `${profile.name} · ${model}`, name: `${profile.name} · ${model}`, place: placeOf(profile, model) }, isCareful, signal, tell: (event, data) => events.event(event, data),
+      ask: async (question: ToolQuestion) => {
+        if (signal.aborted) return false;
+        const id = randomBytes(8).toString("hex");
+        events.event("command", { id, addon: question, waits: true });
+        return this.#answerTo(id, signal, events);
+      } });
+  }
+
   // Another folder is opened by the user alone, whichever model asks and whatever it has seen. Their yes counts for this chat.
   async #mayOpen(chatId: string, folder: string, why: string, signal: AbortSignal, events: EventSink): Promise<boolean> {
     if (signal.aborted) return false;
@@ -427,8 +442,8 @@ export class Conversation {
     return true;
   }
 
-  // Agent looks into the folders the user opened (I16). It has tools of its own and none of the others: no tool servers, skills,
-  // other models or pages, and an assistant's own tools are off, as for a reminder.
+  // Agent looks into the folders the user opened (I16). It has tools of its own and the reading ones of the user's add-ons, and none
+  // of the others: no tool servers, skills, other models or pages, and an assistant's own tools are off, as for a reminder.
   async #agentReply(chat: Chat, profile: Profile, model: string, caps: Capabilities, signal: AbortSignal, events: EventSink, remote: boolean): Promise<void> {
     const { agent } = this.#o;
     if (agent === undefined || remote) throw new ConfigError("Agent works only on the computer that runs the harness");
@@ -441,9 +456,10 @@ export class Conversation {
     const care = chat.agent?.care ?? "balanced";
     const draft = new Draft(folders, care);
     const lastUser = String(chat.messages.findLast((m) => m.role === "user")?.content ?? "");
-    const bench = new FolderBench(folders, room, events, { env: agent.env, home: agent.place.own, signal, withCode, draft, question: lastUser, allow: (c, untouched) => this.#allow(c, { trusted: agent.trusts(profile), clean: untouched && onlyTheUsersWords(chat) }, signal, events),
+    const addons = this.#addonTools(profile, model === "auto" ? caps.modelId : model, true, signal, events);
+    const bench = new FolderBench(folders, room, events, { ...(addons === undefined ? {} : { addons }), env: agent.env, home: agent.place.own, signal, withCode, draft, question: lastUser, allow: (c, untouched) => this.#allow(c, { trusted: agent.trusts(profile), clean: untouched && onlyTheUsersWords(chat) }, signal, events),
       outside: { place: agent.place, open: (folder, why) => this.#mayOpen(chat.id, folder, why, signal, events) } });
-    const system = renderPrompt("agent_system", { folders: folders.labels, tools: native, commands: native ? [] : describeCommands(withCode), writtenFor: SHELL, most: MOST[care] });
+    const system = renderPrompt("agent_system", { folders: folders.labels, tools: native, commands: native ? [] : describeCommands(withCode), writtenFor: SHELL, most: MOST[care], addons: addons?.lines ?? [], hasAddons: (addons?.lines.length ?? 0) > 0 });
     // The model learns what became of its lists.
     const told: Chat = { ...chat, messages: chat.messages.map((m) => (m.changes === undefined ? m : { ...m, content: `${m.content ?? ""}\n\n(${agent.carrier.tell(m.changes)})` })) };
     const messages = await this.#fit(told, profile, caps, { system, tail: "", tools: true }, events);
@@ -547,7 +563,7 @@ export class Conversation {
   }
 
   // What the user turned on for every reply: tool servers, skills, other models to ask, and the page for a trusted model.
-  async #workbench(chatId: string, profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, figma: WorkbenchOptions["figma"], page: PageAccess | undefined, events: EventSink): Promise<Workbench> {
+  async #workbench(chatId: string, profile: Profile, caps: Capabilities, reading: ChatTools | null, assistant: AssistantExtras | null, figma: WorkbenchOptions["figma"], page: PageAccess | undefined, events: EventSink, addons: ToolSet | undefined): Promise<Workbench> {
     const { config, skills, designStore } = this.#o;
     const servers = caps.toolCalls === "native" ? [...config.mcp.values()].filter((s) => s.on && s.url !== null) : [];
     const mcp = (await Promise.all(servers.map((s) => this.#mcpTools(s.name, events)))).flatMap((m) => m ?? []);
@@ -583,7 +599,7 @@ export class Conversation {
         return saved.id;
       },
     };
-    return new Workbench({ reading, mcp, helpers, skills: { store: skills ?? null, on }, events, page, figma, designCanvas: true, ...(storeBridge === undefined ? {} : { designStore: storeBridge }), diagramCanvas: true });
+    return new Workbench({ reading, mcp, addons, helpers, skills: { store: skills ?? null, on }, events, page, figma, designCanvas: true, ...(storeBridge === undefined ? {} : { designStore: storeBridge }), diagramCanvas: true });
   }
 
   // Designs the user linked to in this chat, for a model that can call tools. A link in a reply, a file or a design counts for nothing.

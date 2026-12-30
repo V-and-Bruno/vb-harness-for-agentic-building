@@ -38,13 +38,18 @@ export interface FolderServer { readonly port: number; readonly alive: boolean; 
 /**
  * Shows a plain website that has no dev server of its own, on this computer only.
  * @param port 0 picks a free one
- * @param more headers for every file, and other folders by the start of their address, such as "/vbh/"
+ * @param more headers for every file ("{own}" stands for the address it gets), other folders by the start of their address, such as "/vbh/", and a secret first part of
+ *   every address, without which nothing is given out
  */
-export async function serveFolder(dir: string, port: number, more: { headers?: Readonly<Record<string, string>>; extra?: Readonly<Record<string, string>> } = {}): Promise<FolderServer> {
-  const find = (url: string): string | null => {
+export async function serveFolder(dir: string, port: number, more: { headers?: Readonly<Record<string, string>>; extra?: Readonly<Record<string, string>>; secret?: string } = {}): Promise<FolderServer> {
+  const find = (whole: string): string | null => {
+    const start_ = more.secret === undefined ? "" : `/${more.secret}`;
+    if (!whole.startsWith(`${start_}/`)) return null;
+    const url = whole.slice(start_.length);
     const [start, folder] = Object.entries(more.extra ?? {}).find(([s]) => url.startsWith(s)) ?? [];
     return start === undefined || folder === undefined ? fileFor(dir, url) : fileFor(folder, url.slice(start.length - 1));
   };
+  let headers: Record<string, string> = {};
   const server = http.createServer((request, response) => {
     // Another website must not reach these files under a name of its own.
     const ours = request.headers.host === `${HOST}:${port}` || request.headers.host === `localhost:${port}`;
@@ -54,12 +59,13 @@ export async function serveFolder(dir: string, port: number, more: { headers?: R
       return;
     }
     const type = TYPES[file.slice(file.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
-    response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...more.headers });
+    response.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers });
     if (request.method === "HEAD") response.end();
     else fs.createReadStream(file).once("error", () => response.destroy()).pipe(response);
   });
   await new Promise<void>((done, fail) => void server.once("error", fail).listen(port, HOST, done));
   port = (server.address() as AddressInfo).port;
+  headers = Object.fromEntries(Object.entries(more.headers ?? {}).map(([name, value]) => [name, value.replaceAll("{own}", `http://${HOST}:${port}`)]));
   let alive = true;
   return {
     port,

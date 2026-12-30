@@ -59,8 +59,9 @@ function drawAll() {
       el("button", { type: "button", class: "addon-open", disabled: a.state === "broken", onclick: () => (a.on ? go("addons", a.id) : switchTo(a, true)) }, icon(a.state === "broken" ? "alert" : signOf(a)), el("strong", { text: a.name }), a.about && el("span", { text: a.about }), state),
       moreOf(a));
   };
+  window.onfocus = () => { if (view().querySelector(".addons")) void load().then(drawAll, () => {}); else window.onfocus = null; }; // a folder may have been copied in
   view().replaceChildren(el("div", { class: "shelf-page addons" }, el("h2", { text: "Add-ons" }), el("p", { class: "note", text: "Give VB Harness a new page: made by you, or by others. Updates leave them alone." }),
-    el("div", { class: "row" }, button("Make your own", make, { icon: "plus", primary: true }), button("Add from GitHub", fromGitHub, { icon: "download" }),
+    el("div", { class: "row" }, button("Make your own", make, { icon: "plus", primary: true }), button("Add from GitHub", fromGitHub, { icon: "download" }), button("Open the add-ons folder", () => post("/api/addons/folder"), { icon: "folder", title: "Copy the folder of an add-on in here, then come back" }),
       !all.some((a) => a.id === "shop-report") && button("Try the example", async () => {
         const made = await post("/api/addons/make", { example: true });
         await go("addons", made.id);
@@ -143,23 +144,54 @@ async function update(a) {
   await askFor(found.addon, found, a.model);
 }
 
+const modelsFor = (had) => app.state.models.filter((m) => m.reminds && (!m.error || (m.profile === had?.profile && m.model === had?.model)));
+const choiceOf = (m) => [m, m.place === "here" ? nameOf(m) : `${nameOf(m)} · ${PLACES[m.place]}`];
+
+/** Which model it asks, at the moment it is needed. @returns the add-on with its model, or null */
+function chooseModel(a) {
+  return new Promise((done) => {
+    const models = modelsFor(a.model);
+    if (models.length === 0) {
+      dialog(`${a.name} wants to ask a model`, el("p", { text: "No model is running. Start one, or connect one in Settings." }), [button("Open Settings", () => go("settings", "models"), { primary: true })]);
+      return done(null);
+    }
+    let model = models.find((m) => m.place === "here") ?? models[0];
+    const note = el("p", { class: "note" });
+    const say = () => { note.textContent = model.place === "here" ? "It stays on this computer." : `What the add-on asks is sent to ${nameOf(model)}, ${PLACES[model.place]}.`; };
+    const pick = el("div");
+    const draw = () => {
+      say();
+      pick.replaceChildren(dropdown("Model", models.map(choiceOf), model, (m) => {
+        model = m;
+        draw();
+      }));
+    };
+    draw();
+    const box = dialog(`Which model may ${a.name} ask?`, el("div", { class: "stack" }, pick, note), [button("Use it", async () => {
+      done(await post(`/api/addons/${a.id}/agree`, { model: { profile: model.profile, model: model.model } }).catch(() => null));
+      box.close();
+    }, { primary: true })], () => done(null));
+  });
+}
+
 /**
  * What an add-on wants, and the settings it needs: one card, one yes.
  * @param a the add-on @param found when it was only fetched yet: its stage, and the version that is here now
  */
 async function askFor(a, found = null, had = a.model) {
   const { asks } = a;
-  const models = app.state.models.filter((m) => m.reminds && (!m.error || (m.profile === had?.profile && m.model === had?.model)));
+  const models = modelsFor(had);
   let model = models.find((m) => m.profile === had?.profile && m.model === had?.model) ?? models.find((m) => m.place === "here") ?? null;
   const values = new Map(asks.settings.map((s) => [s.name, s.value]));
   const fault = el("div");
-  const list = el("ul", { class: "wants" });
+  const list = el("ul", { class: "addon-wants" });
   const drawList = () => list.replaceChildren(...[
-    asks.model && el("li", {}, icon("chip"), el("div", {}, el("strong", { text: "Ask a model" }), models.length === 0 ? el("p", { class: "note", text: "No model is running. Start one first." })
-      : dropdown("Model", [...(model === null ? [[null, "Choose a model"]] : []), ...models.map((m) => [m, m.place === "here" ? nameOf(m) : `${nameOf(m)} · ${PLACES[m.place]}`])], model, (m) => {
+    asks.model && el("li", {}, icon("chip"), el("div", {}, el("strong", { text: "Ask a model" }), dropdown("Model", [[null, "Choose later"], ...models.map(choiceOf)], model, (m) => {
         model = m;
         drawList();
       }), model && model.place !== "here" && el("p", { class: "note", text: `What the add-on asks is sent to ${nameOf(model)}, ${PLACES[model.place]}.` }))),
+    asks.tools.length > 0 && el("li", {}, icon("chat"), el("div", {}, el("strong", { text: "Answer your chats" }), el("ul", { class: "plain-steps" }, asks.tools.map((t) => el("li", {}, t.about,
+      t.readsByPost.length > 0 && el("p", { class: "note", text: `It says that this only reads: ${t.readsByPost.join(", ")}` })))), el("p", { class: "note", text: "In Chat and Agent a model can look these things up, and change nothing. You are asked before an online model sees any of it." }))),
     ...asks.addresses.map((x) => el("li", {}, icon("globe"), el("div", {}, el("strong", { text: `Reach ${x.address}` })))),
   ].filter(Boolean));
   drawList();
@@ -169,10 +201,9 @@ async function askFor(a, found = null, had = a.model) {
       s.kind === "address" && el("small", { class: "note", text: "The add-on may reach this address." })];
     return el("label", { class: "stack tight" }, el("span", { text: s.label }), input, help);
   };
-  const asksNothing = !asks.model && asks.addresses.length === 0 && asks.settings.length === 0;
+  const asksNothing = !asks.model && asks.addresses.length === 0 && asks.settings.length === 0 && asks.tools.length === 0;
   const yes = button(found?.was ? `Update to ${a.version}` : found ? "Add it" : a.state === "ready" ? "Save" : "Allow", async () => {
     try {
-      if (asks.model && model === null) throw new Error("Choose a model first.");
       if (found) await post("/api/addons/add", { stage: found.stage });
       found = null; // it is in now: a second try only saves the settings
       await post(`/api/addons/${a.id}/agree`, { model: model && { profile: model.profile, model: model.model }, settings: Object.fromEntries(values) });
@@ -202,9 +233,14 @@ async function drawOne(a) {
   const fault = el("div", { class: "addon-fault", role: "alert", hidden: true });
   const asking = el("span", { class: "addon-asking", hidden: true });
   const frame = el("iframe", { class: "addon-frame", "aria-label": a.name, sandbox: "allow-scripts allow-same-origin allow-forms allow-modals", referrerpolicy: "no-referrer", src: url });
-  const m = a.modelInfo;
+  const modelButton = el("span");
+  const drawModel = () => {
+    const m = a.modelInfo;
+    modelButton.replaceChildren(button(m ? `${m.name}${m.place === "here" ? "" : ` · ${PLACES[m.place]}`}` : "No model yet", () => askFor(a), { icon: "chip", quiet: true, title: "The model this add-on asks" }));
+  };
+  drawModel();
   view().replaceChildren(el("div", { class: "addon-page" }, el("header", { class: "docs-bar" }, button("All add-ons", () => go("addons"), { icon: "back", quiet: true }), el("strong", { text: a.name }), el("span", { class: "grow" }), asking,
-    a.asks.model && button(m ? `${m.name}${m.place === "here" ? "" : ` · ${PLACES[m.place]}`}` : "Choose a model", () => askFor(a), { icon: "chip", quiet: true, title: "The model this add-on asks" }),
+    a.asks.model && modelButton,
     button("Reload", () => go("addons", a.id), { quiet: true }), moreOf(a)), fault, frame));
   const faults = new Set();
   hear = listen(a, frame, new URL(url).origin, asking, (one) => {
@@ -213,11 +249,11 @@ async function drawOne(a) {
     fault.hidden = false;
     const copy_ = button("Copy", () => copy(`The add-on "${a.name}" has a fault in VB Harness: ${text}`, copy_), { icon: "copy", quiet: true });
     fault.replaceChildren(icon("alert"), el("span", { class: "path", title: text, text }), copy_, button("", () => { fault.hidden = true; }, { icon: "x", quiet: true, "aria-label": "Close" }));
-  });
+  }, drawModel);
 }
 
 /** Answers the messages of one frame, and of nothing else. */
-function listen(a, frame, origin, asking, onFault) {
+function listen(a, frame, origin, asking, onFault, onModel) {
   const running = new Map();
   const say = (data) => frame.contentWindow?.postMessage({ vbh: 1, ...data }, origin);
   const drawAsking = () => {
@@ -225,7 +261,15 @@ function listen(a, frame, origin, asking, onFault) {
     asking.replaceChildren(el("span", { class: "spin" }), `Asking ${a.modelInfo?.name ?? "the model"}`, button("Stop", () => { for (const c of running.values()) c.abort(); }, { quiet: true }));
   };
 
+  let choosing = null; // one question for all that wait
   async function ask(id, params) {
+    if (a.asks.model && a.modelInfo === null) {
+      choosing ??= chooseModel(a).finally(() => { choosing = null; });
+      const now = await choosing;
+      if (now === null) throw new Error("no model was chosen");
+      Object.assign(a, now);
+      onModel();
+    }
     const stop = new AbortController();
     running.set(id, stop);
     drawAsking();

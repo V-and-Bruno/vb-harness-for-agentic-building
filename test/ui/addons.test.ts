@@ -161,3 +161,19 @@ test("addon.json says what is wrong in words that help", () => {
   for (const path of ["a/../b", "a\\b", "a:b", "nul", "a ", ".x", "a//b"]) assert.throws(() => checkPaths([path]), ParseError, path);
   assert.throws(() => checkPaths(["A.js", "a.js"]), /same name/);
 });
+
+test("every version ships the kit, the guide for people and the prompt for AIs", () => {
+  const root = new URL("../../", import.meta.url);
+  const read = (path: string): string => fs.readFileSync(new URL(path, root), "utf8");
+  const { files } = JSON.parse(read("package.json"));
+  for (const folder of ["addon-kit/", "documentation/"]) assert.ok(files.includes(folder), folder);
+  const packed = JSON.parse(read("desktop/package.json")).build.extraResources.map((r: { to: string }) => r.to);
+  for (const folder of ["addon-kit", "documentation"]) assert.ok(packed.some((to: string) => to.startsWith(folder)), folder);
+  const pages: { name: string }[] = JSON.parse(read("documentation/book/book.json")).pages;
+  for (const name of ["add-ons", "build-an-add-on"]) {
+    assert.ok(pages.some((p) => p.name === name), name);
+    assert.match(read(`documentation/book/pages/${name}.md`), /:::steps/);
+  }
+  assert.match(read("README.md"), /\(docs\/add-ons\.md\)/);
+  for (const word of ["readsByPost", "storage.get", "import.meta.url"]) assert.ok(read("addon-kit/PROMPT.md").includes(word), word);
+});

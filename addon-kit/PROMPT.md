@@ -42,7 +42,8 @@ If you cannot write files, answer with each whole file and its name, and tell th
     { "name": "shopKey", "label": "Key of your shop", "kind": "key", "to": "shop" },
     { "name": "language", "label": "Language of the report", "kind": "text", "example": "English" }
   ],
-  "allow": { "model": true, "addresses": ["https://api.example.com"] }
+  "allow": { "model": true, "addresses": ["https://api.example.com"] },
+  "tools": []
 }
 ```
 
@@ -50,6 +51,7 @@ If you cannot write files, answer with each whole file and its name, and tell th
 - Ask for as little as you can: the user sees all of it before they say yes. Leave out `model` and `addresses` when you do not need them.
 - An address that is the same for everyone goes in `allow.addresses`. One that each user has of their own is a setting of the kind `address`; that also allows it. Addresses are `https://`. `http://` works only for the user's computer and their own network, such as a tunnel at `http://127.0.0.1:8080`.
 - A setting of the kind `key`: the user writes the name of an environment variable that holds the key. VB Harness adds it to requests to the address named in `to`, as the header `Authorization: Bearer …`. For another form use `"header": "X-Api-Key", "prefix": ""`. You never get the key itself.
+- `"model": true` means that the add-on may ask one. The user can choose it later, so `info().model` can be null: the page must be useful without it. `vbh.ask` lets the user choose when it is needed.
 - `icon` can be: chart, file, folder, globe, search, calendar, image, chat, book, code, bell. Without a known one it gets a plug.
 - Raise `version` with each change that is published.
 
@@ -63,7 +65,7 @@ If you cannot write files, answer with each whole file and its name, and tell th
   <title>Weekly report</title>
   <link rel="stylesheet" href="/vbh/v1.css">
   <script src="/vbh/v1.js"></script>
-  <script src="main.js" defer></script>
+  <script type="module" src="main.js"></script>
 </head>
 <body></body>
 </html>
@@ -98,6 +100,43 @@ const text = await vbh.ask("Write three sentences about this week.", {
 await vbh.save("report.md", text);          // the user confirms and gets the file
 await vbh.open("https://example.com");      // the user confirms and sees the page
 ```
+
+## Tools: what a chat can look up in the add-on
+
+Optional. With tools, the user can ask in Chat or Agent, and the model there looks things up in the add-on, also while its page is closed. Offer them when the add-on knows something worth asking about.
+
+In `addon.json`:
+
+```json
+"tools": [
+  { "name": "client_total", "about": "Hours and sum of one client since a date.",
+    "inputs": { "client": { "kind": "text", "about": "the client's name" }, "since": { "kind": "date", "optional": true } } },
+  { "name": "week_orders", "about": "The orders of one week.", "addresses": ["shop"],
+    "inputs": { "week": { "kind": "date" }, "what": { "kind": "choice", "of": ["orders", "visits"] } } }
+]
+```
+
+In `tools.js`, a function of the same name for each, exported:
+
+```js
+import { total } from "./calc.js";   // share your calculations with the page: write the whole name, with "./"
+
+export async function client_total({ client, since }) {
+  const rows = (await vbh.storage.get("rows")) ?? [];
+  if (!rows.some((r) => r.client === client)) throw new Error(`There is no client ${client}. There are: ${[...new Set(rows.map((r) => r.client))].join(", ")}`);
+  return total(rows, client, since);   // text or JSON, short
+}
+```
+
+- **A tool only reads.** In it `vbh` has `info`, `storage.get`, `storage.keys` and `request`, nothing else. Storing is the page's work.
+- There is no page in it: no `document`, no `window`, no `localStorage`. A file that both use must not touch the page.
+- Every call starts fresh. Nothing in a variable is still there at the next call.
+- `inputs`: kinds are `text`, `choice` (with `of`), `date` (YYYY-MM-DD), `number` (with `min` and `max`) and `yesno`. Prefer the narrow ones.
+- **Name no `addresses` when the tool only calculates over what was stored.** It then has no way out and never needs a click. A tool with addresses names each one: an address setting, or one of `allow.addresses`. In Agent the user is asked each time before free text goes to an address.
+- It uses `GET`. When a service needs `POST` to read, add `"readsByPost": [{ "to": "shop", "path": "/search" }]`; the user is shown that.
+- `about` tells the model when to use the tool: say what it gives, in one sentence. At most 8 tools; two or three good ones are better.
+- Return little: finished sums and the few rows that matter, never all the data. Say in an error what would work instead.
+- Read your own files with `fetch(new URL("data.json", import.meta.url))`.
 
 ## Asking the model well
 

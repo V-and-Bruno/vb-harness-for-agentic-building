@@ -1,0 +1,15 @@
+{
+  "api": 1,
+  "id": "first-tools",
+  "name": "First tools",
+  "version": "1.0.0",
+  "about": "Written for the first version of tools. Never change this file: it stands for the add-ons that others made.",
+  "author": "V and Bruno LLC",
+  "settings": [{ "name": "shop", "label": "Address", "kind": "address" }, { "name": "shopKey", "label": "Key", "kind": "key", "to": "shop" }],
+  "allow": { "addresses": ["https://api.example.com"] },
+  "tools": [
+    { "name": "client_total", "about": "The sum of one client.", "inputs": { "client": { "kind": "text", "about": "the client's name" }, "since": { "kind": "date", "optional": true } } },
+    { "name": "week_report", "about": "The numbers of a week.", "addresses": ["shop", "https://api.example.com"], "readsByPost": [{ "to": "shop", "path": "/search" }],
+      "inputs": { "week": { "kind": "date" }, "what": { "kind": "choice", "of": ["orders", "visits"] }, "top": { "kind": "number", "min": 1, "max": 20, "optional": true }, "all": { "kind": "yesno", "optional": true }, "words": { "kind": "text", "optional": true } } }
+  ]
+}

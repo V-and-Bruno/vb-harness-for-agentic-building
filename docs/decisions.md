@@ -1671,3 +1671,22 @@ Users want VB Harness to do things it was not made for, and to keep them when it
 - **Publishing is guided, not done.** I4 lets nothing be sent to a remote. The user creates the repository and drags the files in; the harness checks before and after.
 - **No store.** A topic on GitHub is enough to find add-ons for now. Nobody checks them, and the app says so.
 - Left out: add-ons that change the chat or a build, run in the background, or show on a phone. Each needs its own look at what it may do.
+
+## Tools of add-ons, and add-ons without a model (1.13.0)
+
+An add-on's knowledge was locked in its page. To let a chat use it, people had to start a tool server and add it by address, and an add-on that asks for a model did not open without one.
+
+- **The page that shows the reply runs the tools.** Each call gets a hidden frame without an origin, and in it a worker runs the add-on's `tools.js`. The window is open anyway, as a reply stops when it closes. A program in the
+  background was not taken: Node.js has no way to run code that others wrote without giving it the user's files and network. Requests described without code were not taken either: a tool must be able to add up and shorten, or a small
+  model drowns in data.
+- **Sealed on purpose twice.** A worker has no page, so it cannot open an address, a link or a call; a frame without an origin has no storage, so one call leaves nothing for the next. Tried in a browser with 15 ways out: nothing
+  arrived and nothing was kept.
+- **Reading is enforced, not declared.** `bridge.ts` answers a running tool only with what was stored, the settings, and requests to the addresses that this tool names, by GET. A path that is read with POST must be named and is on the
+  card.
+- **In Agent, where files can hold orders for the model, the rule is about words that can leave.** A tool without addresses has no way out, so it needs no click whatever it is told. With addresses, a date, a choice or a number in a
+  narrow range goes through; free text waits for the user, who sees it. This is the first thing from outside that Agent may use.
+- **Whoever reads the answer is a question of its own.** The chat's model may be another one than the add-on's. One on this computer reads at once; any other needs a yes, kept for that add-on and model.
+- **The model of an add-on is asked for when it is needed.** "No model" was always a possible answer of `info()`, so old add-ons need no change.
+- **Asked again only for more.** The yes is compared part by part: an update that wants less, or changes only words, asks nothing.
+- **Browsers do not start a module worker in a frame without an origin,** so a plain one loads the modules.
+- Left out for now: assistants in Chat, which need an address to call.

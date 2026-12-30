@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import { ConfigError, ParseError, messageOf } from "../errors.ts";
 import { isDir, isFile, join, readJson, readTextOrNull, sharingSafe, walk, writeAtomic, writeJson } from "../fsx.ts";
 import { type Json, isObject } from "../parse.ts";
-import { ADDON_ID, type AddonSetting, MANIFEST, type Manifest, asksFor, originOf, parseManifest } from "./manifest.ts";
+import { ADDON_ID, type AddonSetting, MANIFEST, type Manifest, TOOLS_FILE, asksFor, asksMore, originOf, parseManifest } from "./manifest.ts";
 
 // Where add-ons live: next to config.json, never inside the program, so an update of VB Harness does not touch them.
 //   addons/<id>/          the add-on's own files
@@ -28,6 +28,8 @@ export interface Decisions {
   /** the values of its settings; for a key, the name of an environment variable (never a key) */
   settings: Record<string, string>;
   model: AddonModel | null;
+  /** the models outside this computer that may see what its tools answer, by the user's yes */
+  shownTo: string[];
 }
 export interface Addon { id: string; dir: string; manifest: Manifest; decisions: Decisions }
 
@@ -35,7 +37,7 @@ export interface Addon { id: string; dir: string; manifest: Manifest; decisions:
 const KEY_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 const MAX_VALUE = 2000;
 export const MAX_DATA = 5 * 1024 * 1024;
-const NOTHING: Decisions = { on: true, agreed: null, source: null, published: null, settings: {}, model: null };
+const NOTHING: Decisions = { on: true, agreed: null, source: null, published: null, settings: {}, model: null, shownTo: [] };
 
 export class AddonStore {
   readonly #home: string;
@@ -81,6 +83,7 @@ export class AddonStore {
     const manifest = parseManifest(text);
     if (manifest.id !== id) throw new ParseError(`its folder is named "${id}", but its "id" is "${manifest.id}": both must be the same`);
     if (!isFile(join(dir, manifest.page))) throw new ParseError(`its page ${manifest.page} is missing`);
+    if (manifest.tools.length > 0 && !isFile(join(dir, TOOLS_FILE))) throw new ParseError(`it names tools, but its ${TOOLS_FILE} is missing`);
     return { id, dir, manifest, decisions: all.get(id) ?? NOTHING };
   }
 
@@ -121,10 +124,9 @@ export class AddonStore {
     this.#write(all);
   }
 
-  /** The user's OK to what the add-on asks for, with the settings they filled in. */
+  /** The user's OK to what the add-on asks for, with the settings they filled in. The model can be chosen later. */
   agree(id: string, data: Json, model: AddonModel | null): void {
     const { manifest, decisions } = this.get(id);
-    if (manifest.allow.model && model === null) throw new ParseError("choose which model it may ask");
     this.decide(id, { on: true, agreed: asksFor(manifest), settings: settingsFrom(manifest, data, decisions.settings), model: manifest.allow.model ? model : null });
   }
 
@@ -164,7 +166,7 @@ export class AddonStore {
   filesOf(id: string): string[] { return walk(this.get(id).dir, (f) => /(?:^|\/)(?:\.|node_modules$)/.test(f)).filter((f) => !/(?:^|\/)\./.test(f)); }
 }
 
-export function isAgreed({ manifest, decisions }: Addon): boolean { return decisions.agreed === asksFor(manifest); }
+export function isAgreed({ manifest, decisions }: Addon): boolean { return !asksMore(decisions.agreed, manifest); }
 
 /** @throws ParseError when the files are not an add-on */
 export function manifestOf(files: Files): Manifest {
@@ -172,6 +174,7 @@ export function manifestOf(files: Files): Manifest {
   if (bytes === undefined) throw new ParseError(`this is not an add-on: it has no ${MANIFEST}`);
   const manifest = parseManifest(Buffer.from(bytes).toString("utf8"));
   if (!files.has(manifest.page)) throw new ParseError(`its page ${manifest.page} is missing`);
+  if (manifest.tools.length > 0 && !files.has(TOOLS_FILE)) throw new ParseError(`it names tools, but its ${TOOLS_FILE} is missing`);
   return manifest;
 }
 
@@ -200,5 +203,6 @@ function decisionsFrom(d: Json): Decisions {
     source: isObject(source) && text(source["repo"]) !== "" ? { repo: text(source["repo"]), ref: text(source["ref"]) || null, path: text(source["path"]), commit: text(source["commit"]) } : null,
     settings: Object.fromEntries(Object.entries(isObject(settings) ? settings : {}).flatMap(([k, v]) => (typeof v === "string" ? [[k, v]] : []))),
     model: isObject(model) && text(model["profile"]) !== "" ? { profile: text(model["profile"]), model: text(model["model"]) } : null,
+    shownTo: Array.isArray(d["shownTo"]) ? d["shownTo"].filter((k): k is string => typeof k === "string") : [],
   };
 }
