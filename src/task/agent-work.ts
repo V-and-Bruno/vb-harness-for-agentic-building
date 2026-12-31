@@ -102,7 +102,8 @@ export class AgentWork {
   }
 
   // One stretch of the agent's work. Stopping without finishing goes to the recovery ladder: unfinished work is not
-  // offered to the checks as if it were done, unless an acceptance test written apart from the implementer judges it.
+  // offered to the checks as if it were done, unless an acceptance test written apart from the implementer judges it, or
+  // it is complete by all the harness can see.
   // @returns the agent's summary, or null when its work was proven without one
   async #stretch(prompt: string, steps: number): Promise<string | null> {
     const a = this.#a;
@@ -135,11 +136,25 @@ export class AgentWork {
         return null;
       }
     }
+    if (result !== null && (await this.#isComplete(failing))) {
+      this.#proven = true;
+      a.emit("task.implement", "accepted", { subject: "complete without calling finish", detail: `${STOPPED_REASON[stop]}; its checks pass, and it only repeated them` });
+      return null;
+    }
     if (result !== null) {
       a.save("implementing");
       a.emit("task.implement", "rejected", { reason: STOPPED_REASON[stop], detail: `${this.#toolbox.calls.length} tool calls; ${result.text.trim().slice(0, 200)}` });
     }
     return this.#recover(stop, result?.text ?? "", failing);
+  }
+
+  // finish is a claim, and so is its absence: what counts is what the harness sees. The work is there, every file the plan
+  // creates or deletes too, the agent did nothing but look at it and check it since, and all checks pass.
+  async #isComplete(known: Failing[] | null): Promise<boolean> {
+    const a = this.#a;
+    const isThere = (rel: string): boolean => isFile(join(a.ctx.worktree.root, rel));
+    if (this.#scoot || !this.#toolbox.isSettled || !a.task.files.create.every(isThere) || a.task.files.delete.some(isThere) || !(await a.hasChanges())) return false;
+    return (known ?? (await a.runGates())).length === 0;
   }
 
   // The next try after an agent stopped, each different from the last. The files stay; the conversation does not, since

@@ -214,3 +214,29 @@ test("an agent cannot do a later task's work", () => {
       assert.equal((await r.git("show", "--name-only", "--format=", "HEAD~1")).trim(), "src/one.ts");
     });
 });
+
+const RECHECK = toolReply("run_gate", { name: "typecheck" });
+/** Makes the first replies in turn, then the last one for ever. */
+const thenAgain = (...replies: Reply[]) => (b: ChatBody): Reply => replies[Math.min(b.messages.filter((m) => m.role === "tool").length, replies.length - 1)]!;
+
+test("finished work is kept when the agent only repeats a passing check instead of calling finish", () => withRun([T1], { top: agent(), chat: thenAgain(DOUBLE, RECHECK) }, (r) => {
+  assert.equal(r.tasks[0]?.status, "done", r.tasks[0]?.detail ?? "");
+  assert.ok(r.read(PRICE).includes("  return n * 2;\n"));
+  assert.deepEqual(recoveries(r.events), [], "no new conversation is spent on it");
+  assert.match(r.events.find((e) => e.subject === "complete without calling finish")?.detail ?? "", /^agent\.stuck; /);
+  const told = r.asked("agent").flatMap((b) => b.messages.map(textOf)).filter((t) => t.includes("running it again shows nothing new"));
+  assert.match(told[0] ?? "", /call finish now; if something is missing, make that change/);
+}));
+
+test("work that is not complete by what the harness sees is still not taken as done", async () => {
+  const reason = async (chat: (b: ChatBody) => Reply, t = T1): Promise<unknown[]> => {
+    let out: unknown[] = [];
+    await withRun([t], { top: agent({ maxRecoveries: 0 }), chat }, (r) => { out = [r.tasks[0]?.status, r.tasks[0]?.reason]; });
+    return out;
+  };
+  const stuck = ["blocked", "agent.stuck"];
+  assert.deepEqual(await reason(thenAgain(RECHECK)), stuck, "nothing was changed");
+  assert.deepEqual(await reason(thenAgain(edit("  return n;", "  return n * 2; // BROKEN 4"), RECHECK)), stuck, "the check fails");
+  assert.deepEqual(await reason(thenAgain(DOUBLE, RECHECK, edit("not there", "x"))), stuck, "it was still trying to change something");
+  assert.deepEqual(await reason(thenAgain(DOUBLE, RECHECK), task("T1", "Double the price", [PRICE], { files: { modify: [PRICE], create: ["src/lib/tax2.ts"] } })), stuck, "a planned file is missing");
+});

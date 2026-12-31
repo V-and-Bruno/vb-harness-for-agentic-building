@@ -13,7 +13,7 @@ import { type Json, isObject } from "../parse.ts";
 import { normalizedOrNull } from "../repo/paths.ts";
 import type { Note } from "../state/notes.ts";
 import { TAG, fence } from "../untrusted.ts";
-import { CHECK_TOOLS, type Toolbox, isWriteTool } from "./toolbox.ts";
+import { CHECK_TOOLS, isPassedCheck, isWriteTool, type Toolbox } from "./toolbox.ts";
 
 const NUDGE = "Use the tools to do the work. When it is done, call finish with a short summary.";
 const GO_ON = "Continue.";
@@ -36,6 +36,9 @@ const KEEP_WORDS = 1500;
 /** The same call with the same result and no change to a file in between: told after this many, stopped after that. */
 const REPEAT_TOLD = 3;
 const REPEAT_STOPPED = 6;
+/** A passing check run again. A field model wanted to see its finished code run, and asked for the same check until it was stopped. */
+const PASSED_AGAIN = "\n\nThis check passed before and nothing changed since, so running it again shows nothing new. You cannot run code in any other way than with your tools. " +
+  "Read your change once more. If it does what the task asks, call finish now; if something is missing, make that change.";
 
 export interface SessionResult {
   /** the agent's summary, or null when it stopped without finishing */
@@ -403,7 +406,7 @@ export class Session {
       else this.#readRepeats.clear(); // something new was read, in this file or another: that is progress
     }
     const times = count(this.#repeats, JSON.stringify([name, args, body, state]));
-    const repeatNote = times >= REPEAT_TOLD
+    const repeatNote = times > 1 && isPassedCheck(name, ok, outcome) ? PASSED_AGAIN : times >= REPEAT_TOLD
       ? "\n\nYou have made this exact call " + `${times} times with the same result and no change in between. It will not work ` +
         "the next time either. Do something different: read the last error closely, look at the surrounding lines, or try another approach."
       : read !== null && readTimes >= REPEAT_TOLD
