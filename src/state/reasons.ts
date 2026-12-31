@@ -62,6 +62,8 @@ export const REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["confirm.test_passes", "confirming test passes"],
   ["confirm.test_not_writable", "confirming test could not be written"],
   ["confirm.no_gate", "stack has no runnable test gate"],
+  ["confirm.fallback_limit", "enough built-in checks ran for this review"],
+  ["confirm.test_non_assertion", "confirming test crashed instead of showing a wrong result"],
   ["confirm.no_test", "fixer wrote no confirming test"],
   ["confirm.apply_rejected", "confirming test edit was rejected"],
   ["confirm.test_timeout", "confirming test timed out"],
