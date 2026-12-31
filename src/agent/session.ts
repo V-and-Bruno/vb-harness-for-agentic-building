@@ -66,6 +66,8 @@ export interface SessionOptions {
 
 /** A tool call the model asked for. bad: why its arguments could not be read. */
 interface Requested { name: string; id: string; args: Json; bad: string | null }
+interface CoveredRead { path: string; start: number; end: number; msg: ChatMessage }
+interface CallResult { name: string; id: string; out: string; read: { path: string; start: number; end: number } | null }
 
 /**
  * One agent conversation: the model calls tools from a Toolbox until it calls finish or runs out of steps. Profiles with
@@ -84,6 +86,10 @@ export class Session {
   readonly #repeats = new Map<string, number>();
   readonly #editMisses = new Map<string, number>();
   readonly #states = new Map<string, number>();
+  // Covered line ranges per file whose full untrimmed text is still in #history.
+  readonly #readEntries: CoveredRead[] = [];
+  readonly #readRepeats = new Map<string, number>();
+  #pendingRead: { path: string; start: number; end: number } | null = null;
   #lastState: string | null = null;
   #stuck = false;
   // What a compacted conversation keeps: the task, one line per dropped step, and short words of the user or the harness.
@@ -110,6 +116,9 @@ export class Session {
     this.#stuck = false;
     this.#repeats.clear(); // the harness sent it back: doing the same check again is reasonable
     this.#editMisses.clear();
+    this.#readEntries.length = 0;
+    this.#readRepeats.clear();
+    this.#pendingRead = null;
     toolbox.finished = null;
     for (let next = prompt; ;) {
       // Out of steps: no further call is made, as unfinished work is not finished by asking once more.
@@ -127,9 +136,16 @@ export class Session {
       if (this.#stuck) return { finished: null, text, stopped: "stuck" };
       if (this.#o.isEnough?.() === true) return { finished: null, text, stopped: "enough" };
       if (this.#native) {
-        for (const r of results) this.#history.push({ role: "tool", tool_call_id: r.id, content: r.out });
+        for (const r of results) {
+          const msg: ChatMessage = { role: "tool", tool_call_id: r.id, content: r.out };
+          this.#history.push(msg);
+          if (r.read !== null) this.#readEntries.push({ ...r.read, msg });
+        }
         next = GO_ON;
-      } else next = `Result of ${results[0]?.name}:\n${results[0]?.out}`;
+      } else {
+        next = `Result of ${results[0]?.name}:\n${results[0]?.out}`;
+        this.#pendingRead = results[0]?.read ?? null;
+      }
     }
   }
 
@@ -154,7 +170,7 @@ export class Session {
   }
 
   // Run the calls of one reply. finish is ignored when an earlier write or check of the same reply failed.
-  async #runCalls(calls: readonly Requested[], budget: number): Promise<{ results: { name: string; id: string; out: string }[]; finished: string | null }> {
+  async #runCalls(calls: readonly Requested[], budget: number): Promise<{ results: CallResult[]; finished: string | null }> {
     const { toolbox, onStep } = this.#o;
     const refuse = (tool: string, message: string): string => {
       onStep?.({ kind: "tool", tool, ok: false, outcome: message.slice(0, 160) });
@@ -162,10 +178,11 @@ export class Session {
     };
     let failed = false;
     let finished: string | null = null;
-    const results = [];
+    const results: CallResult[] = [];
     for (const { name, id, args, bad } of calls) {
       const matters = isWriteTool(name) || CHECK_TOOLS.includes(name);
       let out: string;
+      let read: CallResult["read"] = null;
       if (bad !== null) {
         this.steps = Math.min(this.steps + 1, budget);
         failed ||= matters;
@@ -180,11 +197,15 @@ export class Session {
         const call = toolbox.calls.at(-1);
         const { ok = false, outcome = "" } = call ?? {};
         if (name === "finish") finished = toolbox.finished;
-        else out = this.#watch(name, args, out, ok, outcome);
+        else {
+          const watched = this.#watch(name, args, out, ok, outcome);
+          out = watched.text;
+          read = watched.read;
+        }
         failed ||= matters && (!ok || (CHECK_TOOLS.includes(name) && /:\s*(?:failed|timeout)\b/.test(outcome)));
         onStep?.({ kind: "tool", tool: name, ok, outcome });
       }
-      results.push({ name, id, out });
+      results.push({ name, id, out, read });
     }
     return { results, finished };
   }
@@ -221,7 +242,12 @@ export class Session {
       calls = [c.value];
     }
     inbox?.commit(notes);
-    this.#history.push({ role: "user", content: prompt }, { role: "assistant", content: reply.text, ...(raw.length > 0 ? { tool_calls: raw } : {}) });
+    const userMsg: ChatMessage = { role: "user", content: prompt };
+    if (this.#pendingRead !== null) {
+      this.#readEntries.push({ ...this.#pendingRead, msg: userMsg });
+      this.#pendingRead = null;
+    }
+    this.#history.push(userMsg, { role: "assistant", content: reply.text, ...(raw.length > 0 ? { tool_calls: raw } : {}) });
     onStep?.({ kind: "turn", reply });
     return { calls, text: reply.text };
   }
@@ -241,6 +267,7 @@ export class Session {
     for (const m of results.slice(0, -KEEP_RESULTS)) {
       if (!contentOf(m).startsWith("(earlier result")) m.content = `(earlier result, trimmed: ${firstLine(contentOf(m), 160)})`;
     }
+    this.#pruneReadEntries();
     const keepFrom = results.at(-KEEP_RESULTS);
     this.#stripWrites(keepFrom === undefined ? 0 : this.#history.indexOf(keepFrom));
   }
@@ -276,6 +303,7 @@ export class Session {
     const cut = this.#history.findIndex((m, i) => i > 0 && m.role === "user" &&
       size([...kept, ...this.#history.slice(i)]) + DROPPED_LINES * 60 <= room * COMPACT_TO);
     this.#drop(this.#history.slice(1, cut < 0 ? undefined : cut));
+    this.#pruneReadEntries();
     const first = [head(), ...this.#droppedText()].join("\n\n");
     const at = this.#history[cut];
     if (at === undefined) {
@@ -284,7 +312,24 @@ export class Session {
     }
     this.#merged = contentOf(at);
     this.#history = [{ role: "user", content: `${first}\n\n${this.#merged}` }, ...this.#history.slice(cut + 1)];
+    this.#pruneReadEntries();
     return prompt;
+  }
+
+  // Keep only read ranges whose full untrimmed message is still present in #history.
+  #pruneReadEntries(): void {
+    const live = new Set(this.#history);
+    for (let i = this.#readEntries.length - 1; i >= 0; i -= 1) {
+      const e = this.#readEntries[i]!;
+      if (!live.has(e.msg) || contentOf(e.msg).startsWith("(earlier result")) this.#readEntries.splice(i, 1);
+    }
+  }
+
+  #dropReadPath(pathKey: string): void {
+    for (let i = this.#readEntries.length - 1; i >= 0; i -= 1) {
+      if (this.#readEntries[i]!.path === pathKey) this.#readEntries.splice(i, 1);
+    }
+    this.#readRepeats.delete(pathKey);
   }
 
   // Keep one line per step, and what the user or the harness said between steps when it is short.
@@ -308,8 +353,8 @@ export class Session {
 
   // Notice repeated calls and edits that go back and forth. A write that brings the files to a state not seen before is
   // progress; returning to an earlier state, or repeating a call in the same state, is not.
-  // @returns the result, with a note once it repeats
-  #watch(name: string, args: Json, result: string, ok: boolean, outcome: string): string {
+  // @returns the result (with a note once it repeats) and any new covered read range to attach to its history message
+  #watch(name: string, args: Json, result: string, ok: boolean, outcome: string): { text: string; read: CallResult["read"] } {
     const count = (map: Map<string, number>, key: string): number => {
       const n = (map.get(key) ?? 0) + 1;
       map.set(key, n);
@@ -335,21 +380,36 @@ export class Session {
       }
     } else if (isWriteTool(name) && ok && pathKey !== "") {
       this.#editMisses.delete(pathKey);
+      this.#dropReadPath(pathKey);
     }
     if (isWriteTool(name) && ok && !outcome.endsWith(": no change") && state !== this.#lastState) {
       this.#lastState = state;
+      this.#readRepeats.clear();
       const before = this.#states.get(state);
       if (before === undefined) {
         this.#states.set(state, 0);
-        return result;
+        return { text: result, read: null };
       }
       const times = count(this.#states, state);
-      return times < REPEAT_TOLD ? result : `${result}\n\nYour edits have returned the files to an earlier state ${times} times. Stop oscillating and try a different approach.`;
+      return { text: times < REPEAT_TOLD ? result : `${result}\n\nYour edits have returned the files to an earlier state ${times} times. Stop oscillating and try a different approach.`, read: null };
+    }
+    // Lines whose full text still stands in the conversation are nothing new, also when the range shifts a little.
+    const read = name === "read_file" && ok ? readRangeFrom(body) : null;
+    let readTimes = 0;
+    if (read !== null) {
+      this.#pruneReadEntries();
+      const isKnown = rangeCovered(this.#readEntries.filter((e) => e.path === read.path).map((e) => [e.start, e.end]), read.start, read.end);
+      if (isKnown) readTimes = count(this.#readRepeats, read.path);
+      else this.#readRepeats.clear(); // something new was read, in this file or another: that is progress
     }
     const times = count(this.#repeats, JSON.stringify([name, args, body, state]));
-    const repeatNote = times < REPEAT_TOLD ? "" : "\n\nYou have made this exact call " + `${times} times with the same result and no change in between. It will not work ` +
-      "the next time either. Do something different: read the last error closely, look at the surrounding lines, or try another approach.";
-    return `${result}${note}${repeatNote}`;
+    const repeatNote = times >= REPEAT_TOLD
+      ? "\n\nYou have made this exact call " + `${times} times with the same result and no change in between. It will not work ` +
+        "the next time either. Do something different: read the last error closely, look at the surrounding lines, or try another approach."
+      : read !== null && readTimes >= REPEAT_TOLD
+        ? `\n\nLines ${read.start}-${read.end} of ${read.path} stand unchanged above, and you have read parts of this file ${readTimes} times without anything new. Use what you read, read other lines, or make the change.`
+        : "";
+    return { text: `${result}${note}${repeatNote}`, read: readTimes > 0 ? null : read };
   }
 
   // A digest of the touched files' contents.
@@ -370,6 +430,30 @@ export class Session {
 }
 
 const contentOf = (m: ChatMessage | undefined): string => (typeof m?.content === "string" ? m.content : "");
+
+function readRangeFrom(body: string): { path: string; start: number; end: number } | null {
+  const m = /^([^\s:]+)\s+lines\s+(\d+)-(\d+)\s+of\s+\d+/.exec(body);
+  if (m === null) return null;
+  const raw = (m[1] ?? "").trim();
+  const path = raw === "" ? "" : (normalizedOrNull(raw) ?? raw);
+  if (path === "") return null;
+  return { path, start: Number(m[2]), end: Number(m[3]) };
+}
+
+function mergeRanges(ranges: readonly [number, number][]): [number, number][] {
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: [number, number][] = [];
+  for (const [s, e] of sorted) {
+    const last = merged.at(-1);
+    if (last && s <= last[1] + 1) last[1] = Math.max(last[1], e);
+    else merged.push([s, e]);
+  }
+  return merged;
+}
+
+function rangeCovered(ranges: readonly [number, number][], start: number, end: number): boolean {
+  return mergeRanges(ranges).some(([s, e]) => s <= start && e >= end);
+}
 
 function isResult(m: ChatMessage): boolean {
   return m.role === "tool" || (m.role === "user" && contentOf(m).startsWith("Result of "));

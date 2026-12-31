@@ -13,8 +13,9 @@ import type { Worktree } from "../repo/worktree.ts";
 import type { Events } from "../state/events.ts";
 import type { RunStore } from "../state/run-store.ts";
 import { clip } from "../text.ts";
-import { TAG } from "../untrusted.ts";
+import { TAG, fence } from "../untrusted.ts";
 import { News } from "./news.ts";
+import { seedSearch } from "./seed-search.ts";
 import { Session } from "./session.ts";
 import { CHECK_TOOLS, Toolbox } from "./toolbox.ts";
 
@@ -370,7 +371,12 @@ export async function investigate({ client, config, store, worktree, stack, runn
     }
   };
   try {
-    const { finished, stopped } = await session.run(renderPrompt("agent_investigate_user", { request }), config.agent.maxInvestigateSteps);
+    const basePrompt = renderPrompt("agent_investigate_user", { request });
+    const seedHits = await seedSearch(toolbox.texts(), request);
+    const startPrompt = seedHits.length === 0
+      ? basePrompt
+      : `${basePrompt}\n\nMatches from the repository for distinctive words in the request:\n${fence(seedHits.join("\n"))}`;
+    const { finished, stopped } = await session.run(startPrompt, config.agent.maxInvestigateSteps);
     events.emit("map", "stage_finished", { subject, detail: `${session.steps} tool calls${finished !== null ? "" : stopped === "enough" ? ", nothing new came up any more" : ", stopped without finishing"}` });
     if (finished !== null && finished.trim() !== "") {
       writeAtomic(file, finished);

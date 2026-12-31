@@ -189,6 +189,20 @@ test("questions that block pause the run until they are answered", () => withPip
     await assert.rejects(async () => p.pipeline.answer(r.runId, ["again"]), { name: "ConfigError" });
   }));
 
+test("a question that was answered is sent back to the planner, and the build goes on", () => withPipeline(
+  { script: { ...built, plan: [planReply([], [{ text: "Which currency?", blocking: true }]), planReply([], [{ text: "which  currency", blocking: true }]), planReply([T1])] } }, async (p) => {
+    const r = await p.start({ request: "Show prices." });
+    assert.deepEqual(status(await p.pipeline.answer(r.runId, ["USD"])), [0, "done"]);
+    assert.match(lastOf(p.asked("plan").at(-1)!), /already answered .*do not ask it again/);
+  }));
+
+test("a planner that asks whatever it is told loses no build: the user is asked once more", () => withPipeline(
+  { script: { ...built, plan: planReply([], [{ text: "Which currency?", blocking: true }]) } }, async (p) => {
+    const r = await p.start({ request: "Show prices." });
+    const again = await p.pipeline.answer(r.runId, ["USD"]);
+    assert.deepEqual([...status(again), again.questions], [3, "waiting", ["Which currency?"]]);
+  }));
+
 test("stop before the first task ends the run without a question, and resume goes on", () => withPipeline(
   { script: { ...built, plan: [planReply([T1], [{ text: "Which currency?", blocking: true }]), planReply([T1])] } }, async (p) => {
     const early = await p.start({ request: "Show prices.", stop: () => true });

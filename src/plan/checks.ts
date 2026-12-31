@@ -26,6 +26,9 @@ const QUOTED = /`([^`\n]+)`/g;
 /** A relative file path: at least one folder and an extension. The first folder has no inner dot: that leaves out domains. */
 const NAMED_PATH = /^\.?[\w[\]()-]+\/(?:[\w.[\]()-]+\/)*[\w.[\]()-]+\.[A-Za-z0-9]+$/;
 
+/** After this many answered rounds the planner is told to decide with what it has, before it may ask once more. */
+export const MAX_QUESTION_ROUNDS = 2;
+
 export interface CheckOptions {
   root: string;
   maxFiles: number;
@@ -40,11 +43,15 @@ export interface CheckOptions {
   testGates?: readonly string[];
   /** the request the plan answers; without it the check that the plan covers the files it names is skipped */
   request?: string | null;
+  /** blocking questions the user already answered; without tasks, asking one again is sent back */
+  answeredQuestions?: readonly string[];
+  /** how many rounds of blocking questions the user has already answered */
+  answeredRounds?: number;
 }
 
 /** Check a plan against the worktree (DESIGN.md 5.3). @returns empty when the plan passes */
 export function checkPlan(plan: Plan, o: CheckOptions): Issue[] {
-  const issues = [...empty(plan), ...cycle(plan), ...besideStarter(plan, o.root), ...(o.request ? uncovered(plan, o.request, o) : [])];
+  const issues = [...empty(plan), ...repeatedQuestions(plan, o.answeredQuestions ?? [], o.answeredRounds ?? 0), ...cycle(plan), ...besideStarter(plan, o.root), ...(o.request ? uncovered(plan, o.request, o) : [])];
   for (const task of plan.tasks) {
     const issue = (reason: string, message: string): Issue => ({ task: task.id, reason, message: `${task.id}${message}` });
     const bad = checkPaths(plan, task, o, issue);
@@ -70,6 +77,30 @@ function empty({ tasks, questions }: Plan): Issue[] {
   if (tasks.length > 0 || questions.some((q) => q.blocking)) return [];
   return [{ task: null, reason: "plan.empty", message: "The plan has no tasks, so nothing would change. Give at least one task that makes the change the request asks for; " +
     "if the right file is not certain, use the most likely one from the file list. Only when you cannot plan without an answer from the user, ask one question marked blocking" }];
+}
+
+// The words of a question, in any script.
+const wordsOf = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** @returns whether the user answered this very question already */
+export function isAnswered(question: string, answered: readonly string[]): boolean {
+  const words = wordsOf(question);
+  return words !== "" && answered.some((a) => wordsOf(a) === words);
+}
+
+const ASKING = ["plan.repeated_question", "plan.question_limit"];
+/** @returns whether the plan was only sent back for asking once more */
+export const isAsking = (issue: Issue): boolean => ASKING.includes(issue.reason);
+
+// A plan without tasks that asks again: the planner is told to decide. It gets its replans for that, and no refusal.
+function repeatedQuestions({ tasks, questions }: Plan, answered: readonly string[], rounds: number): Issue[] {
+  if (tasks.length > 0) return [];
+  return questions.filter((q) => q.blocking).flatMap((q): Issue[] => {
+    if (isAnswered(q.text, answered)) {
+      return [{ task: null, reason: "plan.repeated_question", message: `the user already answered "${clip(q.text, 160)}": do not ask it again. Decide from the repository and the answers you have, and return tasks` }];
+    }
+    return rounds < MAX_QUESTION_ROUNDS ? [] : [{ task: null, reason: "plan.question_limit", message: `the user already answered ${rounds} rounds of questions. Decide with what you have and return tasks; which file holds something is for you to find, not for the user` }];
+  });
 }
 
 // A new website is one empty page, ready to be filled in. A field run wrote its page into a folder beside it: every check

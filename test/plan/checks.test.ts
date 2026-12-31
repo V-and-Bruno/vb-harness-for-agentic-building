@@ -2,14 +2,16 @@
 // Copyright 2026 V and Bruno LLC
 
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
 import { test } from "node:test";
 import { parseStack } from "../../src/gates/gate.ts";
 import type { GateResult } from "../../src/gates/runner.ts";
 import type { Json } from "../../src/parse.ts";
-import { type CheckOptions, type Issue, checkPlan, namedPaths, testGates, unavailableGates } from "../../src/plan/checks.ts";
+import { type CheckOptions, type Issue, MAX_QUESTION_ROUNDS, checkPlan, isAnswered, isAsking, namedPaths, testGates, unavailableGates } from "../../src/plan/checks.ts";
 import { acceptanceLine, acceptanceTests, deletable, dependants, linkDependencies, ordered, parsePlan, planJson, writable } from "../../src/plan/plan.ts";
 import { renderPrompt } from "../../src/prompts.ts";
 import { starterFiles } from "../../src/starter.ts";
+import { isReason } from "../../src/state/reasons.ts";
 import { withDir, writeFiles } from "../support/helpers.ts";
 
 const task = (id: string, over: Json = {}): Json => ({ id, title: `Task ${id}`, intent: "Do it.", files: { modify: ["src/a.ts"] }, dependsOn: [], acceptance: [{ kind: "gate", gate: "typecheck" }], ...over });
@@ -180,4 +182,36 @@ test("a question may offer answers; what is no short answer is left out and neve
   for (const bad of [undefined, null, "Euro", ["Euro"], ["x".repeat(200), "Euro"], {}]) assert.deepEqual(optionsOf(bad), [], JSON.stringify(bad));
   const plan = parsePlan({ tasks: [], questions: [{ text: "Which?", blocking: false, options: ["A", "B"] }, { text: "Why?" }] } as Json);
   assert.deepEqual((planJson(plan) as any).questions, [{ text: "Which?", blocking: false, options: ["A", "B"] }, { text: "Why?", blocking: false }]);
+});
+
+test("a blocking question that was already answered is rejected only when there are no tasks; a new question still passes", () => withDir((root) => {
+  writeFiles(root, { "src/a.ts": "export const a = 1;\n" });
+  const opts: CheckOptions = { root, maxFiles: 3, protectedPaths: [], gates: ["typecheck"], answeredQuestions: ["Where is the job-pruning logic?"], answeredRounds: 1 };
+  const repeat = checkPlan(parsePlan({ tasks: [], questions: [{ text: "where is the  job pruning logic", blocking: true }] }), opts);
+  assert.equal(repeat.length, 1);
+  assert.equal(repeat[0]?.reason, "plan.repeated_question");
+  assert.match(repeat[0]?.message ?? "", /already answered .*do not ask it again/);
+  assert.deepEqual(checkPlan(parsePlan({ tasks: [], questions: [{ text: "Should expired runs be deleted immediately?", blocking: true }] }), opts), [], "a new blocking question still reaches the user in rounds 1-2");
+  assert.deepEqual(checkPlan(parsePlan({ tasks: [task("T1")], questions: [{ text: "Where is the job-pruning logic?", blocking: true }] }), opts), [], "a plan with tasks is kept even if it repeats a question");
+  assert.deepEqual(checkPlan(parsePlan({ tasks: [task("T1")], questions: [{ text: "Where is the job-pruning logic?", blocking: false }] }), opts), [], "a non-blocking note does not pause the run");
+}));
+
+test("questions are told apart in every script, and after two rounds the planner is told to decide", () => withDir((root) => {
+  writeFiles(root, { "src/a.ts": "export const a = 1;\n" });
+  assert.equal(isAnswered("Сколько файлов в 2 папках?", ["Удалить файлы старше 2 дней?"]), false, "the shared digit is not the question");
+  assert.equal(isAnswered("какой  порт  8082", ["Какой порт 8082?"]), true);
+  assert.equal(isAnswered("???", ["!!!"]), false);
+  const opts: CheckOptions = { root, maxFiles: 3, protectedPaths: [], gates: ["typecheck"], answeredQuestions: ["Q1", "Q2"], answeredRounds: MAX_QUESTION_ROUNDS };
+  const ask = { text: "A brand new question?", blocking: true };
+  const issues = checkPlan(parsePlan({ tasks: [], questions: [ask] }), opts);
+  assert.deepEqual(issues.map((i) => [i.reason, isAsking(i)]), [["plan.question_limit", true]]);
+  assert.deepEqual(checkPlan(parsePlan({ tasks: [], questions: [ask] }), { ...opts, answeredRounds: 1 }), []);
+  assert.deepEqual(checkPlan(parsePlan({ tasks: [task("T1")], questions: [ask] }), opts), []);
+}));
+
+test("every reason the plan checks give is one the run log knows", () => {
+  const source = fs.readFileSync(new URL("../../src/plan/checks.ts", import.meta.url), "utf8");
+  const used = [...source.matchAll(/"(plan\.[a-z_]+)"/g)].map((m) => m[1] ?? "");
+  assert.ok(used.length > 5);
+  assert.deepEqual(used.filter((r) => !isReason(r)), []);
 });

@@ -1720,3 +1720,17 @@ An add-on's knowledge was locked in its page. To let a chat use it, people had t
 - **A doubt with a passing test is not open:** it was checked.
 - **The request check sees the changed file,** or 30 lines around each change, within a share of its room. It saw three
   lines before and claimed that names were missing which stood a few lines above.
+
+## Three reasons why a build got stuck (1.14.3)
+
+Seen in 16 builds with a small model.
+
+- **It asked the user where something stands in the code.** Most users cannot know. The planner is told to ask only what they want to see or get. A question
+  that has its answer is not asked again, and after two answered rounds the planner is told to decide. If it still cannot, the user is asked once more:
+  a refused plan would lose everything answered so far. Questions are compared by their words, in any script.
+- **It read the same lines again and again,** each time with a slightly different range, so that no call was the same. Now lines whose full text still
+  stands in the conversation count as nothing new. What was trimmed or summed up may be read again, and anything new in between starts the count afresh.
+- **It searched for the verb of the request,** which the code never uses. Names, quotes and numbers from the request are now looked up before the first
+  question to the model: ten lines at most, the rarest words first, three for each word before the rest is filled. The list of files is the one the search
+  tool uses, so the same files stay closed. After five seconds it goes on with what it has.
+- Not measured: whether more builds succeed, with a real model.
