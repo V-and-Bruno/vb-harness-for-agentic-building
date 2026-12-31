@@ -54,6 +54,8 @@ const OPTIONAL_NOTE = "This check is optional: it never blocks the task. Fix it 
 
 const WRITE_TOOLS = ["edit_file", "write_file", "append_file", "delete_file", "figma_image", ...SCOOT_WRITES];
 export const CHECK_TOOLS = ["run_gate", "run_command", "scoot_check"];
+/** @returns whether a call was a check that passed */
+export const isPassedCheck = (tool: string, ok: boolean, outcome: string): boolean => CHECK_TOOLS.includes(tool) && ok && /: passed(?: |$)/.test(outcome);
 
 /** @returns whether the tool writes files */
 export function isWriteTool(name: string): boolean {
@@ -199,6 +201,15 @@ export class Toolbox {
       tool("finish", writable ? "Say you are done, with a short summary of what you changed and why. The harness then runs the project's checks itself." : "Hand in your findings.",
         { summary: STR }),
     ];
+  }
+
+  /**
+   * Work that ended without the word finish: its last write worked, and since then the agent has only looked and seen
+   * checks pass, more than once.
+   */
+  get isSettled(): boolean {
+    const last = this.calls.findLastIndex((c) => isWriteTool(c.tool));
+    return last >= 0 && this.calls[last]?.ok === true && this.calls.slice(last + 1).filter((c) => isPassedCheck(c.tool, c.ok, c.outcome)).length > 1;
   }
 
   /** Run one tool call. Unknown tools and bad arguments get an error text, never an exception. @returns the result, fenced except for the user's own answers */

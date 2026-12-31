@@ -1755,3 +1755,15 @@ Seen in 16 builds with a small model.
 - At most three such tests in one review: each costs a question to the model.
 - As with any test a model writes, it runs in the build's copy of the project without a sandbox.
 - Not measured: how often such a test is right, with a real model.
+
+## Finished work is kept, also without the word "finish" (1.15.1)
+
+- In a pilot of 8 small builds, 3 were stopped as stuck and their work was thrown away. All of it was right by the hidden checks. The model wanted to see its code
+  run, had no tool for that, and asked for the same passing check until it was stopped.
+- **It is told so at the second time:** the check shows nothing new, so finish, or make the change that is missing.
+- **What it leaves is judged by what the harness sees.** `finish` is a claim (I7), and so is its absence. The work is kept when files changed, every file the
+  plan creates or deletes is in its place, the agent did nothing after its last change but look and see checks pass at least twice, and the harness's own run of
+  all checks passes. Then the review follows, as for any other work.
+- Everything else goes to the recovery ladder as before: nothing changed, a check that fails, or an edit that was still being tried.
+- **What it cannot see:** with weak checks, half of a change can look complete. The review is what is left to notice it.
+- Still open: a way for the agent to run its own code.
