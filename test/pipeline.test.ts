@@ -107,8 +107,9 @@ test("a check that cannot run here is not offered to the planner", () => {
     const system = systemOf(p.asked("plan")[0]!);
     assert.match(system, /Gates: typecheck, build\./);
     assert.ok(system.includes('never "test"'), "unit was the only test check");
+    assert.equal(p.asked("plan").length, 1, "a check that is not there costs no second plan");
     const events = readEvents(p.store(r).eventsPath);
-    assert.match(events.find((e) => e.reason === "plan.gate_unavailable")?.detail ?? "", /the unit gate cannot run in this repository \(command not found/);
+    assert.match(events.find((e) => e.subject === "checks filled in")?.detail ?? "", /^T1: proven by /);
     const skipped = events.find((e) => e.stage === "integration" && e.subject === "unit");
     assert.equal(skipped?.kind, "skipped");
     assert.match(skipped?.detail ?? "", /could not run at baseline either: command not found/);
@@ -122,11 +123,11 @@ test("failed plan checks are fed back, up to a limit, and then the user gets the
     assert.match(lastOf(p.asked("plan")[1]!), /It failed these checks:\n<untrusted-data id="[0-9a-f]+">\n- T1: src\/lib\/missing.ts does not exist/);
     assert.ok(readEvents(p.store(r).eventsPath).some((e) => e.reason === "plan.missing_path"));
   });
-  await withPipeline({ script: { plan: planReply([{ ...T1, acceptance: [{ kind: "assert", text: "looks fine" }] }]) } }, async (p) => {
+  await withPipeline({ script: { plan: planReply([{ ...T1, files: { modify: ["src/lib/missing.ts"] } }]) } }, async (p) => {
     const r = await p.start();
     assert.deepEqual(status(r), [1, "plan_rejected"]);
     assert.equal(p.asked("plan").length, 1 + 2, "the first plan and maxReplanRounds replans");
-    assert.deepEqual(r.issues.map((i) => i.reason), ["plan.no_acceptance"]);
+    assert.deepEqual(r.issues.map((i) => i.reason), ["plan.missing_path"]);
     assert.ok(fs.existsSync(r.planPath!));
     assert.equal(p.llm.chats.length, 3, "nothing is built from a rejected plan");
   });
@@ -177,6 +178,14 @@ test("the overview ranks files named in the request and reads every manifest", (
   for (const wanted of ["react ^19.0.0 (peer)", "minitest ~> 5.0", "File src/api/index.ts:"]) assert.ok(text.includes(wanted), text);
   assert.ok(parts[0]?.includes("Files in the repository:"));
 }));
+
+test("a plan that names no check is told so where tests run, and gets the project's checks in the end", () => withPipeline(
+  { gates: { unit: { argv: ["node", "-e", "0"], scope: "tests", costRank: 4 } }, script: { ...built, plan: planReply([{ ...T1, acceptance: [{ kind: "assert", text: "looks fine" }] }]) } }, async (p) => {
+    const r = await p.start();
+    assert.deepEqual([...status(r), p.asked("plan").length], [0, "done", 1 + 2]);
+    const reasons = readEvents(p.store(r).eventsPath).filter((e) => e.stage === "plan.check" && e.kind === "rejected").map((e) => e.reason);
+    assert.deepEqual(reasons, ["plan.no_acceptance", "plan.no_acceptance"]);
+  }));
 
 test("questions that block pause the run until they are answered", () => withPipeline(
   { script: { ...built, plan: [planReply([T1], [{ text: "Which currency?", blocking: true }, { text: "Round up?", blocking: false }]), planReply([T1])] } }, async (p) => {

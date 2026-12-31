@@ -17,7 +17,7 @@ import { roomFor } from "../task/gather.ts";
 import { Summarizer } from "../task/summarizer.ts";
 import { clip } from "../text.ts";
 import { fence } from "../untrusted.ts";
-import { type Issue, checkPlan, isAnswered, isAsking, testGates } from "./checks.ts";
+import { type Issue, checkPlan, isAnswered, isAsking, testGates, withRunnableChecks } from "./checks.ts";
 import { overview } from "./overview.ts";
 import { ACCEPTANCE_KINDS, COMMIT_TYPES, type Plan, type Task, changes, existsIn, linkDependencies, parsePlan, planJson } from "./plan.ts";
 
@@ -101,6 +101,8 @@ export class Planner {
         user = `${base}\n\n${renderPrompt("planner_output_retry", { reason: clip(error.message, 300) })}`;
         continue;
       }
+      // Where the task's tests can run, the planner is first told to plan them.
+      if (last || withTests.every((g) => unavailable.has(g))) plan = withRunnableChecks(plan, stack, unavailable, (detail) => this.#accepted("checks filled in", detail));
       const answeredQuestions = (r.answers ?? []).map(([q]) => q);
       const answeredRounds = r.answeredRounds ?? answeredQuestions.length;
       // Good work is not held up by a question that has its answer already.

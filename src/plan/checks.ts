@@ -11,7 +11,7 @@ import { isUntouched } from "../starter.ts";
 import { clip } from "../text.ts";
 import { requiredSections } from "../task/gather.ts";
 import { fence } from "../untrusted.ts";
-import { type Plan, type Task, changes, ordered, taskText } from "./plan.ts";
+import { type Acceptance, type Plan, type Task, changes, ordered, taskText } from "./plan.ts";
 
 /** One failed plan check: a reason code (DESIGN.md 10.3) and a message fed back to the planner. */
 export interface Issue { task: string | null; reason: string; message: string }
@@ -115,6 +115,32 @@ function besideStarter(plan: Plan, root: string): Issue[] {
 /** @returns the per-task gates that run a task's tests */
 export function testGates(stack: Stack): string[] {
   return [...stack.gates.values()].filter((g) => g.scope === "tests" && g.phase === "task").map((g) => g.name);
+}
+
+/**
+ * Tasks proven by a check that is not there, or by none, get the checks that do run. These run on every task anyway, so
+ * a wrong name says nothing about the work: 7 of 8 small builds were refused for it before a line was written.
+ * @param fixed is told what changed
+ */
+export function withRunnableChecks(plan: Plan, stack: Stack, unavailable: ReadonlyMap<string, string>, fixed: (detail: string) => void): Plan {
+  const runs = [...stack.gates.values()].filter((g) => !unavailable.has(g.name)).sort((a, b) => a.costRank - b.costRank).map((g) => g.name);
+  const always = runs.filter((g) => stack.alwaysGates.includes(g));
+  const defaults = always.length > 0 ? always : runs.slice(0, 1);
+  if (defaults.length === 0) return plan;
+  const testsRun = testGates(stack).some((g) => runs.includes(g));
+  const isUsable = (a: Acceptance): boolean => a.kind === "assert" || (a.kind === "gate" ? runs.includes(a.gate) : testsRun);
+  return { ...plan, tasks: plan.tasks.map((t): Task => {
+    if (t.acceptance.every(isUsable) && t.acceptance.some((a) => a.kind !== "assert")) return t;
+    // What a test that cannot run was to prove stays, for the review.
+    const kept = t.acceptance.flatMap((a): Acceptance[] => (isUsable(a) ? [a] : a.kind === "test" ? [{ kind: "assert", text: a.describe }] : []));
+    const proven = kept.some((a) => a.kind !== "assert");
+    // The file of such a test is not written either, unless it is all the task does.
+    const dropped = new Set(t.acceptance.flatMap((a) => (a.kind === "test" && !isUsable(a) ? [a.path] : [])));
+    const isRest = changes(t).some((p) => !dropped.has(p));
+    fixed(`${t.id}: ${proven ? "names only checks that run here" : `proven by ${defaults.join(", ")}`}`);
+    return { ...t, files: { ...t.files, create: t.files.create.filter((p) => !isRest || !dropped.has(p)) },
+      acceptance: [...(proven ? [] : defaults.map((gate): Acceptance => ({ kind: "gate", gate }))), ...kept] };
+  }) };
 }
 
 /** @returns the gates the baseline skipped (no task can be proven with them), with why */
