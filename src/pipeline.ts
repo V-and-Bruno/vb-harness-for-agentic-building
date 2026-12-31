@@ -155,7 +155,8 @@ export class Pipeline {
       if (answers.length !== questions.length) throw new ConfigError(`run ${runId} has ${questions.length} blocking questions; got ${answers.length} answers`);
       const session = this.#pickUp(store, run, o);
       const pairs = [...answersOf(run), ...questions.map((q, i): [string, string] => [q, answers[i] ?? ""])];
-      store.updateRun({ answers: pairs, questions: [], questionOptions: [], status: "planning" });
+      const questionRounds = (typeof run["questionRounds"] === "number" ? run["questionRounds"] : answersOf(run).length) + 1;
+      store.updateRun({ answers: pairs, questionRounds, questions: [], questionOptions: [], status: "planning" });
       return this.#planAndRun(session, requestOf(store), pairs);
     });
   }
@@ -272,8 +273,9 @@ export class Pipeline {
     const map = new RepoMap(setup.worktree.root, { cacheDir: this.#cacheDir, protectedPaths: setup.stack.protectedPaths });
     try {
       const findings = config.mode === "agent" && config.agent.investigate ? await investigate({ ...setup, client, config, request }) : null;
+      const answeredRounds = typeof store.readRun()["questionRounds"] === "number" ? (store.readRun()["questionRounds"] as number) : answers.length;
       const { plan, issues } = await new Planner({ client, config, events: setup.events })
-        .plan({ request, root: setup.worktree.root, stack: setup.stack, map, answers, findings, unavailable: unavailableGates(setup.baseline) });
+        .plan({ request, root: setup.worktree.root, stack: setup.stack, map, answers, answeredRounds, findings, unavailable: unavailableGates(setup.baseline) });
       return await this.#planned(session, plan, issues, map);
     } catch (error) {
       if (!(error instanceof ModelOutputError)) throw error;

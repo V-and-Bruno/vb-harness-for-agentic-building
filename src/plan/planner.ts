@@ -17,7 +17,7 @@ import { roomFor } from "../task/gather.ts";
 import { Summarizer } from "../task/summarizer.ts";
 import { clip } from "../text.ts";
 import { fence } from "../untrusted.ts";
-import { type Issue, checkPlan, testGates } from "./checks.ts";
+import { type Issue, checkPlan, isAnswered, isAsking, testGates } from "./checks.ts";
 import { overview } from "./overview.ts";
 import { ACCEPTANCE_KINDS, COMMIT_TYPES, type Plan, type Task, changes, existsIn, linkDependencies, parsePlan, planJson } from "./plan.ts";
 
@@ -51,6 +51,8 @@ export interface PlanRequest {
   map?: RepoMap | null;
   /** [question, answer] pairs from harness answer */
   answers?: readonly (readonly [string, string])[];
+  /** how many rounds of blocking questions the user has already answered */
+  answeredRounds?: number;
   /** gates the baseline could not run here, with why; never offered */
   unavailable?: ReadonlyMap<string, string>;
   /** what an investigating agent found in the repository (agent mode), model output */
@@ -99,8 +101,14 @@ export class Planner {
         user = `${base}\n\n${renderPrompt("planner_output_retry", { reason: clip(error.message, 300) })}`;
         continue;
       }
+      const answeredQuestions = (r.answers ?? []).map(([q]) => q);
+      const answeredRounds = r.answeredRounds ?? answeredQuestions.length;
+      // Good work is not held up by a question that has its answer already.
+      if (plan.tasks.length > 0) plan = { ...plan, questions: plan.questions.map((q) => (q.blocking && isAnswered(q.text, answeredQuestions) ? { ...q, blocking: false } : q)) };
       const issues = checkPlan(plan, { root, maxFiles: maxFilesPerTask, protectedPaths: stack.protectedPaths, gates: [...stack.gates.keys()],
-        budget, unavailable, testGates: withTests, request: r.request });
+        budget, unavailable, testGates: withTests, request: r.request, answeredQuestions, answeredRounds });
+      // Told to decide and it still asks: the user is asked after all. A refused plan would lose everything answered so far.
+      if (last && issues.length > 0 && issues.every(isAsking)) issues.length = 0;
       this.#report(issues);
       if (issues.length === 0 || last) {
         this.#events.emit("plan", "stage_finished", { detail: issues.length === 0 ? `${plan.tasks.length} tasks` : `gave up after ${rounds} replans` });
