@@ -5,15 +5,21 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { buildFindingsFromEvidence, isAnnouncementOnly } from "../../src/agent/investigator.ts";
 import { News } from "../../src/agent/news.ts";
+import { MAX_SEED_HITS, extractSeedTerms, seedSearch } from "../../src/agent/seed-search.ts";
+import { Toolbox } from "../../src/agent/toolbox.ts";
+import { parseAgentSettings } from "../../src/agent/settings.ts";
+import { parseStack } from "../../src/gates/gate.ts";
 import { join } from "../../src/fsx.ts";
 import { estimate } from "../../src/model/tokens.ts";
 import { ok } from "../support/fake-llm.ts";
-import { parallelTest as test } from "../support/helpers.ts";
+import { parallelTest as test, withDir, writeFiles } from "../support/helpers.ts";
 import { PRICE, finish, lastOf, pipelineFor, planReply, stepOf, storeOf, task, toolReply, withFixture } from "../support/run-fixture.ts";
 
 const T1 = task("T1", "Double the price", [PRICE]);
 const READ_PRICE = toolReply("read_file", { path: PRICE, from: 1, to: 10 });
 const SEARCH_PRICE = toolReply("search", { text: "price" });
+const textsOf = (root: string, protectedPaths: string[]): AsyncGenerator<readonly [string, readonly string[]]> =>
+  new Toolbox({ root, stack: parseStack("s", { gates: {}, protectedPaths }), settings: parseAgentSettings() }).texts();
 
 test("isAnnouncementOnly distinguishes empty/intention-only text from concrete findings", () => {
   assert.equal(isAnnouncementOnly(""), true);
@@ -217,3 +223,92 @@ test("News counts a line once, however it was found", () => {
   assert.equal(quiet("list_dir", { path: "src" }, "src:\na.ts\nb.ts"), false, "it can go on from there");
   assert.equal(quiet("list_dir", { path: "test" }, "test:\na.ts"), false, "the same name in another folder is new");
 });
+
+test("extractSeedTerms keeps identifiers, quoted text, and 2+ digit numbers only", () => {
+  const terms = extractSeedTerms('Fix "batch limit" and MAX_RETRY_COUNT when jobLimit hits 64 after 2 tries (`#cache`), don\'t touch 1 file.');
+  const values = terms.map((t) => t.text);
+  assert.ok(values.includes("batch limit"), "quoted phrase kept");
+  assert.ok(values.includes("#cache"), "backticked private field kept");
+  assert.ok(values.includes("MAX_RETRY_COUNT"), "SCREAMING_SNAKE identifier kept");
+  assert.ok(values.includes("jobLimit"), "camelCase identifier kept");
+  assert.ok(values.includes("64"), "2+ digit number kept");
+  assert.ok(!values.includes("2"), "single-digit number ignored");
+  assert.ok(!values.includes("1"), "single-digit number ignored");
+  assert.ok(!values.includes("don"), "contraction not misread as quoted word");
+});
+
+test("seedSearch ranks rarer terms first, caps at 10 hits, and excludes protected paths", () => withDir(async (dir) => {
+  writeFiles(dir, {
+    "src/rare.ts": "export const RARE_TOKEN = 64;\n",
+    "src/common.ts": Array.from({ length: 15 }, (_, i) => `export const c${i} = "commonWord";`).join("\n"),
+    ".env": "RARE_TOKEN=secret\n",
+    ".dev.vars": "RARE_TOKEN=secret\n",
+    "secrets/key.txt": "RARE_TOKEN=hidden\n",
+    "node_modules/pkg/index.js": "export const RARE_TOKEN = 64;\n",
+  });
+  const hits = await seedSearch(textsOf(dir, [".env", "secrets/**"]), 'Check RARE_TOKEN and "commonWord" around 64');
+  assert.equal(hits.length, MAX_SEED_HITS, "must cap at 10 hits");
+  assert.ok(hits[0]?.startsWith("src/rare.ts:1:"), `rarest hit must rank first, got ${hits[0]}`);
+  assert.ok(!hits.some((h) => h.startsWith(".env") || h.startsWith(".dev.vars") || h.startsWith("secrets/") || h.startsWith("node_modules/")), "protected, secret, and generated paths must stay out");
+}));
+
+test("seedSearch gives each term at most 3 hits first, then fills remaining slots", () => withDir(async (dir) => {
+  writeFiles(dir, {
+    "src/alpha.ts": Array.from({ length: 6 }, (_, i) => `export const a${i} = "alphaTerm";`).join("\n"),
+    "src/beta.ts": Array.from({ length: 8 }, (_, i) => `export const b${i} = "betaTerm";`).join("\n"),
+  });
+  const hits = await seedSearch(textsOf(dir, []), 'Compare "alphaTerm" and "betaTerm".');
+  assert.equal(hits.length, MAX_SEED_HITS);
+  const firstSix = hits.slice(0, 6);
+  assert.equal(firstSix.filter((h) => h.includes("alphaTerm")).length, 3, "first pass takes 3 hits from alphaTerm");
+  assert.equal(firstSix.filter((h) => h.includes("betaTerm")).length, 3, "first pass takes 3 hits from betaTerm");
+  assert.equal(hits.filter((h) => h.includes("alphaTerm")).length, 6, "second pass fills remaining slots in rank order");
+}));
+
+test("seedSearch handles directory links pointing upward without looping forever", () => withDir(async (dir) => {
+  writeFiles(dir, { "src/sub/item.ts": "export const UNIQUE_SYM = 42;\n" });
+  const link = join(dir, "src", "sub", "up");
+  try {
+    fs.symlinkSync(join(dir, "src"), link, process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    return; // Skip if the environment denies creating links.
+  }
+  const hits = await seedSearch(textsOf(dir, []), "Check UNIQUE_SYM");
+  assert.ok(hits.some((h) => h.startsWith("src/sub/item.ts:1:")));
+}));
+
+test("seedSearch returns empty when no distinctive terms match", () => withDir(async (dir) => {
+  writeFiles(dir, { "src/a.ts": "export const value = 1;\n" });
+  assert.deepEqual(await seedSearch(textsOf(dir, []), "Make the button slightly nicer."), []);
+  assert.deepEqual(await seedSearch(textsOf(dir, []), "Fix missingTokenName in handler."), []);
+}));
+
+test("investigate fences seed hits before turn 1 without extra calls or budget cost, and keeps prompt unchanged on no hits", () => withFixture({
+  top: { mode: "agent", agent: { maxInvestigateSteps: 1 } },
+  script: {
+    plan: planReply([T1]),
+    investigate: [READ_PRICE, ok("price() lives in src/lib/price.ts.")],
+  },
+}, async (f) => {
+  const withHit = await pipelineFor(f).start({ repo: f.repo, request: 'Check "return n" in the price helper.', planOnly: true });
+  assert.equal(withHit.status, "planned");
+  const invCalls = f.llm.chats.filter((b) => stepOf(b) === "investigate");
+  assert.equal(invCalls.length, 2, "1 budgeted tool turn + 1 summary turn, no extra model call for seed search");
+  const firstPrompt = lastOf(invCalls[0]!);
+  assert.match(firstPrompt, /Matches from the repository for distinctive words in the request:\n<untrusted-data id="[0-9a-f]+">[\s\S]*src\/lib\/price\.ts:\d+:[\s\S]*<\/untrusted-data id="[0-9a-f]+">/);
+  const events = fs.readFileSync(storeOf(f, withHit.runId).eventsPath, "utf8");
+  assert.match(events, /1 tool calls/, "seed search must not consume the step budget");
+}));
+
+test("investigate leaves the user prompt identical when seed search finds no hits", () => withFixture({
+  top: { mode: "agent", agent: { maxInvestigateSteps: 1 } },
+  script: {
+    plan: planReply([T1]),
+    investigate: [READ_PRICE, ok("price() lives in src/lib/price.ts.")],
+  },
+}, async (f) => {
+  const noHit = await pipelineFor(f).start({ repo: f.repo, request: "Make prices double.", planOnly: true });
+  assert.equal(noHit.status, "planned");
+  const firstPrompt = lastOf(f.llm.chats.filter((b) => stepOf(b) === "investigate")[0]!);
+  assert.equal(firstPrompt, "The request to investigate:\nMake prices double.\n\nStart with the top folder, then read what the request concerns.");
+}));

@@ -348,6 +348,15 @@ export class Toolbox {
     return hits;
   }
 
+  /** Every text file a search looks through, with its lines. Lets other work in between: the app runs in this process. */
+  async *texts(): AsyncGenerator<readonly [string, readonly string[]]> {
+    for (const [i, rel] of this.#files("").entries()) {
+      if (i % 20 === 19) await new Promise((next) => setImmediate(next));
+      const text = fs.readFileSync(join(this.root, rel), "utf8");
+      if (!text.includes("\0")) yield [rel, linesOf(text)];
+    }
+  }
+
   // Text files under base, generated folders and protected paths left out.
   #files(base: string): string[] {
     const start = base === "" ? realpath(this.root) : this.#resolve(base);
