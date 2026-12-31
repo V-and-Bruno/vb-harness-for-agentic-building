@@ -203,7 +203,6 @@ export class Toolbox {
     ];
   }
 
-  /** Run one tool call. Unknown tools and bad arguments get an error text, never an exception. @returns the result, fenced except for the user's own answers */
   /**
    * Work that ended without the word finish: its last write worked, and since then the agent has only looked and seen
    * checks pass, more than once.
@@ -213,6 +212,7 @@ export class Toolbox {
     return last >= 0 && this.calls[last]?.ok === true && this.calls.slice(last + 1).filter((c) => isPassedCheck(c.tool, c.ok, c.outcome)).length > 1;
   }
 
+  /** Run one tool call. Unknown tools and bad arguments get an error text, never an exception. @returns the result, fenced except for the user's own answers */
   async call(name: string, rawArgs: unknown): Promise<string> {
     const args = isObject(rawArgs) ? rawArgs : {};
     let result: string;
