@@ -201,12 +201,13 @@ function draw(card) {
   const [first, last] = [card.events[0], card.events.at(-1)].map((e) => Date.parse(e?.at ?? ""));
   const took = time((over ? last : Date.now()) - first || 0);
   const empty = status === "done" && all.length === 0;
-  const title = waiting ? "I need an answer first" : skipped ? (after.some((m) => m.role === "build") ? "Continued below" : "Question skipped") : empty ? "Nothing was built" : status === "done" ? (wrongIn(run).length > 0 ? "Finished, but not right yet" : done === all.length ? "Finished" : `Finished, but ${count(all.length - done, "piece")} left out`) : status === "stopped" ? "Stopped" :
+  const wrongCount = wrongIn(run).length;
+  const title = waiting ? "I need an answer first" : skipped ? (after.some((m) => m.role === "build") ? "Continued below" : "Question skipped") : empty ? "Nothing was built" : status === "done" ? (wrongCount > 0 ? "Finished, but not right yet" : done < all.length ? `Finished, but ${count(all.length - done, "piece")} left out` : "Finished") : status === "stopped" ? "Stopped" :
     status === "plan_rejected" ? "No usable plan came out" : over ? "This did not work" : run.stopping ? (all.length > 0 ? "Stopping after this piece…" : "Stopping after this step…") : stageWords(facts.stage);
-  card.node.dataset.state = waiting ? "waiting" : skipped || empty || (status === "done" && wrongIn(run).length > 0) ? "stopped" : status === "done" ? "done" : status === "stopped" ? "stopped" : over ? "failed" : "running";
+  card.node.dataset.state = waiting ? "waiting" : skipped || empty || (status === "done" && wrongCount > 0) ? "stopped" : status === "done" ? "done" : status === "stopped" ? "stopped" : over ? "failed" : "running";
 
   redraw(parts.head, [title, skipped ? "" : took, done, all.length, running, run.stopping, empty], () => [
-    running ? el("span", { class: "spin" }) : icon(waiting ? "question" : skipped || empty || (status === "done" && wrongIn(run).length > 0) ? "circle" : status === "done" ? "done" : status === "stopped" ? "circle" : "failed"), el("h3", {}, running ? alive(title) : title), el("span", { class: "grow" }),
+    running ? el("span", { class: "spin" }) : icon(waiting ? "question" : skipped || empty || (status === "done" && wrongCount > 0) ? "circle" : status === "done" ? "done" : status === "stopped" ? "circle" : "failed"), el("h3", {}, running ? alive(title) : title), el("span", { class: "grow" }),
     el("span", { class: "faint", text: [all.length > 0 && running ? `${done} of ${all.length}` : "", first && !skipped ? took : ""].filter(Boolean).join(" · ") }), running && !run.stopping && stopButton(card)]);
 
   const lastEvent = card.events.at(-1);
@@ -253,9 +254,9 @@ function draw(card) {
   if (over) void loadResult(card);
   const changed = over ? card.result?.files ?? [] : [];
   redraw(parts.results, changed.map((f) => [f.path, f.added, f.removed]), () => results(card, changed));
-  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.defects, run.noRepair, card === latest(), run.online?.address, run.stopping, card.lost, running, all.length, card.events.length > 0], () => next(card, { running, done, all }));
-  redraw(parts.more.lastChild, [card.seq, over, run.error], () => details(card, facts));
-  const passed = status === "done" && all.length > 0 && done === all.length && wrongIn(run).length === 0;
+  redraw(parts.next, [status, run.error, run.setupFixes, run.canPreview, run.isScoot, run.kept, run.defects, run.unchecked, run.noRepair, card === latest(), run.online?.address, run.stopping, card.lost, running, all.length, card.events.length > 0], () => next(card, { running, done, all }));
+  redraw(parts.more.lastChild, [card.seq, over, run.error, run.unchecked], () => details(card, facts));
+  const passed = status === "done" && all.length > 0 && done === all.length && wrongCount === 0 && uncheckedIn(run) === null;
   card.whole = passed;
   card.node.classList.toggle("landing", passed && card.fresh === true);
   redraw(parts.page, [passed && run.page === true && !REMOTE], () => passed && run.page && !REMOTE && el("button", { type: "button", class: "reveal", title: "Preview the page", onclick: () => preview({ run: card.runId }) }, still(card.runId)));
@@ -340,6 +341,8 @@ export const inPlainWords = (error) => PLAIN.find(([about]) => about.test(error)
 const MOST_WRONG = 3;
 /** What a test proved to be wrong with a finished build. */
 const wrongIn = (run) => run.defects ?? [];
+/** Open request points the review doubted and could not check. */
+const uncheckedIn = (run) => (run.unchecked?.count > 0 ? run.unchecked : null);
 
 const stopButton = (card) => button("Stop", async () => {
   await post(`/api/runs/${card.runId}/stop`);
@@ -384,10 +387,10 @@ function next(card, { running, done, all }) {
     follow(card);
     draw(card);
   }, { icon: "play", primary: run.status === "stopped" });
-  const see = done > 0 && button(REMOTE ? "Read the summary" : "Review changes", () => go("panel", card, REMOTE ? "summary" : "changes"), { primary: run.status === "done" && !(run.canPreview && !REMOTE) });
+  const see = done > 0 && button(REMOTE ? "Read the summary" : "Review changes", () => go("panel", card, REMOTE ? "summary" : "changes"));
   const show = run.canPreview && !REMOTE && done > 0 && button("Preview", () => preview({ run: card.runId }), { icon: "play", primary: run.status === "done" });
   const isKept = run.kept === true;
-  const keepIt = run.status === "done" && !REMOTE && !card.demo && !isKept && done > 0 && run.branch && button("Keep it", () => go("keep", card, run.branch, () => draw(card)), { icon: "check" });
+  const keepIt = run.status === "done" && !REMOTE && !card.demo && !isKept && done > 0 && run.branch && button("Keep it", () => go("keep", card, run.branch, () => draw(card)), { icon: "check", primary: !show });
   const book = !REMOTE && !card.demo && isKept && run.status === "done" && button("Write its documentation", () => go("docs", { project: card.project, blank: true, chat: app.chat?.id ?? null }), { icon: "book" });
   const putOnline = run.isScoot && !REMOTE && !card.demo && done > 0 && run.status === "done" && button(
     run.kept ? (run.online ? "Update the live site" : "Put it online") : "Keep and put online",
@@ -412,7 +415,7 @@ function next(card, { running, done, all }) {
       el("ul", { class: "wrong" }, wrong.slice(0, MOST_WRONG).map((d) => el("li", { text: d.problem, title: d.file })), wrong.length > MOST_WRONG && el("li", { text: `and ${wrong.length - MOST_WRONG} more` })),
       run.noRepair && problem(run.noRepair), row(fix, show && button("Preview", () => preview({ run: card.runId }), { icon: "play" }), keepIt, see, report)];
   }
-  if (run.status === "done") return [el("p", { text: isKept ? "It is in your project now." : show ? "Try it. Keep it if you like it, or say below what to change." : "Your project is unchanged. Look at the result, then decide whether to keep it." }), row(show, keepIt, see, putOnline, book, report)];
+  if (run.status === "done") return [el("p", { text: isKept ? "It is in your project now." : show ? "Try it. Keep it if you like it, or say below what to change." : "The result is ready. Your project changes only when you keep it." }), uncheckedIn(run) && el("p", { class: "note", text: "A part of it could not be tested automatically." }), row(show, keepIt, see, putOnline, book, report)];
   if (run.status === "stopped") return [el("p", { text: "What was finished is saved. You can continue any time." }), row(resume(), see, show)];
   if (run.status === "plan_rejected") return [el("p", { text: all.length === 0 ? "The model did not find out what to change, so nothing changed. Try again, or name the page or file you mean." : "The model's plan did not pass the checks. A smaller or clearer request often helps." }), row(button("Try again", () => again(card), { primary: true }), planWith(), report)];
 
@@ -443,6 +446,8 @@ function details(card, facts) {
   const reasons = Map.groupBy(facts.caught, (e) => e.reasonText ?? e.reason ?? "refused");
   return [
     card.run.error && el("p", { text: card.run.error }),
+    uncheckedIn(card.run) && el("details", {}, el("summary", {}, icon("right"), `Not tested automatically (${card.run.unchecked.count})`),
+      el("p", { class: "faint", text: `The review was not sure of these, and could not test them: ${card.run.unchecked.why}.` }), el("ul", { class: "wrong" }, card.run.unchecked.items.map((u) => el("li", { text: u.problem, title: u.file })))),
     el("p", { class: "faint", text: [`${facts.kept} answers of the model were used, ${facts.caught.length} were caught by the checks`, facts.tokens > 0 ? `${facts.tokens.toLocaleString()} tokens` : "", reuseNote(facts.use), card.run.branch].filter(Boolean).join(" · ") }),
     ...[...reasons].sort((a, b) => b[1].length - a[1].length).map(([text, items]) => el("details", {}, el("summary", {}, icon("right"), `${text} (${items.length})`),
       items.slice(-20).map((e) => el("pre", { text: [e.task, e.subject, e.detail].filter(Boolean).join(" · ") })))),

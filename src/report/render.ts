@@ -5,6 +5,7 @@ import { writeAtomic } from "../fsx.ts";
 import { isObject } from "../parse.ts";
 import { count } from "../text.ts";
 import type { GateResult } from "../gates/runner.ts";
+import { shownUnchecked } from "../review/defects.ts";
 import type { ClaimRecord } from "../review/reviewer.ts";
 import { reasonText } from "../state/reasons.ts";
 import type { RunStore } from "../state/run-store.ts";
@@ -57,7 +58,12 @@ export function plainSummary(data: RunFiles): PlainSummary {
   const open = all.filter((t) => !isDone(t.id)).map((t) => `${t.title} (${plainState(data.states.get(t.id))})`);
   const noPlan = status === "dry_run" ? "Nothing was started: this was a dry run." : status === "failed" ? "The build ended before a plan was made." : status === "done" ? "Nothing was built: the plan had no pieces." : "No plan has been made yet.";
   const wrong = shown(run["defects"]).map((d) => `Still wrong, and a test shows it: ${d}`);
-  const left = all.length === 0 ? [noPlan] : open.length + wrong.length === 0 ? ["Nothing: every piece of the plan is finished."] : [...open, ...wrong];
+  const unchecked = shownUnchecked(data.final);
+  const notChecked = unchecked.count === 0 ? [] : [
+    `The review is not sure that ${count(unchecked.count, "point")} of the request ${unchecked.count === 1 ? "is" : "are"} done, and could not test it (${unchecked.why})..`,
+    ...unchecked.items.map((u) => `Not checked (${u.file}:${u.line}): ${u.problem}`),
+  ];
+  const left = all.length === 0 ? [noPlan] : open.length + wrong.length + notChecked.length === 0 ? ["Nothing: every piece of the plan is finished."] : [...open, ...wrong, ...notChecked];
   const next: string[] = [];
   if (stringsOf(run["questions"]).length > 0) next.push(`Answer the questions in the app (or with ${code(`harness answer ${data.runId}`)}): the build waits for you.`);
   if (status === "stopped") next.push(`Resume the build in the app (or with ${code(`harness resume ${data.runId}`)}): it continues where it stopped.`);
@@ -65,7 +71,7 @@ export function plainSummary(data: RunFiles): PlainSummary {
   if (["running", "planning", "starting"].includes(status)) next.push("Wait for the build to finish.");
   else if (open.length > 0 && status !== "stopped") next.push("Some pieces were not finished. Build again, or describe the missing piece in a new request.");
   if (typeof run["branch"] === "string" && made.length > 0) {
-    next.push(`Look over the changes in the app. To put them into your project, run ${code(`git merge ${run["branch"]}`)} in its folder.`);
+    next.push(`Look at the result in the app and keep it there, or run ${code(`git merge ${run["branch"]}`)} in the project's folder.`);
   }
   const edits = Array.isArray(run["edits"]) ? run["edits"].length : 0;
   if (edits > 0 && !isObject(run["editChecks"])) next.push(`You saved ${count(edits, "edit")} after the project's checks ran: run the checks again in the app.`);

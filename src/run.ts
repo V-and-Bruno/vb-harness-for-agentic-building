@@ -12,7 +12,7 @@ import { type Plan, type Task, ordered, planJson, writable } from "./plan/plan.t
 import { RepoMap } from "./repo/map.ts";
 import { normalizePath, normalizedOrNull, resolveInWorktree } from "./repo/paths.ts";
 import { writeReport } from "./report/render.ts";
-import { addDefects, repairedBy, shownDefects } from "./review/defects.ts";
+import { addDefects, repairedBy, shownDefects, uncheckedOf, type UncheckedSummary } from "./review/defects.ts";
 import { Reviewer, TYPE_PARSERS } from "./review/reviewer.ts";
 import type { TaskContext } from "./task/attempt.ts";
 import { type Outcome, REVIEW_CONTEXT, TaskLoop } from "./task/loop.ts";
@@ -28,6 +28,8 @@ export interface RunOutcome {
   exitCode: 0 | 1 | 2;
   /** mistakes that a test proved and that are still there: everything was built, and this is wrong with it */
   defects: ReturnType<typeof shownDefects>;
+  /** request points the review doubted and could not check (never defects: I8) */
+  unchecked: UncheckedSummary;
 }
 
 export interface RunOptions {
@@ -209,12 +211,13 @@ export class Run {
       integration.every((c) => isOkComparison(c) || stack.gates.get(c.gate)?.blocking === false || this.#neverRan(c));
     const exitCode = stopped ? 2 : green ? 0 : 1;
     const defects = shownDefects(store);
-    store.updateRun({ status: STATUS[exitCode], exitCode, head: await worktree.head(), defects });
+    const unchecked = uncheckedOf(store);
+    store.updateRun({ status: STATUS[exitCode], exitCode, head: await worktree.head(), defects, unchecked });
     writeJson(join(store.dir, "integration.json"), integration.map((c) => ({ gate: c.gate, verdict: c.verdict, status: c.current.status, reason: c.current.reason })));
     events.emit("report", "stage_started");
     writeReport(store);
     events.emit("report", "stage_finished", { detail: "report.md" });
-    return { tasks, integration, exitCode, defects };
+    return { tasks, integration, exitCode, defects, unchecked };
   }
 
   // A gate whose tool is missing now and was missing at intake says nothing about this run's changes.

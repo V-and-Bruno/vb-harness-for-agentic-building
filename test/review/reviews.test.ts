@@ -13,6 +13,7 @@ import type { RunResult } from "../../src/pipeline.ts";
 import { factsOf } from "../../src/progress.ts";
 import { renderReport } from "../../src/report/render.ts";
 import { loadRun } from "../../src/report/sources.ts";
+import { buildRequestFileContext } from "../../src/review/coverage.ts";
 import { type ReviewRecord, Reviewer } from "../../src/review/reviewer.ts";
 import { type RunEvent, readEvents } from "../../src/state/events.ts";
 import { reasonText } from "../../src/state/reasons.ts";
@@ -121,6 +122,42 @@ test("something the request asks for and the change leaves out is fixed, once a 
     assert.deepEqual([reviewOf(r).findings, claims(reviewOf(r).questions)], [[], [["G1", "confirm.test_passes"]]], "no failing test, no finding (I8)");
   }, { script: { confirm: confirmTest(GAP, "expect_includes src/lib/price.ts return\n") } });
 });
+
+test("open request.gap claims record unchecked on run.json while keeping defects, status, and exitCode unchanged", () => withFixture({
+  ...REVIEW_SETUP,
+  script: {
+    plan: planReply([T1]),
+    "T1 implement": DOUBLE,
+    request: json({ items: [item("missing")] }),
+    confirm: json({ edits: [], tests: [], notes: "cannot write test" }),
+  },
+}, async (f) => {
+  const pipeline = pipelineFor(f);
+  const run = await pipeline.start({ repo: f.repo, request: REQUEST });
+  const store = storeOf(f, run.runId);
+  assert.equal(run.status, "done");
+  assert.equal(run.exitCode, 0);
+  assert.deepEqual(run.outcome?.defects, []);
+  assert.equal(run.outcome?.unchecked.count, 1);
+  assert.equal((store.readRun()["unchecked"] as { count?: number } | undefined)?.count, 1);
+  assert.match(renderReport(loadRun(store)), /not sure that 1 point of the request is done, and could not test it/);
+  assert.ok(!f.llm.chats.filter((b) => stepOf(b) === "request").every((b) => !lastOf(b).includes("full file,")), "request check receives full changed file context");
+}));
+
+test("buildRequestFileContext includes small files in full and expands context around edits for large files", () => withFixture({}, async (f) => {
+  const smallPath = "src/lib/small.ts";
+  const bigPath = "src/lib/big.ts";
+  const bigLines = Array.from({ length: 500 }, (_, i) => `export const line${i + 1} = ${i + 1};`);
+  writeFiles(f.repo, { [smallPath]: "export const EXISTING = true;\nexport const val = 1;\n", [bigPath]: `${bigLines.join("\n")}\n` });
+  const smallDiff = { path: smallPath, oldPath: smallPath, added: false, deleted: false, binary: false, truncated: 0, lines: [{ kind: "+" as const, text: "export const val = 1;", oldLine: null, newLine: 2 }] };
+  const bigDiff = { path: bigPath, oldPath: bigPath, added: false, deleted: false, binary: false, truncated: 0, lines: [{ kind: "+" as const, text: "export const line250 = 250;", oldLine: null, newLine: 250 }] };
+  const ctx = { root: f.repo, protectedPaths: [".env"] };
+  const full = buildRequestFileContext(ctx, [smallDiff], 4000);
+  assert.ok(full.includes(`### FILE: ${smallPath} (full file, 2 lines)`) && full.includes("EXISTING"));
+  const sliced = buildRequestFileContext(ctx, [bigDiff], 4000);
+  assert.ok(sliced.includes(`### FILE: ${bigPath} (lines 220-280 of 500)`), `expected expanded radius around line 250, got ${sliced.split("\n", 1)[0]}`);
+  assert.equal(buildRequestFileContext(ctx, [smallDiff], 10), "", "stays empty when room is too small");
+}));
 
 test("the request check makes no claims without gaps, and says when it could not run", async () => {
   await checked([item("met"), item("elsewhere")], (r) => {

@@ -79,6 +79,10 @@ function resultLines(r: RunResult): string[] {
       ...outcome.integration.map((c) => `  integration ${c.gate}: ${c.verdict}`),
       ...outcome.defects.map((d) => `  still wrong, a test shows it: ${d.file}:${d.line} ${d.problem}${d.tried ? " (a repair did not work)" : ""}`),
       ...(outcome.defects.length > 0 && r.status === "done" ? [`  repair with: harness repair ${r.runId}`] : []),
+      ...(outcome.unchecked.count === 0 ? [] : [
+        `  not checked: ${outcome.unchecked.count} ${outcome.unchecked.count === 1 ? "point" : "points"} (${outcome.unchecked.why})`,
+        ...outcome.unchecked.items.map((u) => `    - ${u.file}:${u.line} ${u.problem}`),
+      ]),
     ]),
   ];
 }
@@ -105,6 +109,6 @@ function resultJson(r: RunResult): Json {
   return {
     run: r.runId, status: r.status, exitCode: r.exitCode, questions: r.questions, issues: r.issues, plan: r.planPath, error: r.error,
     ...(r.dryRun === null ? {} : { dryRun: r.dryRun }),
-    ...(outcome === null ? {} : { branch: branchOf(r.runId), tasks: outcome.tasks, integration: outcome.integration.map((c) => ({ gate: c.gate, verdict: c.verdict })) }),
+    ...(outcome === null ? {} : { branch: branchOf(r.runId), tasks: outcome.tasks, integration: outcome.integration.map((c) => ({ gate: c.gate, verdict: c.verdict })), unchecked: outcome.unchecked.count }),
   };
 }

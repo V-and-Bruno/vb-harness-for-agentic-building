@@ -93,10 +93,13 @@ test("the app sees what is wrong with a finished run, and only that can be repai
   const store = saved(tmp, { status: "done", defects: [] });
   assert.throws(() => builds.repair(ID), /nothing to repair/);
   const defects = [{ file: "index.html", line: 3, problem: "The link leads nowhere.", tried: false }];
-  store.updateRun({ defects });
+  const unchecked = { count: 1, why: "the project has no test command", items: [{ file: "index.html", line: 3, problem: "Check default icon.", why: "the project has no test command" }] };
+  store.updateRun({ defects, unchecked });
   const sink = new Recorder();
   await builds.events(ID, 0, sink);
-  assert.deepEqual((sink.sent.find(([name]) => name === "run")?.[1] as Json)["defects"], defects);
+  const runView = sink.sent.find(([name]) => name === "run")?.[1] as Json;
+  assert.deepEqual(runView["defects"], defects);
+  assert.deepEqual(runView["unchecked"], unchecked);
   builds.repair(ID);
   while (builds.isRunning(ID)) await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual([asked, builds.status(ID)], [[ID], "done"], "a repair that could not begin takes nothing away");
