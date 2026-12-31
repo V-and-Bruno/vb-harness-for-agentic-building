@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import * as fs from "node:fs";
 import type { Config } from "./config.ts";
 import type { FigmaTools } from "./figma/tools.ts";
-import { isFile, join, readJson, writeAtomic, writeJson } from "./fsx.ts";
+import { dirname, isFile, join, readJson, writeAtomic, writeJson } from "./fsx.ts";
 import { type Comparison, compareGate, isOkComparison } from "./gates/baseline.ts";
 import type { Setup } from "./intake.ts";
 import type { Client } from "./model/client.ts";
@@ -12,6 +13,7 @@ import { type Plan, type Task, ordered, planJson, writable } from "./plan/plan.t
 import { RepoMap } from "./repo/map.ts";
 import { normalizePath, normalizedOrNull, resolveInWorktree } from "./repo/paths.ts";
 import { writeReport } from "./report/render.ts";
+import { NODE_FALLBACK_GATE, isNodeTestFile, removeTempTest, runnableTestGate } from "./review/confirm.ts";
 import { addDefects, repairedBy, shownDefects, uncheckedOf, type UncheckedSummary } from "./review/defects.ts";
 import { Reviewer, TYPE_PARSERS } from "./review/reviewer.ts";
 import type { TaskContext } from "./task/attempt.ts";
@@ -101,7 +103,7 @@ export class Run {
       queue.unshift(...extra);
     }
     stopped();
-    const integration = halt === null ? await this.#integrate() : [];
+    const integration = halt === null ? await this.#integrate(plan, outcomes) : [];
     stopped();
     if (halt === null) await this.#finalReview(integration, [...outcomes.values()]);
     if (halt === null) plan = this.#giveUpRepairs(plan, outcomes);
@@ -173,8 +175,8 @@ export class Run {
   }
 
   // Integration gates and the full test suite, compared with the baseline (DESIGN.md 5.5).
-  async #integrate(): Promise<Comparison[]> {
-    const { events, stack, baseline, runner } = this.#o.setup;
+  async #integrate(plan: Plan, outcomes: ReadonlyMap<string, TaskOutcome>): Promise<Comparison[]> {
+    const { events, stack, baseline, runner, store, worktree } = this.#o.setup;
     events.emit("integration", "stage_started");
     const out: Comparison[] = [];
     for (const gate of [...stack.gates.values()].filter((g) => g.phase === "integration" || g.scope === "tests").sort((a, b) => a.costRank - b.costRank)) {
@@ -188,6 +190,33 @@ export class Run {
         events.emit("integration", "rejected", { subject: gate.name, reason: `gate.${kind}:${gate.name}`, detail: (reason ?? `${cmp.newDiagnostics.length} new problems`).slice(0, 300), ms });
       }
       out.push(cmp);
+    }
+    // Re-run confirming tests saved by completed tasks when no configured test gate can run, cleaning up afterwards.
+    if (runnableTestGate(stack, baseline) === undefined) {
+      for (const task of plan.tasks) {
+        if (outcomes.get(task.id)?.status !== "done") continue;
+        const file = join(store.taskDir(task.id), "confirm-test.json");
+        const saved = isFile(file) ? readJson(file) : null;
+        if (!isObject(saved)) continue;
+        const path = normalizePath(saved["path"]);
+        if (!isNodeTestFile(path)) continue;
+        const full = resolveInWorktree(worktree.root, path, stack.protectedPaths);
+        const existed = isFile(full);
+        const dirExisted = fs.existsSync(dirname(full));
+        try {
+          if (!existed) writeAtomic(full, String(saved["content"] ?? ""));
+          const cmp = compareGate(await runner.asNode().run(NODE_FALLBACK_GATE, { tests: [path] }), null, true);
+          const { status, reason, ms } = cmp.current;
+          if (isOkComparison(cmp)) events.emit("integration", "accepted", { subject: NODE_FALLBACK_GATE.name, detail: `${task.id}: ${cmp.verdict}`, ms });
+          else {
+            const kind = status === "skipped" || status === "timeout" ? status : "failed";
+            events.emit("integration", "rejected", { subject: NODE_FALLBACK_GATE.name, reason: `gate.${kind}:${NODE_FALLBACK_GATE.name}`, detail: `${task.id}: ${reason ?? `${cmp.newDiagnostics.length} new problems`}`.slice(0, 300), ms });
+          }
+          out.push(cmp);
+        } finally {
+          if (!existed) removeTempTest(worktree.root, path, !dirExisted);
+        }
+      }
     }
     events.emit("integration", "stage_finished");
     return out;

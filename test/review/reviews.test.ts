@@ -13,9 +13,13 @@ import type { RunResult } from "../../src/pipeline.ts";
 import { factsOf } from "../../src/progress.ts";
 import { renderReport } from "../../src/report/render.ts";
 import { loadRun } from "../../src/report/sources.ts";
+import { Confirmer } from "../../src/review/confirm.ts";
 import { buildRequestFileContext } from "../../src/review/coverage.ts";
 import { type ReviewRecord, Reviewer } from "../../src/review/reviewer.ts";
-import { type RunEvent, readEvents } from "../../src/state/events.ts";
+import { gateEnv } from "../../src/gates/env.ts";
+import { parseStack } from "../../src/gates/gate.ts";
+import { Runner } from "../../src/gates/runner.ts";
+import { Events, type RunEvent, readEvents } from "../../src/state/events.ts";
 import { reasonText } from "../../src/state/reasons.ts";
 import { type ChatBody, type FakeLlm, type Reply, textOf } from "../support/fake-llm.ts";
 import { parallelTest as test, writeFiles } from "../support/helpers.ts";
@@ -274,4 +278,268 @@ test("claims left when the verifier's budget is spent are recorded, not dropped"
 test("a stack's review notes reach the reviewer and the verifier", () => replayed({ stack: { reviewNotes: ["Astro escapes {expression} output; only set:html inserts raw HTML."] } }, ({ llm }) => {
   for (const step of ["review", "verify"]) assert.ok(systemOf(llm.chats.find((b) => stepOf(b) === step)!).includes("- Astro escapes {expression} output; only set:html inserts raw HTML."), step);
   assert.ok(reasonText("request.nothing_to_check") !== "");
+}));
+
+test("Confirmer falls back to built-in node --test for JS modules when no test gate exists, and cleans up", () => withFixture({
+  script: {
+    confirm: [
+      confirmTest(
+        "tests/harness-confirm-self-G1.test.mjs",
+        'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { double } from "../src/math.js";\ntest("doubles", () => { assert.equal(double(3), 6); });\n',
+      ),
+      confirmTest(
+        "tests/harness-confirm-self-G2.test.mjs",
+        'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { double } from "../src/math.js";\ntest("identity", () => { assert.equal(double(3), 3); });\n',
+      ),
+    ],
+  },
+}, async (f) => {
+  writeFiles(f.repo, { "src/math.js": "export const double = (n) => n;\n" });
+  const store = storeOf(f, "self-check");
+  const events = new Events(store.eventsPath, "self-check");
+  const stack = parseStack("js-only", { detect: ["src/math.js"], framework: { name: "JavaScript" }, gates: { noop: { argv: ["node", "-e", "0"], scope: "project" } }, alwaysGates: ["noop"] });
+  const runner = new Runner(f.repo, gateEnv(f.env, []));
+  const confirmer = new Confirmer({
+    ctx: { client: runClient(f.config, store), config: f.config, events, task: null, label: "final.review", root: f.repo, protectedPaths: stack.protectedPaths, map: null, framework: { known: false, name: "JavaScript", package: "", declared: null, installed: null, major: null, source: "none", notes: [] }, retriever: null, notes: [] },
+    stack, runner, baseline: new Map(), name: "self",
+  });
+  const baseClaim = { outcome: "accept" as const, reason: "request.gap", reasons: ["does not double"], severity: "high" as const, verdict: null, citations: [], finding: { file: "src/math.js", line: 1, severity: "high" as const, confidence: "medium" as const, problem: "Does not double.", evidence: "export const double = (n) => n;", mechanism: "returns n", preconditions: "", foundBy: ["request-check"] } };
+
+  const confirmed = await confirmer.confirm({ ...baseClaim, id: "G1" });
+  assert.equal(confirmed.status, "confirmed", JSON.stringify(confirmed));
+  assert.equal(confirmed.test.path, "tests/harness-confirm-self-G1.test.mjs");
+  assert.equal(fs.existsSync(join(f.repo, "tests")), false, "temp test file and empty tests/ folder must be removed");
+  assert.ok(lastOf(f.llm.chats.find((b) => stepOf(b) === "confirm")!).includes("node:test"), "fallback prompt includes node:test hint");
+
+  const passing = await confirmer.confirm({ ...baseClaim, id: "G2" });
+  assert.equal(passing.status, "question");
+  assert.equal(passing.reason, "confirm.test_passes");
+  assert.equal(fs.existsSync(join(f.repo, "tests")), false);
+}));
+
+test("Confirmer keeps confirm.no_gate for non-Node stacks without a test gate", () => withFixture({}, async (f) => {
+  writeFiles(f.repo, { "app.py": "def f(): return 1\n" });
+  const store = storeOf(f, "py-only");
+  const events = new Events(store.eventsPath, "py-only");
+  const stack = parseStack("py-only", { detect: ["app.py"], framework: { name: "Python" }, gates: { noop: { argv: ["node", "-e", "0"], scope: "project" } }, alwaysGates: ["noop"] });
+  const runner = new Runner(f.repo, gateEnv(f.env, []));
+  const confirmer = new Confirmer({
+    ctx: { client: runClient(f.config, store), config: f.config, events, task: null, label: "final.review", root: f.repo, protectedPaths: stack.protectedPaths, map: null, framework: { known: false, name: "Python", package: "", declared: null, installed: null, major: null, source: "none", notes: [] }, retriever: null, notes: [] },
+    stack, runner, baseline: new Map(), name: "py",
+  });
+  const res = await confirmer.confirm({ id: "G1", outcome: "accept", reason: "request.gap", reasons: ["wrong"], severity: "high", verdict: null, citations: [], finding: { file: "app.py", line: 1, severity: "high", confidence: "medium", problem: "Returns 1.", evidence: "def f(): return 1", mechanism: "returns 1", preconditions: "", foundBy: ["request-check"] } });
+  assert.equal(res.status, "question");
+  assert.equal(res.reason, "confirm.test_not_writable");
+  assert.match(res.detail, /^confirm\.no_gate:/);
+  assert.equal(f.llm.chats.length, 0, "must not ask the model when no runner fits");
+}));
+
+test("Confirmer caps built-in fallback checks at 3 per review", () => withFixture({
+  script: {
+    confirm: [1, 2, 3].map((i) => confirmTest(
+      `tests/harness-confirm-cap-G${i}.test.mjs`,
+      'import test from "node:test";\nimport assert from "node:assert/strict";\ntest("ok", () => { assert.equal(1, 1); });\n',
+    )),
+  },
+}, async (f) => {
+  writeFiles(f.repo, { "src/a.js": "export const a = 1;\n" });
+  const store = storeOf(f, "cap");
+  const events = new Events(store.eventsPath, "cap");
+  const stack = parseStack("js-cap", { detect: ["src/a.js"], framework: { name: "JavaScript" }, gates: { noop: { argv: ["node", "-e", "0"], scope: "project" } }, alwaysGates: ["noop"] });
+  const runner = new Runner(f.repo, gateEnv(f.env, []));
+  const confirmer = new Confirmer({
+    ctx: { client: runClient(f.config, store), config: f.config, events, task: null, label: "final.review", root: f.repo, protectedPaths: stack.protectedPaths, map: null, framework: { known: false, name: "JavaScript", package: "", declared: null, installed: null, major: null, source: "none", notes: [] }, retriever: null, notes: [] },
+    stack, runner, baseline: new Map(), name: "cap",
+  });
+  const mk = (id: string) => ({ id, outcome: "accept" as const, reason: "request.gap", reasons: ["check"], severity: "high" as const, verdict: null, citations: [], finding: { file: "src/a.js", line: 1, severity: "high" as const, confidence: "medium" as const, problem: "Check.", evidence: "export const a = 1;", mechanism: "m", preconditions: "", foundBy: ["request-check"] } });
+  for (const id of ["G1", "G2", "G3"]) {
+    const r = await confirmer.confirm(mk(id));
+    assert.equal(r.status, "question");
+    assert.equal(r.reason, "confirm.test_passes");
+  }
+  const fourth = await confirmer.confirm(mk("G4"));
+  assert.equal(fourth.status, "question");
+  assert.match(fourth.detail, /^confirm\.fallback_limit:/);
+  assert.equal(f.llm.chats.length, 3, "4th claim must not call the model");
+}));
+
+const MATH_JS = "src/lib/math.js";
+const MATH_TASK = task("T1", "Add double", [MATH_JS]);
+const MATH_TEST_T1 = "tests/harness-confirm-T1-G1.test.mjs";
+const MATH_TEST_FINAL = "tests/harness-confirm-final-G1.test.mjs";
+const MATH_TEST_CODE = 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { double } from "../src/lib/math.js";\ntest("doubles", () => { assert.equal(double(3), 6); });\n';
+const NO_TEST_GATE_SETUP = {
+  files: { [MATH_JS]: "export function double(n) {\n  return n;\n}\n" },
+  stack: { gates: { typecheck: { argv: [process.execPath, "tools/typecheck.mjs"], parser: "astro_check", costRank: 3 } }, alwaysGates: ["typecheck"] },
+};
+const mathBuggy = replace(MATH_JS, "  return n;", "  return n + 0;");
+const mathFixedAfterBug = replace(MATH_JS, "  return n + 0;", "  return n * 2;");
+
+test("follow-up task without a configured test gate fails when unfixed and passes with no stray tests/ when fixed", async () => {
+  await withFixture({
+    ...NO_TEST_GATE_SETUP,
+    script: {
+      plan: planReply([MATH_TASK]),
+      "T1 implement": mathBuggy,
+      "T1R1 implement": mathFixedAfterBug,
+      request: [json({ items: [{ requirement: "Double the input.", status: "missing", file: MATH_JS, why: "Returns n unchanged." }] }), json({ items: [] })],
+      confirm: confirmTest(MATH_TEST_T1, MATH_TEST_CODE),
+    },
+  }, async (f) => {
+    const res = await pipelineFor(f).start({ repo: f.repo, request: "Double the input." });
+    assert.deepEqual([res.status, res.exitCode, res.outcome?.tasks.map((t) => [t.id, t.status])], ["done", 0, [["T1", "done"], ["T1R1", "done"]]]);
+    const tree = String(storeOf(f, res.runId).readRun()["worktree"]);
+    assert.match(fs.readFileSync(join(tree, MATH_JS), "utf8"), /return n \* 2;/);
+    assert.equal(fs.existsSync(join(tree, "tests")), false, "must not leave a stray tests/ folder in a project without tests");
+  });
+
+  await withFixture({
+    ...NO_TEST_GATE_SETUP,
+    script: {
+      plan: planReply([MATH_TASK]),
+      "T1 implement": mathBuggy,
+      "T1R1 implement": replace(MATH_JS, "  return n + 0;", "  return n + 0; // still wrong"),
+      "T1R1 fix": replace(MATH_JS, "  return n + 0; // still wrong", "  return n + 0; // still wrong"),
+      request: [json({ items: [{ requirement: "Double the input.", status: "missing", file: MATH_JS, why: "Returns n unchanged." }] }), json({ items: [] })],
+      confirm: confirmTest(MATH_TEST_T1, MATH_TEST_CODE),
+    },
+  }, async (f) => {
+    const res = await pipelineFor(f).start({ repo: f.repo, request: "Double the input." });
+    assert.deepEqual([res.status, res.exitCode, res.outcome?.tasks.map((t) => [t.id, t.status])], ["failed", 1, [["T1", "done"], ["T1R1", "blocked"]]]);
+    const tree = String(storeOf(f, res.runId).readRun()["worktree"]);
+    assert.equal(fs.existsSync(join(tree, "tests")), false, "failed follow-up must also leave no stray tests/ folder");
+  });
+});
+
+test("pipeline.repair() without a configured test gate reverts failed repairs and cleans up passing ones", async () => {
+  await withFixture({
+    ...NO_TEST_GATE_SETUP,
+    script: {
+      plan: planReply([MATH_TASK]),
+      "T1 implement": mathBuggy,
+      "T1R1 implement": mathFixedAfterBug,
+      request: [json({ items: [] }), json({ items: [{ requirement: "Double the input.", status: "missing", file: MATH_JS, why: "Returns n unchanged." }] }), json({ items: [] })],
+      confirm: confirmTest(MATH_TEST_FINAL, MATH_TEST_CODE),
+    },
+  }, async (f) => {
+    const pipeline = pipelineFor(f);
+    const first = await pipeline.start({ repo: f.repo, request: "Double the input." });
+    assert.equal(first.outcome?.defects.length, 1);
+    const fixed = await pipeline.repair(first.runId);
+    assert.deepEqual([fixed.status, fixed.exitCode, fixed.outcome?.defects], ["done", 0, []]);
+    const tree = String(storeOf(f, first.runId).readRun()["worktree"]);
+    assert.match(fs.readFileSync(join(tree, MATH_JS), "utf8"), /return n \* 2;/);
+    assert.equal(fs.existsSync(join(tree, "tests")), false, "passing repair must not leave a stray tests/ folder");
+  });
+
+  await withFixture({
+    ...NO_TEST_GATE_SETUP,
+    script: {
+      plan: planReply([MATH_TASK]),
+      "T1 implement": mathBuggy,
+      "T1R1 implement": replace(MATH_JS, "  return n + 0;", "  return n + 0; // still wrong"),
+      "T1R1 fix": replace(MATH_JS, "  return n + 0; // still wrong", "  return n + 0; // still wrong"),
+      request: [json({ items: [] }), json({ items: [{ requirement: "Double the input.", status: "missing", file: MATH_JS, why: "Returns n unchanged." }] }), json({ items: [] })],
+      confirm: confirmTest(MATH_TEST_FINAL, MATH_TEST_CODE),
+    },
+  }, async (f) => {
+    const pipeline = pipelineFor(f);
+    const first = await pipeline.start({ repo: f.repo, request: "Double the input." });
+    assert.equal(first.outcome?.defects.length, 1);
+    const after = await pipeline.repair(first.runId);
+    assert.deepEqual([after.status, after.exitCode, after.outcome?.defects.map((d) => d.tried)], ["done", 0, [true]]);
+    const tree = String(storeOf(f, first.runId).readRun()["worktree"]);
+    assert.doesNotMatch(fs.readFileSync(join(tree, MATH_JS), "utf8"), /still wrong/);
+    assert.equal(fs.existsSync(join(tree, "tests")), false, "failed repair must not leave a stray tests/ folder");
+  });
+});
+
+test("missing configured test gate falls back cleanly, ignores decoy runner tests, and cleans up", async () => {
+  const MISSING_TEST_SETUP = {
+    files: {
+      [MATH_JS]: "export function double(n) {\n  return n;\n}\n",
+      "tests/decoy.spec.ts": 'import { expect, test } from "vitest";\ntest("decoy", () => expect(1).toBe(1));\n',
+    },
+    stack: {
+      gates: {
+        typecheck: { argv: [process.execPath, "tools/typecheck.mjs"], parser: "astro_check", costRank: 3 },
+        unit: { argv: ["nonexistent-test-runner-xyz", "{tests}"], scope: "tests", costRank: 4 },
+      },
+      alwaysGates: ["typecheck"],
+    },
+  };
+  await withFixture({
+    ...MISSING_TEST_SETUP,
+    script: {
+      plan: planReply([MATH_TASK]),
+      "T1 implement": mathBuggy,
+      "T1R1 implement": mathFixedAfterBug,
+      request: [json({ items: [] }), json({ items: [{ requirement: "Double the input.", status: "missing", file: MATH_JS, why: "Returns n unchanged." }] }), json({ items: [] })],
+      confirm: confirmTest(MATH_TEST_FINAL, MATH_TEST_CODE),
+    },
+  }, async (f) => {
+    const pipeline = pipelineFor(f);
+    const first = await pipeline.start({ repo: f.repo, request: "Double the input." });
+    assert.equal(first.outcome?.defects.length, 1);
+    const confirmPrompt = lastOf(f.llm.chats.find((b) => stepOf(b) === "confirm")!);
+    assert.ok(!confirmPrompt.includes("vitest"), "must not show an example written for the missing test runner");
+    const fixed = await pipeline.repair(first.runId);
+    assert.deepEqual([fixed.status, fixed.exitCode, fixed.outcome?.defects], ["done", 0, []]);
+    const tree = String(storeOf(f, first.runId).readRun()["worktree"]);
+    assert.match(fs.readFileSync(join(tree, MATH_JS), "utf8"), /return n \* 2;/);
+    assert.deepEqual(fs.readdirSync(join(tree, "tests")), ["decoy.spec.ts"], "must not leave harness-confirm test behind");
+  });
+
+  await withFixture({
+    ...MISSING_TEST_SETUP,
+    script: {
+      plan: planReply([MATH_TASK]),
+      "T1 implement": mathBuggy,
+      "T1R1 implement": replace(MATH_JS, "  return n + 0;", "  return n + 0; // still wrong"),
+      "T1R1 fix": replace(MATH_JS, "  return n + 0; // still wrong", "  return n + 0; // still wrong"),
+      request: [json({ items: [] }), json({ items: [{ requirement: "Double the input.", status: "missing", file: MATH_JS, why: "Returns n unchanged." }] }), json({ items: [] })],
+      confirm: confirmTest(MATH_TEST_FINAL, MATH_TEST_CODE),
+    },
+  }, async (f) => {
+    const pipeline = pipelineFor(f);
+    const first = await pipeline.start({ repo: f.repo, request: "Double the input." });
+    assert.equal(first.outcome?.defects.length, 1);
+    const after = await pipeline.repair(first.runId);
+    assert.deepEqual([after.status, after.exitCode, after.outcome?.defects.map((d) => d.tried)], ["done", 0, [true]]);
+    const tree = String(storeOf(f, first.runId).readRun()["worktree"]);
+    assert.doesNotMatch(fs.readFileSync(join(tree, MATH_JS), "utf8"), /still wrong/);
+    assert.deepEqual(fs.readdirSync(join(tree, "tests")), ["decoy.spec.ts"], "failed repair must be undone with no stray test left behind");
+  });
+});
+
+test("fallback test confirms only AssertionError, leaving TypeError/ENOENT not checked", () => withFixture({
+  script: {
+    confirm: [
+      confirmTest(
+        "tests/harness-confirm-guard-G1.test.mjs",
+        'import test from "node:test";\ntest("boom", () => { throw new TypeError("bad call"); });\n',
+      ),
+      confirmTest(
+        "tests/harness-confirm-guard-G2.test.mjs",
+        'import test from "node:test";\nimport assert from "node:assert/strict";\ntest("real", () => { assert.equal(1, 2); });\n',
+      ),
+    ],
+  },
+}, async (f) => {
+  writeFiles(f.repo, { "src/a.js": "export const a = 1;\n" });
+  const store = storeOf(f, "guard");
+  const events = new Events(store.eventsPath, "guard");
+  const stack = parseStack("js-guard", { detect: ["src/a.js"], framework: { name: "JavaScript" }, gates: { noop: { argv: [process.execPath, "-e", "0"], scope: "project" } }, alwaysGates: ["noop"] });
+  const runner = new Runner(f.repo, gateEnv(f.env, []));
+  const confirmer = new Confirmer({
+    ctx: { client: runClient(f.config, store), config: f.config, events, task: null, label: "final.review", root: f.repo, protectedPaths: stack.protectedPaths, map: null, framework: { known: false, name: "JavaScript", package: "", declared: null, installed: null, major: null, source: "none", notes: [] }, retriever: null, notes: [] },
+    stack, runner, baseline: new Map(), name: "guard",
+  });
+  const mk = (id: string) => ({ id, outcome: "accept" as const, reason: "request.gap", reasons: ["check"], severity: "high" as const, verdict: null, citations: [], finding: { file: "src/a.js", line: 1, severity: "high" as const, confidence: "medium" as const, problem: "Check.", evidence: "export const a = 1;", mechanism: "m", preconditions: "", foundBy: ["request-check"] } });
+  const crash = await confirmer.confirm(mk("G1"));
+  assert.equal(crash.status, "question");
+  assert.equal(crash.reason, "confirm.test_not_writable");
+  assert.match(crash.detail, /^confirm\.test_non_assertion:/);
+  const real = await confirmer.confirm(mk("G2"));
+  assert.equal(real.status, "confirmed");
 }));

@@ -97,10 +97,12 @@ const REQUEST_GAP_PREFIX = /^The request asks for this and the change does not d
 
 function plainUncheckedReason(detail: string, reason: string): string {
   if (detail.includes("confirm.no_gate")) return "the project has no test command";
+  if (detail.includes("confirm.fallback_limit")) return "only 3 built-in checks run per review";
   if (detail.includes("confirm.no_test")) return "no check test could be written";
   if (detail.includes("confirm.test_skipped")) return "the test command could not run";
   if (detail.includes("confirm.test_timeout")) return "the test command timed out";
   if (detail.includes("confirm.test_load_error")) return "the check test could not load";
+  if (detail.includes("confirm.test_non_assertion")) return "the built-in check did not fail with an assertion";
   if (reason === "confirm.test_not_writable") return "a check test could not be written";
   return "the review could not check it";
 }
