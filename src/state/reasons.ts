@@ -30,6 +30,8 @@ export const REASON_TEXT: ReadonlyMap<string, string> = new Map([
   ["plan.no_changes", "task changes no files"],
   ["plan.beside_home_page", "plan leaves the new home page empty and writes another one"],
   ["plan.misses_request", "plan leaves out a file the request names"],
+  ["plan.repeated_question", "planner asked what the user already answered"],
+  ["plan.question_limit", "planner asked again instead of deciding"],
   ["untrusted.instruction_like", "instruction-like text in repository content"],
   ["plan.too_large_for_context", "task too large for the context"],
   ["plan.unknown_gate", "plan names a gate the stack does not define"],

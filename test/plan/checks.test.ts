@@ -2,6 +2,7 @@
 // Copyright 2026 V and Bruno LLC
 
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
 import { test } from "node:test";
 import { parseStack } from "../../src/gates/gate.ts";
 import type { GateResult } from "../../src/gates/runner.ts";
@@ -10,6 +11,7 @@ import { type CheckOptions, type Issue, MAX_QUESTION_ROUNDS, checkPlan, isAnswer
 import { acceptanceLine, acceptanceTests, deletable, dependants, linkDependencies, ordered, parsePlan, planJson, writable } from "../../src/plan/plan.ts";
 import { renderPrompt } from "../../src/prompts.ts";
 import { starterFiles } from "../../src/starter.ts";
+import { isReason } from "../../src/state/reasons.ts";
 import { withDir, writeFiles } from "../support/helpers.ts";
 
 const task = (id: string, over: Json = {}): Json => ({ id, title: `Task ${id}`, intent: "Do it.", files: { modify: ["src/a.ts"] }, dependsOn: [], acceptance: [{ kind: "gate", gate: "typecheck" }], ...over });
@@ -206,3 +208,10 @@ test("questions are told apart in every script, and after two rounds the planner
   assert.deepEqual(checkPlan(parsePlan({ tasks: [], questions: [ask] }), { ...opts, answeredRounds: 1 }), []);
   assert.deepEqual(checkPlan(parsePlan({ tasks: [task("T1")], questions: [ask] }), opts), []);
 }));
+
+test("every reason the plan checks give is one the run log knows", () => {
+  const source = fs.readFileSync(new URL("../../src/plan/checks.ts", import.meta.url), "utf8");
+  const used = [...source.matchAll(/"(plan\.[a-z_]+)"/g)].map((m) => m[1] ?? "");
+  assert.ok(used.length > 5);
+  assert.deepEqual(used.filter((r) => !isReason(r)), []);
+});
