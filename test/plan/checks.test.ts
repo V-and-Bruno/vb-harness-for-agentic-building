@@ -4,11 +4,11 @@
 import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { test } from "node:test";
-import { parseStack } from "../../src/gates/gate.ts";
+import { type Stack, parseStack } from "../../src/gates/gate.ts";
 import type { GateResult } from "../../src/gates/runner.ts";
 import type { Json } from "../../src/parse.ts";
-import { type CheckOptions, type Issue, MAX_QUESTION_ROUNDS, checkPlan, isAnswered, isAsking, namedPaths, testGates, unavailableGates } from "../../src/plan/checks.ts";
-import { acceptanceLine, acceptanceTests, deletable, dependants, linkDependencies, ordered, parsePlan, planJson, writable } from "../../src/plan/plan.ts";
+import { type CheckOptions, type Issue, MAX_QUESTION_ROUNDS, checkPlan, isAnswered, isAsking, namedPaths, testGates, unavailableGates, withRunnableChecks } from "../../src/plan/checks.ts";
+import { type Task, acceptanceLine, acceptanceTests, deletable, dependants, linkDependencies, ordered, parsePlan, planJson, writable } from "../../src/plan/plan.ts";
 import { renderPrompt } from "../../src/prompts.ts";
 import { starterFiles } from "../../src/starter.ts";
 import { isReason } from "../../src/state/reasons.ts";
@@ -214,4 +214,25 @@ test("every reason the plan checks give is one the run log knows", () => {
   const used = [...source.matchAll(/"(plan\.[a-z_]+)"/g)].map((m) => m[1] ?? "");
   assert.ok(used.length > 5);
   assert.deepEqual(used.filter((r) => !isReason(r)), []);
+});
+
+test("a task gets the project's own checks when it names none that run here", () => {
+  const stack = (unit: boolean): Stack => parseStack("s", { gates: { build: { argv: ["b"], costRank: 5 }, present: { argv: ["p"], costRank: 1 }, ...(unit ? { unit: { argv: ["u"], scope: "tests" } } : {}) }, alwaysGates: ["present"] });
+  const said: string[] = [];
+  const fill = (over: Json, s = stack(false), gone: [string, string][] = []): Task =>
+    withRunnableChecks(parsePlan({ tasks: [task("T1", { files: { modify: ["src/a.ts"] }, ...over })] }), s, new Map(gone), (d) => said.push(d)).tasks[0]!;
+  const present = { kind: "gate", gate: "present" };
+  for (const gate of ["test", "src/a.ts", "formatIsoDate"]) assert.deepEqual(fill({ acceptance: [{ kind: "gate", gate }] }).acceptance, [present], gate);
+  assert.deepEqual(fill({ acceptance: [{ kind: "assert", text: "rounds" }] }).acceptance, [present, { kind: "assert", text: "rounds" }]);
+  assert.deepEqual(said.at(-1), "T1: proven by present");
+  assert.deepEqual(fill({ acceptance: [{ kind: "gate", gate: "lint" }, { kind: "gate", gate: "build" }] }).acceptance, [{ kind: "gate", gate: "build" }], "a check that is there stays");
+  assert.deepEqual(fill({ acceptance: [{ kind: "gate", gate: "vibes" }] }, stack(false), [["present", "tool missing"]]).acceptance, [{ kind: "gate", gate: "build" }]);
+
+  const written = { files: { create: ["tests/a.test.ts"], modify: ["src/a.ts"] }, acceptance: [{ kind: "test", path: "tests/a.test.ts", write: true, describe: "rounds to cents" }] };
+  const without = fill(written);
+  assert.deepEqual([without.acceptance, without.files.create], [[present, { kind: "assert", text: "rounds to cents" }], []], "the wish of a test that cannot run goes to the review");
+  const before = said.length;
+  assert.deepEqual(fill(written, stack(true)).acceptance.map((a) => a.kind), ["test"]);
+  assert.equal(said.length, before, "a good task is left alone");
+  assert.deepEqual(fill({ acceptance: [{ kind: "gate", gate: "vibes" }] }, stack(false), [["present", "x"], ["build", "x"]]).acceptance, [{ kind: "gate", gate: "vibes" }], "nothing runs here: the plan check says so");
 });

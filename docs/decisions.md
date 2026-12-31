@@ -1734,3 +1734,12 @@ Seen in 16 builds with a small model.
   question to the model: ten lines at most, the rarest words first, three for each word before the rest is filled. The list of files is the one the search
   tool uses, so the same files stay closed. After five seconds it goes on with what it has.
 - Not measured: whether more builds succeed, with a real model.
+
+## A plan is not refused for the name of a check (1.14.4)
+
+- In a pilot of 8 small projects without tests, 7 builds ended before a line was written: the model proved its task with "test", a file name, or
+  nothing, was told three times, and the plan was refused. The one that got through was right at the first try.
+- **The harness fills in the checks itself:** those it runs on every task anyway. So nothing is checked less than before, and the user never sees a
+  refusal they could do nothing about. What a test that cannot run was to prove goes to the review.
+- **Where tests do run, the planner is told first,** as a task with a test is proven better. Only its last answer is filled in.
+- A plan the user gives as a file is checked as strictly as before.
