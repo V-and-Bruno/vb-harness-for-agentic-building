@@ -189,3 +189,69 @@ test("repeated edit_file misses on one file warn after 3 and stop after 6 even w
     const thirdTool = bodies()[3]?.messages.filter((m) => m.role === "tool").at(-1);
     assert.match(textOf(thirdTool), /edit_file failed on that file 3 times in a row/);
   }));
+
+test("overlapping reads of unchanged lines warn after 3 repeats and stop as stuck", () =>
+  withSession({}, (i) => {
+    const ranges: [number, number][] = [[1, 200], [186, 361], [1, 200], [200, 361], [180, 350], [50, 150], [10, 120], [1, 180]];
+    const [start_line, end_line] = ranges[Math.min(i, ranges.length - 1)]!;
+    return tool("read_file", { path: "big.txt", start_line, end_line });
+  }, async ({ session, bodies }) => {
+    const r = await session.run("Read big.txt.", 25);
+    assert.equal(r.stopped, "stuck");
+    assert.equal(r.finished, null);
+    assert.equal(session.steps, 8, "2 reads covering 1-361, then 6 covered repeats");
+    const fifthTool = bodies()[5]?.messages.filter((m) => m.role === "tool").at(-1);
+    assert.match(textOf(fifthTool), /Lines 180-350 of big\.txt stand unchanged above, and you have read parts of this file 3 times/);
+  }));
+
+test("reading new uncovered lines or re-reading after a write is not treated as a read loop", () =>
+  withSession({}, (i) => {
+    if (i === 0) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 100 });
+    if (i === 1) return tool("read_file", { path: "big.txt", start_line: 101, end_line: 200 });
+    if (i === 2) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 100 });
+    if (i === 3) return tool("read_file", { path: "big.txt", start_line: 201, end_line: 300 }); // new lines reset count
+    if (i === 4) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 100 });
+    if (i === 5) return tool("edit_file", { path: "big.txt", search: "line 1 of the big file", replace: "LINE 1 of the big file" });
+    if (i >= 6 && i <= 8) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 100 });
+    return done();
+  }, async ({ session }) => {
+    const r = await session.run("Inspect and update big.txt.", 20);
+    assert.deepEqual([r.finished, r.stopped], ["Done.", null]);
+  }));
+
+test("reading again after compaction stays allowed", () =>
+  withSession({ context: 14_000 }, (i) => {
+    if (i === 0) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 120 });
+    if (i >= 1 && i <= 24) return tool("write_file", { path: `f${i}.txt`, content: `fill ${i} `.repeat(300) });
+    if (i >= 25 && i <= 27) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 120 });
+    return done();
+  }, async ({ session, bodies }) => {
+    const r = await session.run("Write files and re-check big.txt.", 40);
+    assert.deepEqual([r.finished, r.stopped], ["Done.", null]);
+    assert.ok(joined(bodies().at(-1)).includes("Your earlier steps in this conversation"), "compaction ran");
+  }));
+
+test("a trimmed read_file result drops its covered range so re-reading stays allowed", () =>
+  withSession({ context: 16_000 }, (i) => {
+    if (i === 0) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 120 });
+    if (i >= 1 && i <= 23) return tool("read_file", { path: "big.txt", start_line: 120 + i, end_line: 120 + i + 30 });
+    if (i === 24) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 100 });
+    if (i === 25) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 100 });
+    if (i === 26) return tool("read_file", { path: "big.txt", start_line: 1, end_line: 100 });
+    return done();
+  }, async ({ session, bodies }) => {
+    const r = await session.run("Read files and re-read big.txt after trim.", 40);
+    assert.deepEqual([r.finished, r.stopped], ["Done.", null]);
+    const last = joined(bodies().at(-1));
+    assert.ok(last.includes("(earlier result, trimmed:"), "older read was trimmed");
+    assert.ok(!last.includes("stand unchanged above"), "trimmed range must not warn as covered");
+  }));
+
+test("going back to a file between reads of other files is normal work", () =>
+  withSession({}, (i) => {
+    if (i >= 16) return done();
+    return i % 2 === 0 ? tool("read_file", { path: "big.txt", start_line: 1 + (i % 4), end_line: 50 }) : tool("read_file", { path: "big.txt", start_line: 100 + i * 10, end_line: 109 + i * 10 });
+  }, async ({ session }) => {
+    const r = await session.run("Compare the parts.", 25);
+    assert.deepEqual([r.finished, r.stopped], ["Done.", null]);
+  }));
