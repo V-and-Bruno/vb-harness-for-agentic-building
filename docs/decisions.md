@@ -1707,3 +1707,16 @@ An add-on's knowledge was locked in its page. To let a chat use it, people had t
   refusal that lists the allowed characters. A path is still refused.
 - **An error says what it means first**, in chat as in a build, and the exact words follow it, smaller.
 - **Ticks on the start page wait for each other**, and look for their line by its words: the tick before may have moved it.
+
+## A report claims no more than was proven (1.14.2)
+
+- In a comparison of 16 builds, both versions once ended with "Nothing: every piece of the plan is finished", while their own
+  final review had four doubts. The project had no test command, so none could be proven, and they stood far below.
+- **The user is asked to check nothing.** Most users cannot read code: at most they look at the finished product. The app says
+  "Finished" and, in one line, that a part could not be tested automatically; the points stand under Details. There is no
+  stamp, as not everything was proven. The report and the command line name the points, five at most, with the reason.
+- They are no defects: only a failing test makes one (I8), and status and exit code stay.
+- Still to come: a test the harness can always run, also in a project without one, and a repair that starts by itself.
+- **A doubt with a passing test is not open:** it was checked.
+- **The request check sees the changed file,** or 30 lines around each change, within a share of its room. It saw three
+  lines before and claimed that names were missing which stood a few lines above.

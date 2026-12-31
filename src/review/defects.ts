@@ -3,6 +3,7 @@
 
 // Mistakes that a failing test proved and nobody fixed: the build says so when it ends, and can go on to repair them.
 
+import { codeOf } from "../errors.ts";
 import { isFile, join, readJson, writeJson } from "../fsx.ts";
 import { isObject } from "../parse.ts";
 import { type Plan, type Task, writable } from "../plan/plan.ts";
@@ -85,4 +86,53 @@ export function repairedBy(store: RunStore, id: string): Defect | null {
   const file = join(store.taskDir(id), "confirm-test.json");
   const saved = isFile(file) ? readJson(file) : null;
   return isObject(saved) ? (toDefect(saved["repairs"])[0] ?? null) : null;
+}
+
+/** Open request-check points that the review doubted and could not check (never defects: I8). */
+export interface UncheckedItem { file: string; line: number; problem: string; why: string }
+export interface UncheckedSummary { count: number; why: string; items: UncheckedItem[] }
+
+export const MAX_UNCHECKED_ITEMS = 5;
+const REQUEST_GAP_PREFIX = /^The request asks for this and the change does not do it:\s*/i;
+
+function plainUncheckedReason(detail: string, reason: string): string {
+  if (detail.includes("confirm.no_gate")) return "the project has no test command";
+  if (detail.includes("confirm.no_test")) return "no check test could be written";
+  if (detail.includes("confirm.test_skipped")) return "the test command could not run";
+  if (detail.includes("confirm.test_timeout")) return "the test command timed out";
+  if (detail.includes("confirm.test_load_error")) return "the check test could not load";
+  if (reason === "confirm.test_not_writable") return "a check test could not be written";
+  return "the review could not check it";
+}
+
+function plainUncheckedProblem(problem: string): string {
+  const clean = problem.replace(REQUEST_GAP_PREFIX, "").replace(/\s+/g, " ").trim();
+  return clean.length > 180 ? `${clean.slice(0, 177)}...` : clean;
+}
+
+/** Read open request.gap questions from a final_review.json record. */
+export function shownUnchecked(finalReview: unknown): UncheckedSummary {
+  const questions = isObject(finalReview) && Array.isArray(finalReview["questions"]) ? finalReview["questions"].filter(isObject) : [];
+  // Where a test was written and passed, the point was checked and nothing was found.
+  const open = questions.filter((q) => q["claimReason"] === "request.gap" && q["reason"] !== "confirm.test_passes");
+  if (open.length === 0) return { count: 0, why: "", items: [] };
+  const items = open.map((q) => ({
+    file: typeof q["file"] === "string" ? q["file"] : "",
+    line: Number(q["line"]) || 1,
+    problem: plainUncheckedProblem(typeof q["problem"] === "string" ? q["problem"] : ""),
+    why: plainUncheckedReason(typeof q["detail"] === "string" ? q["detail"] : "", typeof q["reason"] === "string" ? q["reason"] : ""),
+  }));
+  const why = [...new Set(items.map((i) => i.why))].join(", ");
+  return { count: items.length, why, items: items.slice(0, MAX_UNCHECKED_ITEMS) };
+}
+
+/** Load open request.gap points from the run's final_review.json. */
+export function uncheckedOf(store: RunStore): UncheckedSummary {
+  if (!isFile(store.finalReviewPath)) return { count: 0, why: "", items: [] };
+  try {
+    return shownUnchecked(readJson(store.finalReviewPath));
+  } catch (error) {
+    if (error instanceof SyntaxError || codeOf(error) === "ENOENT") return { count: 0, why: "", items: [] };
+    throw error;
+  }
 }

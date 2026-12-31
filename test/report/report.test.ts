@@ -122,3 +122,31 @@ test("a running task shows its steps", () => withStore("r1", (store, events) => 
   assert.match(text, /^T2    Page\s+○ waiting on T1$/m);
   assert.equal(isSettled(store), false);
 }));
+
+test("open request.gap claims change What is left without turning into defects, and say not checked", () => withStore("r20261022-120000-abcd", (store) => {
+  store.writeRun({ status: "done", exitCode: 0, defects: [] });
+  writeJson(store.planPath, { tasks: [task("T1", "Helper", [PRICE])] });
+  store.writeTaskState("T1", { id: "T1", state: "done", commit: "abcdef123456", fixRounds: 0 });
+  const withoutOpen = renderReport(loadRun(store));
+  assert.ok(section(withoutOpen, "What is left").includes("- Nothing: every piece of the plan is finished."));
+
+  const questions = Array.from({ length: 6 }, (_, i) => ({
+    id: `G${i + 1}`, file: PRICE, line: 2 + i, severity: "high",
+    problem: `The request asks for this and the change does not do it: Requirement ${i + 1}.`,
+    outcome: "accept", reason: "confirm.test_not_writable", reasons: ["no test gate"], foundBy: ["request-check"],
+    citations: [], claimReason: "request.gap", detail: "confirm.no_gate: the stack has no runnable test gate",
+  }));
+  writeJson(store.finalReviewPath, { summary: "", findings: [], questions, abstained: [], rejected: [], suspicious: [], failures: [] });
+  const withOpen = renderReport(loadRun(store));
+  const left = section(withOpen, "What is left");
+  assert.ok(!left.includes("Nothing: every piece of the plan is finished."));
+  assert.ok(left.includes("The review is not sure that 6 points of the request are done, and could not test it (the project has no test command)."));
+  assert.ok(!/\b(?:missing|wrong)\b/i.test(left), `expected neutral 'not checked' wording, got: ${left}`);
+  assert.equal(left.split("\n").filter((l) => l.startsWith("- Not checked (")).length, 5, "at most 5 point lines shown");
+  assert.ok(section(withOpen, "Findings").includes("No verified findings."));
+  assert.match(section(withOpen, "Technical details"), /- Status: \*\*done\*\* \(exit code 0\)/);
+
+  // A test that was written and passed did check the point.
+  writeJson(store.finalReviewPath, { summary: "", findings: [], questions: questions.map((q) => ({ ...q, reason: "confirm.test_passes", detail: "confirm.test_passes: the test passes" })), abstained: [], rejected: [], suspicious: [], failures: [] });
+  assert.ok(section(renderReport(loadRun(store)), "What is left").includes("- Nothing: every piece of the plan is finished."));
+}));
