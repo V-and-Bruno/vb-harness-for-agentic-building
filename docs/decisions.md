@@ -1743,3 +1743,15 @@ Seen in 16 builds with a small model.
   refusal they could do nothing about. What a test that cannot run was to prove goes to the review.
 - **Where tests do run, the planner is told first,** as a task with a test is proven better. Only its last answer is filled in.
 - A plan the user gives as a file is checked as strictly as before.
+
+## The harness tests its own work where a project has no tests (1.15.0)
+
+- Doubts of the review could only be proven with the project's test command. Small projects have none, or its tool is missing, so every doubt stayed open.
+- **Node's own test runner steps in** (`harness-node-test`) for JavaScript, TypeScript, HTML, CSS and JSON. It is the Node the harness runs on, so nothing is
+  installed. Other languages, and what only a browser can show, stay "not tested automatically".
+- **Only a wrong result is proof:** the test must fail with an AssertionError. A test that crashes proves nothing about the work.
+- **A repair must pass the test that proved the fault,** in such a project too. It ran no test there before and would have counted as repaired.
+- **The test does not stay in the project.** It is taken away before the commit and run once more at the end.
+- At most three such tests in one review: each costs a question to the model.
+- As with any test a model writes, it runs in the build's copy of the project without a sandbox.
+- Not measured: how often such a test is right, with a real model.

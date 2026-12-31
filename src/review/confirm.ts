@@ -3,7 +3,7 @@
 
 import * as fs from "node:fs";
 import { ParseError, PathError } from "../errors.ts";
-import { basename, dirname, join, walk } from "../fsx.ts";
+import { basename, dirname, isFile, join, walk } from "../fsx.ts";
 import { type Comparison, type Results, compareGate, isOkComparison } from "../gates/baseline.ts";
 import type { Gate, Stack } from "../gates/gate.ts";
 import type { Runner } from "../gates/runner.ts";
@@ -28,9 +28,55 @@ const MAX_EXAMPLE_CHARS = 3000;
 /** A test that cannot load or compile says nothing about the claim. */
 const LOAD_ERROR = new RegExp(["\\b(?:SyntaxError", "ReferenceError", "Cannot find module", "MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "LoadError", "ModuleNotFoundError", "ImportError", "NameError",
   "Failed to resolve import", "Failed to load url", "No test suite found", "compilation failed", "cannot find package)\\b"].join("|"), "i");
+/** Built-in fallback tests count as proof only when an assertion fails (never a stray crash like TypeError/ENOENT). */
+const ASSERTION_ERROR = /\bAssertionError\b|ERR_ASSERTION/;
+const USES_NODE_TEST = /\bfrom\s+["']node:test["']|\brequire\(\s*["']node:test["']\s*\)/;
 
 /** The kinds of test file a gate runs: by its parser, else by the programs in its command. suffix names a new one. */
 const JS = { file: /\.(?:test|spec)\.[cm]?[jt]sx?$/, suffix: ".test.ts" };
+const NODE_TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]s$/i;
+const NODE_TARGET_FILE = /\.(?:[cm]?[jt]s|html?|css|json)$/i;
+const HAS_EXTENSION = /(?:^|\/)[^/]+\.[A-Za-z0-9]+$/;
+const NODE_FRAMEWORK = /\b(?:node|javascript|typescript|html|web|static)\b/i;
+const NODE_FALLBACK_HINT = 'Use Node\'s built-in test runner: import test from "node:test"; import assert from "node:assert/strict";';
+/** Maximum built-in fallback confirmations allowed in one review. */
+export const MAX_FALLBACK_CONFIRMS = 3;
+/** Shared built-in Node test gate for confirmer, repair tasks, and integration when a stack has no test gate. */
+export const NODE_FALLBACK_GATE: Gate = {
+  name: "harness-node-test",
+  argv: [process.execPath, "--test", "{tests}"],
+  scope: "tests",
+  phase: "task",
+  blocking: false,
+  parser: null,
+  costRank: 99,
+  timeoutSec: 30,
+  suiteArgv: null,
+};
+
+/** @returns whether a path is a JavaScript/TypeScript test file runnable by Node's built-in test runner */
+export function isNodeTestFile(path: string): boolean {
+  return NODE_TEST_FILE.test(path);
+}
+
+/** @returns the cheapest configured per-task test gate that did not skip at baseline */
+export function runnableTestGate(stack: Stack, baseline: Results): Gate | undefined {
+  return [...stack.gates.values()]
+    .filter((g) => g.scope === "tests" && g.phase === "task" && baseline.get(g.name)?.status !== "skipped")
+    .sort((a, b) => a.costRank - b.costRank)[0];
+}
+
+/** Remove a harness-created temporary test file and its parent directory if that leaves it empty. */
+export function removeTempTest(root: string, rel: string, createdParentDir?: boolean): void {
+  const full = join(root, rel);
+  fs.rmSync(full, { force: true });
+  if (createdParentDir === false) return;
+  try {
+    fs.rmdirSync(dirname(full));
+  } catch {
+    // Leave the directory when anything else is inside it.
+  }
+}
 const RUBY = { file: /\.rb$/, suffix: "_test.rb" };
 const PYTHON = { file: /\.py$/, suffix: "_test.py" };
 const GO = { file: /_test\.go$/, suffix: "_test.go" };
@@ -62,6 +108,7 @@ export interface ConfirmerOptions {
 export class Confirmer {
   readonly #o: ConfirmerOptions;
   readonly #name: string;
+  #fallbackUsed = 0;
 
   constructor(options: ConfirmerOptions) {
     this.#o = options;
@@ -70,34 +117,53 @@ export class Confirmer {
 
   async confirm(claim: Claim): Promise<Confirmation> {
     const { ctx, stack } = this.#o;
-    const gate = this.#testGate();
+    const configured = this.#testGate();
+    const gate = configured ?? this.#fallbackGate(claim);
     if (gate === undefined) return this.#question(claim, "confirm.no_gate: the stack has no runnable test gate");
-    const example = this.#example(gate);
-    const path = this.#testPath(claim, example?.path ?? null, gate);
+    const fallback = configured === undefined;
+    if (fallback && this.#fallbackUsed >= MAX_FALLBACK_CONFIRMS) {
+      return this.#question(claim, `confirm.fallback_limit: reached the limit of ${MAX_FALLBACK_CONFIRMS} built-in checks for this review`);
+    }
+    if (fallback) this.#fallbackUsed += 1;
+    const example = this.#example(gate, fallback);
+    const path = this.#testPath(claim, example?.path ?? null, gate, fallback);
+    const fullPath = join(ctx.root, path);
+    const dirExisted = fs.existsSync(dirname(fullPath));
     emit(ctx, "review.confirm_test", "stage_started", { subject: subjectOf(claim), detail: path });
     let written = false;
     try {
-      const reply = await this.#ask(claim, path, example);
+      const reply = await this.#ask(claim, path, example, fallback);
       if (reply === null) return this.#question(claim, "confirm.no_test: the fixer wrote no test");
       const applied = applyEdits({ root: ctx.root, edits: reply.tests, modify: [], create: [path], protectedPaths: stack.protectedPaths });
       if (applied.rejections.length > 0) return this.#question(claim, `confirm.apply_rejected: ${applied.rejections.map((r) => r.message).join("; ")}`);
       written = true;
-      const content = fs.readFileSync(join(ctx.root, path), "utf8");
-      return this.#judge(claim, path, content, compareGate(await this.#o.runner.run(gate, { tests: [path] }), this.#o.baseline.get(gate.name)));
+      const content = fs.readFileSync(fullPath, "utf8");
+      const runner = fallback ? this.#o.runner.asNode() : this.#o.runner;
+      return this.#judge(claim, path, content, compareGate(await runner.run(gate, { tests: [path] }), this.#o.baseline.get(gate.name)), fallback);
     } catch (error) {
       return this.#question(claim, `confirm.error: ${error instanceof PathError ? error.message : replyFailure(error).message}`);
     } finally {
-      if (written) fs.rmSync(join(ctx.root, path), { force: true });
+      if (written) removeTempTest(ctx.root, path, !dirExisted);
+      else if (fallback && !dirExisted) {
+        try {
+          fs.rmdirSync(dirname(fullPath));
+        } catch {
+          // Leave the folder when anything else is inside it.
+        }
+      }
     }
   }
 
-  #judge(claim: Claim, path: string, content: string, result: Comparison): Confirmation {
+  #judge(claim: Claim, path: string, content: string, result: Comparison, fallback: boolean): Confirmation {
     const { status, reason, diagnostics } = result.current;
     const all = [...result.newDiagnostics, ...diagnostics];
     const first = (all[0]?.message.split("\n", 1)[0] ?? "").trim().slice(0, 200);
     if (status === "skipped" || status === "timeout") return this.#question(claim, `confirm.test_${status}: ${reason ?? status}${first === "" ? "" : ` (${first})`}`);
     if (isOkComparison(result)) return this.#question(claim, "confirm.test_passes: the test passes, so the claim is not shown", "confirm.test_passes");
     if (all.some((d) => LOAD_ERROR.test(d.message))) return this.#question(claim, `confirm.test_load_error: the test failed to load or compile: ${first}`);
+    if (fallback && !all.some((d) => ASSERTION_ERROR.test(d.message))) {
+      return this.#question(claim, `confirm.test_non_assertion: the built-in check did not fail with an AssertionError${first === "" ? "" : `: ${first}`}`);
+    }
     const detail = `${path} fails${first === "" ? "" : `: ${first}`}`;
     emit(this.#o.ctx, "review.confirm_test", "accepted", { subject: subjectOf(claim), detail });
     return { claim, status: "confirmed", detail, test: { path, content } };
@@ -110,17 +176,29 @@ export class Confirmer {
 
   // The cheapest check that can run one test.
   #testGate(): Gate | undefined {
-    const { stack, baseline } = this.#o;
-    return [...stack.gates.values()].filter((g) => g.scope === "tests" && g.phase === "task" && baseline.get(g.name)?.status !== "skipped").sort((a, b) => a.costRank - b.costRank)[0];
+    return runnableTestGate(this.#o.stack, this.#o.baseline);
+  }
+
+  // Built-in Node test fallback when a Node/JS/TS/web project has no configured per-task test gate.
+  #fallbackGate(claim: Claim): Gate | undefined {
+    const { ctx, stack } = this.#o;
+    const file = claim.finding.file;
+    if (NODE_TARGET_FILE.test(file)) return NODE_FALLBACK_GATE;
+    // Never run node --test on a claim targeting another language's file (e.g. .py or .go) even if package.json exists.
+    if (HAS_EXTENSION.test(file)) return undefined;
+    return isFile(join(ctx.root, "package.json")) || NODE_FRAMEWORK.test(String(stack.framework["name"] ?? ""))
+      ? NODE_FALLBACK_GATE
+      : undefined;
   }
 
   // @returns null when the fixer says no test can be written
-  async #ask(claim: Claim, path: string, example: { text: string } | null): Promise<EditSet | null> {
+  async #ask(claim: Claim, path: string, example: { text: string } | null, fallback: boolean): Promise<EditSet | null> {
     const { ctx } = this.#o;
     const f = claim.finding;
     const about = [`file: ${f.file}`, `line: ${f.line}`, `problem: ${f.problem}`, `trigger: ${claim.verdict?.trigger ?? ""}`].join("\n");
     const system = renderPrompt("confirm_system", { path });
-    const user = renderPrompt("confirm_user", { claim: fence(about), code: fence(this.#code(f.file, f.line)), path, example: example === null ? "" : fence(example.text), notes: ctx.notes });
+    const notes = fallback ? [...ctx.notes, NODE_FALLBACK_HINT] : ctx.notes;
+    const user = renderPrompt("confirm_user", { claim: fence(about), code: fence(this.#code(f.file, f.line)), path, example: example === null ? "" : fence(example.text), notes });
     const parser = (raw: unknown): EditSet | null => {
       if (!isObject(raw)) throw new ParseError("the reply is not a JSON object");
       const set = parseEditSet({ edits: [], ...raw }, true);
@@ -143,17 +221,21 @@ export class Confirmer {
   }
 
   // The start of one of the project's tests, of a kind this gate runs when there is one.
-  #example(gate: Gate): { path: string; text: string } | null {
+  // When using the built-in fallback, never pick a test written for a missing runner (it would mislead the model).
+  #example(gate: Gate, fallback: boolean): { path: string; text: string } | null {
     const { ctx, stack } = this.#o;
     const tests = walk(ctx.root, (folder) => skipReason(`${folder}/`) !== null).filter((p) => TEST_NAME.test(p) && !isProtected(p, stack.protectedPaths)).sort();
-    const path = tests.find((p) => languageOf(gate)?.file.test(p)) ?? tests[0];
+    const path = fallback
+      ? tests.find((p) => isNodeTestFile(p) && USES_NODE_TEST.test(fs.readFileSync(join(ctx.root, p), "utf8").slice(0, MAX_EXAMPLE_CHARS)))
+      : (tests.find((p) => languageOf(gate)?.file.test(p)) ?? tests[0]);
     return path === undefined ? null : { path, text: fs.readFileSync(join(ctx.root, path), "utf8").slice(0, MAX_EXAMPLE_CHARS) };
   }
 
   // A new test file next to the project's tests, named the way they are.
-  #testPath(claim: Claim, example: string | null, gate: Gate): string {
+  #testPath(claim: Claim, example: string | null, gate: Gate, fallback: boolean): string {
     const name = `harness-confirm-${this.#name}-${claim.id}`;
     const snake = name.replaceAll("-", "_");
+    if (fallback && example === null) return `tests/${name}${/\.[cm]?ts$/i.test(claim.finding.file) ? ".test.ts" : ".test.mjs"}`;
     const suffix = example === null ? languageOf(gate)?.suffix ?? JS.suffix : TEST_NAME.exec(example)?.[0] ?? JS.suffix;
     const file = example !== null && /^test_.+\.py$/.test(basename(example)) ? `test_${snake}.py` : `${suffix.startsWith("_") ? snake : name}${suffix}`;
     return example === null ? `tests/${file}` : dirname(example) === "." ? file : `${dirname(example)}/${file}`;

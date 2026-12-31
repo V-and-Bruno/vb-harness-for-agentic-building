@@ -3,9 +3,11 @@
 
 import { profileFor } from "../config.ts";
 import { ContextOverflowError, ModelUnavailableError, TaskTooLargeError } from "../errors.ts";
+import { isFile, join } from "../fsx.ts";
 import { isOkComparison } from "../gates/baseline.ts";
 import type { Json } from "../parse.ts";
-import type { Task } from "../plan/plan.ts";
+import { type Task, acceptanceTests } from "../plan/plan.ts";
+import { isNodeTestFile, removeTempTest, runnableTestGate } from "../review/confirm.ts";
 import { isScoot } from "../scoot/stack.ts";
 import { VERSION } from "../version.ts";
 import { AgentWork } from "./agent-work.ts";
@@ -112,7 +114,13 @@ export class TaskLoop {
     await this.#review(a);
     a.save("committing");
     a.emit("task.commit", "stage_started");
-    const { worktree, config } = this.#ctx;
+    const { worktree, config, stack, baseline, store } = this.#ctx;
+    // Where no configured test gate can run, never commit the harness's temporary confirming test or leave an empty tests/ folder.
+    if (runnableTestGate(stack, baseline) === undefined && isFile(join(store.taskDir(a.task.id), "confirm-test.json"))) {
+      for (const rel of acceptanceTests(a.task)) {
+        if (isNodeTestFile(rel)) removeTempTest(worktree.root, rel);
+      }
+    }
     if (!(await worktree.isDirty())) return this.#finish(a, await a.movedHead());
     return this.#finish(a, await worktree.commit(buildCommitMessage({ task: a.task, template: config.commitTrailer, gates: passed(a),
       model: profileFor(config, "implementer").model, version: VERSION })));

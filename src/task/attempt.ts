@@ -14,6 +14,7 @@ import { SYNTAX, checkSyntax } from "../gates/syntax.ts";
 import type { Client } from "../model/client.ts";
 import { BYTES_PER_TOKEN } from "../model/tokens.ts";
 import { type Task, acceptanceTests, taskText, writable } from "../plan/plan.ts";
+import { NODE_FALLBACK_GATE, isNodeTestFile, runnableTestGate } from "../review/confirm.ts";
 import type { RepoMap } from "../repo/map.ts";
 import { normalizedOrNull, resolveInWorktree } from "../repo/paths.ts";
 import type { Worktree } from "../repo/worktree.ts";
@@ -166,9 +167,10 @@ export class Attempt {
     const results: Failing[] = [];
     for (const check of this.#checks()) {
       const base = baseline.get(check.name) ?? null;
+      const runWith = check.gate === NODE_FALLBACK_GATE ? runner.asNode() : runner;
       const current = check.gate === null ? undefinedGate(check.name)
         : base?.status === "skipped" ? base // its tool was missing at intake; running it again cannot help
-          : await runner.run(check.gate, { files, tests });
+          : await runWith.run(check.gate, { files, tests });
       const comparison = compareGate(current, base, check.gate?.scope === "tests" && tests.length > 0);
       this.#emitGate(check, comparison);
       results.push({ check, comparison });
@@ -199,12 +201,18 @@ export class Attempt {
 
   // The task's gate items plus alwaysGates, plus the test gate when tests are listed, cheapest first.
   #checks(): TaskGate[] {
-    const { stack } = this.ctx;
+    const { stack, store, baseline } = this.ctx;
     const names = new Set([...this.task.acceptance.flatMap((a) => (a.kind === "gate" ? [a.gate] : [])), ...stack.alwaysGates]);
-    const unit = [...stack.gates.values()].find((g) => g.scope === "tests" && g.phase === "task");
-    if (unit && acceptanceTests(this.task).length > 0) names.add(unit.name);
-    return [...names].map((name) => stack.gates.get(name) ?? name).sort((a, b) => rank(a) - rank(b))
+    const tests = acceptanceTests(this.task);
+    const unit = runnableTestGate(stack, baseline);
+    if (unit && tests.length > 0) names.add(unit.name);
+    const list = [...names].map((name) => stack.gates.get(name) ?? name).sort((a, b) => rank(a) - rank(b))
       .map((g) => (typeof g === "string" ? { name: g, blocking: true, gate: null } : { name: g.name, blocking: g.blocking, gate: g }));
+    // Repair/follow-up tasks carrying confirm-test.json must still run their confirming test when no configured test gate can run.
+    if (unit === undefined && tests.length > 0 && tests.every(isNodeTestFile) && isFile(join(store.taskDir(this.task.id), "confirm-test.json"))) {
+      list.push({ name: NODE_FALLBACK_GATE.name, blocking: true, gate: NODE_FALLBACK_GATE });
+    }
+    return list;
   }
 
   // A gate that could not run says nothing about this task when the task does not name it and it did not run at intake

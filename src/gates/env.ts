@@ -36,6 +36,8 @@ export function gateEnv(parent: Readonly<Record<string, string | undefined>>, al
   if (platform === "android") ANDROID.forEach(pass);
   for (const [name, value] of Object.entries(parent)) {
     if (value === undefined || !/^NODE_/i.test(name)) continue;
+    // A nested `node --test` inherits NODE_TEST_CONTEXT and reports failures silently with exit code 0.
+    if (sameName(name, "NODE_TEST_CONTEXT")) continue;
     if (!sameName(name, "NODE_OPTIONS") || allowed(name)) out[name] = value;
   }
   allow.forEach(pass);
