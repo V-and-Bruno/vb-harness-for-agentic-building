@@ -1793,3 +1793,10 @@ Seen in 16 builds with a small model.
 - **An example never blocks (I8).** It goes back to the agent at most twice, and only once when nothing changed. What still differs is shown with the points the build could not confirm.
 - **Not tried, and not held against the code:** code that Node alone cannot load (a framework's imports), and a function the request does not name.
 - On by default (`agent.examples`), in agent mode; not for VB Scoot, repairs, or a task whose acceptance test was written apart.
+
+## A reply the server cannot read is the model's slip (1.17.1)
+
+- A model server answers with HTTP 500 when it cannot read the form of a reply, for example a broken tool call. One wording was not known, so it counted as an outage, and a build ended
+  after its first call with nothing written.
+- **Such a reply is asked for up to twice more,** with thinking off where the model allows it. At temperature 0 the repeat leaves the temperature to the server, or it would get the same reply.
+- After that it is a bad reply, which the steps already handle: the investigation is skipped, the plan gets another round. Other server errors still stop at once.

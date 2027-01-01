@@ -63,6 +63,29 @@ test("the retry uses the probed control and happens at most once", () =>
     assert.deepEqual(llm.chats.map((c) => c["reasoning_effort"]), ["medium", "none"]);
   }));
 
+const UNREAD = error(500, "The model produced output that does not match the expected peg-native format");
+
+test("a reply the server cannot read is asked for twice more, then it is a bad reply and not an outage", async () => {
+  await run([UNREAD, UNREAD, ok('{"a":1}')], { caps: { thinkingControl: "none" } }, async ({ llm, client }) => {
+    const seen: string[] = [];
+    client.onDiscard = (d) => seen.push(d.reason);
+    assert.deepEqual((await ask(client)).value, { a: 1 });
+    assert.equal(llm.chats.length, 3);
+    assert.deepEqual(seen, ["model.invalid_json", "model.invalid_json"]);
+  });
+  await run([UNREAD], {}, async ({ llm, client }) => {
+    await assert.rejects(ask(client), outputError("model.invalid_json", /does not match the expected/));
+    assert.equal(llm.chats.length, 3);
+  });
+  await run([error(500, "Failed to parse input at pos 12: <tool"), ok('{"a":1}')], {}, async ({ client }) => assert.deepEqual((await ask(client)).value, { a: 1 }));
+});
+
+test("at temperature 0 an unreadable reply is asked for again without the temperature", () =>
+  run([UNREAD, ok('{"a":1}')], { caps: { thinkingControl: "none" }, profile: { temperature: 0 } }, async ({ llm, client }) => {
+    assert.deepEqual((await ask(client)).value, { a: 1 });
+    assert.deepEqual(llm.chats.map((c) => c["temperature"]), [0, undefined]);
+  }));
+
 test("a good answer is never retried", () => run([ok('{"a":1}')], {}, async ({ llm, client }) => {
   const out = await ask(client);
   assert.deepEqual([out.retriedWithoutThinking, out.usage, out.model, out.profile, llm.chats.length], [false, { in: 10, out: 5, thinking: 0, cached: 0 }, "test-model", "default", 1]);
