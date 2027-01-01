@@ -8,6 +8,7 @@ import { type GateResult } from "../gates/runner.ts";
 import { type Json, isObject } from "../parse.ts";
 import type { ReviewRecord } from "../review/reviewer.ts";
 import { type RunEvent, type Summary, fold, readEvents } from "../state/events.ts";
+import { type UncheckedSummary, uncheckedOf } from "../review/defects.ts";
 import type { RunStore } from "../state/run-store.ts";
 
 export interface PlannedTask { id: string; title: string; dependsOn: string[] }
@@ -28,6 +29,8 @@ export interface RunFiles {
   states: Map<string, TaskStatus>;
   reviews: Map<string, ReviewRecord>;
   final: ReviewRecord | null;
+  /** what the build could not confirm */
+  unchecked: UncheckedSummary;
   events: RunEvent[];
   summary: Summary;
   calls: ModelCall[];
@@ -61,7 +64,7 @@ export function loadRun(store: RunStore): RunFiles {
       const found = review(join(store.taskDir(id), "review.json"));
       return found === null ? [] : [[id, found] as const];
     })),
-    final: review(store.finalReviewPath),
+    final: review(store.finalReviewPath), unchecked: uncheckedOf(store),
     calls: files(store.recordsDir, /\.json$/).flatMap((f) => toCall(object(f))),
     baseline: new Map(Object.entries(object(store.baselinePath) ?? {}).filter((e): e is [string, Partial<GateResult>] => isObject(e[1]))),
     integration: objects(json(join(store.dir, "integration.json"))) as unknown as IntegrationResult[], // written by Run

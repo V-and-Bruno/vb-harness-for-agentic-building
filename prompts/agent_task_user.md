@@ -15,4 +15,10 @@ Tasks already done in this run:
 {{/each}}
 
 {{/if}}
+{{#if examples}}
+Results the request asks for, worked out before the code. The harness makes these calls itself when you finish:
+{{examples}}
+If one of them contradicts the request, follow the request and say so in finish. Never write code for these inputs alone.
+
+{{/if}}
 Start by finding the code this task concerns.

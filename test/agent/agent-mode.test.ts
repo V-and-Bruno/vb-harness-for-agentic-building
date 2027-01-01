@@ -249,3 +249,38 @@ test("a building agent can try its code, and sees a wrong result before it finis
   assert.ok(r.asked("agent").some((b) => b.messages.some((m) => m.role === "tool" && textOf(m).includes("3 doubled is 60"))));
   assert.ok(r.events.some((e) => e.stage === "task.gates" && e.subject === "try_code: try_code: passed"));
 }));
+
+const example = (args: string, expected: string): Json => ({ file: PRICE, name: "price", args, how: "by hand", expected });
+const examplesReply = (...examples: Json[]): Reply => ok(JSON.stringify({ examples }));
+const againReply = (...expected: string[]): Reply => ok(JSON.stringify({ results: expected.map((e, i) => ({ id: i + 1, how: "by hand", expected: e })) }));
+
+test("results are worked out before the code, and wrong code goes back although every check passes", () => withRun([T1], { top: agent(), request: "price(n) must return double the price.", script: {
+  examples: examplesReply(example("[3]", "6"), example("[0]", "1")), "examples again": againReply("6", "0"),
+  agent: [edit("  return n;", "  return n * 20;"), finish(), edit("  return n * 20;", "  return n * 2;"), finish()] } }, (r) => {
+  assert.equal(r.tasks[0]?.status, "done", r.tasks[0]?.detail ?? "");
+  assert.match(r.read(PRICE), /n \* 2;/);
+  const [first] = r.asked("agent");
+  assert.match(lastOf(first!), /price\(3\) in src\/lib\/price\.ts must give 6/);
+  assert.doesNotMatch(lastOf(first!), /must give 1/, "two readings did not agree on it");
+  assert.doesNotMatch(lastOf(r.asked("examples again")[0]!), /must give|"6"/, "the second reading does not see the first");
+  assert.ok(r.asked("agent").some((b) => b.messages.some((m) => textOf(m).includes("must give 6, but gives 60"))));
+  assert.deepEqual(r.events.filter((e) => e.subject === "expected results").map((e) => [e.kind, e.reason ?? null]), [["rejected", "agent.example_mismatch"], ["accepted", null]]);
+  assert.equal(r.outcome.unchecked.count, 0);
+}));
+
+test("an example is a model's word too: it never blocks the work, and what stays open is shown", () => withRun([T1], { top: agent(), request: "price(n) must return double the price.", script: {
+  examples: examplesReply(example("[3]", "7")), "examples again": againReply("7"), agent: [edit("  return n;", "  return n * 2;"), finish(), finish("The example is wrong: 3 doubled is 6.")] } }, (r) => {
+  assert.equal(r.tasks[0]?.status, "done", r.tasks[0]?.detail ?? "");
+  assert.match(r.read(PRICE), /n \* 2;/);
+  assert.equal(r.events.filter((e) => e.subject === "expected results").length, 2, "told once, as nothing changed after it");
+  assert.equal(r.outcome.unchecked.count, 1);
+  assert.match(r.outcome.unchecked.items[0]?.problem ?? "", /price\(3\) in src\/lib\/price\.ts: 7, but gives 6/);
+}));
+
+test("no results are worked out when they are switched off, or when the model cannot give them", async () => {
+  const script = { agent: [edit("  return n;", "  return n * 2;"), finish()], examples: ok("no JSON at all") };
+  await Promise.all([[agent({ examples: false }), 0], [agent(), 1]].map(([top, least]) => withRun([T1], { top: top as Json, request: "Double it.", script }, (r) => {
+    assert.equal(r.tasks[0]?.status, "done", r.tasks[0]?.detail ?? "");
+    assert.ok(least === 0 ? r.asked("examples").length === 0 : r.asked("examples").length > 0);
+  })));
+});

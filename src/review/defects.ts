@@ -3,11 +3,13 @@
 
 // Mistakes that a failing test proved and nobody fixed: the build says so when it ends, and can go on to repair them.
 
+import * as fs from "node:fs";
 import { codeOf } from "../errors.ts";
-import { isFile, join, readJson, writeJson } from "../fsx.ts";
+import { isDir, isFile, join, readJson, writeJson } from "../fsx.ts";
 import { isObject } from "../parse.ts";
 import { type Plan, type Task, writable } from "../plan/plan.ts";
 import type { RunStore } from "../state/run-store.ts";
+import { OPEN_EXAMPLES } from "../task/examples.ts";
 
 export interface Defect {
   file: string;
@@ -128,8 +130,27 @@ export function shownUnchecked(finalReview: unknown): UncheckedSummary {
   return { count: items.length, why, items: items.slice(0, MAX_UNCHECKED_ITEMS) };
 }
 
-/** Load open request.gap points from the run's final_review.json. */
+/** @returns results worked out from the request that the finished code does not give; the example or the code may be wrong */
+function openExamples(store: RunStore): UncheckedItem[] {
+  const tasks = join(store.dir, "tasks");
+  if (!isDir(tasks)) return [];
+  return fs.readdirSync(tasks).sort().flatMap((id) => {
+    const file = join(tasks, id, OPEN_EXAMPLES);
+    const saved = isFile(file) ? readJson(file) : [];
+    return (Array.isArray(saved) ? saved.filter(isObject) : []).map((e) => ({ file: String(e["file"] ?? ""), line: 1, problem: plainUncheckedProblem(String(e["problem"] ?? "")), why: "a tried example gave another result" }));
+  });
+}
+
+/** Load what stayed open: results that did not match, and the request.gap points of the run's final_review.json. */
 export function uncheckedOf(store: RunStore): UncheckedSummary {
+  const review = reviewUnchecked(store);
+  const examples = openExamples(store);
+  if (examples.length === 0) return review;
+  return { count: review.count + examples.length, why: [...new Set([...examples.map((e) => e.why), ...(review.why === "" ? [] : [review.why])])].join(", "),
+    items: [...examples, ...review.items].slice(0, MAX_UNCHECKED_ITEMS) };
+}
+
+function reviewUnchecked(store: RunStore): UncheckedSummary {
   if (!isFile(store.finalReviewPath)) return { count: 0, why: "", items: [] };
   try {
     return shownUnchecked(readJson(store.finalReviewPath));
