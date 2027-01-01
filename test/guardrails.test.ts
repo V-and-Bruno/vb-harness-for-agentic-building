@@ -65,7 +65,7 @@ test("I3: code a model wrote runs only behind Node's lock, and reaches Node thro
   const locked = /async runLocked\([\s\S]*?\n  \}\n/.exec(src)?.[0] ?? "";
   assert.match(locked, /\[process\.execPath, "--permission", /);
   assert.match(locked, /input: code/);
-  assert.match(locked, /NODE_OPTIONS/);
+  assert.match(locked, /LOCKED_ENV\.some/, "only the named variables");
   const all = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts")).map(read).join("\n");
   assert.doesNotMatch(all, /--allow-(?:fs-write|child-process|worker|addons|wasi|net)/, "nothing opens the lock further");
   assert.equal(all.match(/--input-type/g)?.length, 1, "no second way in");

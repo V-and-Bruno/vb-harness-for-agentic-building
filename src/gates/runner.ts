@@ -59,6 +59,8 @@ const MISSING_TOOL = new RegExp([
 const NEEDS_PACKAGE = /requires the following dependenc(?:y|ies) to be installed:\s*([@\w./-]+)/g;
 /** The prefix of the reason of a check skipped because its tool asked for packages. */
 export const NEEDS = "packages not installed: ";
+/** All that locked code gets of the environment: what Node needs to start. NODE_OPTIONS could open the lock, and what the user allows for gates may be secret. */
+const LOCKED_ENV = ["SystemRoot", "windir", "TEMP", "TMP", "TMPDIR", "ELECTRON_RUN_AS_NODE"];
 const NO_TESTS = "the project has no tests yet";
 /** Output that means the gate could not run here, though its tool is installed. None is a problem in the model's code. */
 const CANNOT_RUN: readonly (readonly [string, RegExp])[] = [
@@ -112,7 +114,7 @@ export class Runner {
    */
   async runLocked(cwd: string, code: string, readable: readonly string[], timeoutSec: number): Promise<{ passed: boolean; timedOut: boolean; output: string }> {
     const argv = [process.execPath, "--permission", ...readable.map((p) => `--allow-fs-read=${path.normalize(p)}`), "--max-old-space-size=512", "--input-type=module", "-"];
-    const env = Object.fromEntries(Object.entries(this.asNode().#env).filter(([name]) => !sameName(name, "NODE_OPTIONS"))); // could open the lock
+    const env = Object.fromEntries(Object.entries(this.asNode().#env).filter(([name]) => LOCKED_ENV.some((n) => sameName(n, name))));
     const r = await this.#start(argv, { cwd, env, timeoutSec, input: code });
     return { passed: r.success, timedOut: r.timedOut, output: shorten(`${r.stdout}\n${r.stderr}`.trim()) };
   }

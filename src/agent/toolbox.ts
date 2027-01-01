@@ -142,7 +142,7 @@ export class Toolbox {
   readonly #reserved: Map<string, string>;
   readonly #visible: Set<string> | null;
   readonly #visibleDirs: Set<string>;
-  #hasNodeFiles = false;
+  #hasNodeFiles: boolean | null = null;
 
   constructor(options: ToolboxOptions) {
     const names = (list: readonly string[] | undefined): Set<string> => new Set((list ?? []).flatMap((p) => normalizedOrNull(p) ?? []));
@@ -215,9 +215,8 @@ export class Toolbox {
    */
   get isSettled(): boolean {
     const last = this.calls.findLastIndex((c) => isWriteTool(c.tool));
-    const checks = this.calls.slice(last + 1).filter((c) => isPassedCheck(c.tool, c.ok, c.outcome) || /: (?:failed|timeout)\b/.test(c.outcome));
-    const latest = checks.at(-1);
-    return last >= 0 && this.calls[last]?.ok === true && checks.length > 1 && latest !== undefined && isPassedCheck(latest.tool, latest.ok, latest.outcome);
+    const passed = this.calls.slice(last + 1).flatMap((c) => (isPassedCheck(c.tool, c.ok, c.outcome) ? [true] : /: (?:failed|timeout)\b/.test(c.outcome) ? [false] : []));
+    return last >= 0 && this.calls[last]?.ok === true && passed.at(-1) === true && passed.filter(Boolean).length > 1;
   }
 
   /** Run one tool call. Unknown tools and bad arguments get an error text, never an exception. @returns the result, fenced except for the user's own answers */
@@ -517,8 +516,10 @@ export class Toolbox {
 
   /** whether try_code is offered: there is code, or a page, that Node can read */
   get canTryCode(): boolean {
-    this.#hasNodeFiles ||= this.#o.tryCode === true && !!this.#o.runner && [...this.#planned, ...this.#files("")].some((f) => /\.(?:[cm]?[jt]s|html?)$/i.test(f));
-    return this.#hasNodeFiles;
+    if (this.#o.tryCode !== true || !this.#o.runner) return false;
+    const isForNode = (f: string): boolean => /\.(?:[cm]?[jt]s|html?)$/i.test(f);
+    this.#hasNodeFiles ??= [...this.#planned, ...this.#files("")].some(isForNode); // looked up once: this is asked at every turn
+    return this.#hasNodeFiles || [...this.touched].some(isForNode);
   }
 
   async #tryCode(code: string): Promise<string> {

@@ -20,7 +20,7 @@ const withCode = (body: (b: B) => Promise<void>, files: Record<string, string> =
   const root = join(tmp, "a project");
   writeFiles(root, files);
   writeFiles(tmp, { "outside.txt": "hidden-value\n" });
-  const t = new Toolbox({ root, stack: parseStack("s", { gates: {} }), settings: parseAgentSettings(), runner: new Runner(root, gateEnv(env)), writable: true, tryCode: true });
+  const t = new Toolbox({ root, stack: parseStack("s", { gates: {} }), settings: parseAgentSettings(), runner: new Runner(root, gateEnv(env, ["MY_API_KEY", "NODE_OPTIONS"])), writable: true, tryCode: true });
   return body({ root, tmp, t, run: (code) => t.call("try_code", { code }) });
 });
 
@@ -72,6 +72,8 @@ test("it is offered where Node can read the code, and only to an agent that buil
   await withCode(async ({ t, run }) => {
     assert.ok(!offered(t));
     assert.match(await run("1"), /error: code cannot be tried here/);
+    await t.call("write_file", { path: "tool.js", content: "export const a = 1;\n" });
+    assert.ok(offered(t), "once the agent wrote such a file");
   }, { "app.py": "x = 1\n" });
   await withCode(async ({ root }) => {
     const o = { root, stack: parseStack("s", { gates: {} }), settings: parseAgentSettings(), runner: new Runner(root, gateEnv(process.env)) };
@@ -86,6 +88,11 @@ test("work whose last try went wrong is not taken as finished", () => withCode(a
   assert.equal(t.isSettled, false, "once is not enough");
   await run(show);
   assert.equal(t.isSettled, true);
-  await run('import assert from "node:assert"; import { toF } from "./src/temp.js"; assert.equal(toF(0), 32);');
+  const wrong = 'import assert from "node:assert"; import { toF } from "./src/temp.js"; assert.equal(toF(0), 32);';
+  await run(wrong);
   assert.equal(t.isSettled, false);
+  await t.call("edit_file", { path: "src/temp.js", search: "/ 10;", replace: "/ 1;" });
+  await run('throw new Error("x");');
+  await run(show);
+  assert.equal(t.isSettled, false, "one failed and one passed are not two passed");
 }));
