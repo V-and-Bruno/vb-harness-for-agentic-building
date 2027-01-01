@@ -42,7 +42,7 @@ export function isScoot(stack: Stack): boolean { return stack.detect.includes(PR
 
 /** How a build runs in a VB Scoot project, whatever is set for others: one agent that answers, judged by the framework's checks. */
 export function scootConfig(config: Config): Config {
-  const agent: AgentSettings = { ...config.agent, maxSteps: Math.max(config.agent.maxSteps, MIN_STEPS), acceptanceTests: false };
+  const agent: AgentSettings = { ...config.agent, maxSteps: Math.max(config.agent.maxSteps, MIN_STEPS), acceptanceTests: false, examples: false };
   return { ...config, mode: "agent", review: "off", requireGreenBaseline: false, agent };
 }
 

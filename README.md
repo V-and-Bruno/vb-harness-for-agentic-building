@@ -1165,6 +1165,13 @@ changed only when the plan names them, so an agent cannot make a gate pass by we
 | `agent.askTimeoutSec` | 900 | How long an agent's question waits for your answer; 0 means it cannot ask. |
 | `agent.maxRecoveries` | 3 | Further tries when an agent stops without finishing; 0 blocks the task at once. |
 | `agent.acceptanceTests` | `false` | A separate agent writes each task's test from the request before the code exists. |
+| `agent.examples` | `true` | Work out a few results from the request before the code exists, and check the finished code against them. |
+
+**Expected results.** In a project with JavaScript or TypeScript, `roles.tester` first reads the request and names up to six
+calls with the result each must give. A second conversation works out the same results without seeing the first, and only
+those on which both agree are kept. When the agent finishes and the checks pass, the harness makes these calls itself, in
+Node, locked in as `try_code` is. A result that differs goes back to the agent, at most twice. An example can be wrong too, so it
+never blocks a task: what still differs is listed as not confirmed. This costs two short model calls for each task.
 
 **Acceptance tests.** An implementer's own tests share its misunderstandings. With `agent.acceptanceTests` on, the
 test a task's plan asks for is written first, from the request, by a separate agent on `roles.tester` (the reviewer's

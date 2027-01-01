@@ -5,7 +5,7 @@ import { ParseError } from "../errors.ts";
 import * as parse from "../parse.ts";
 
 const KEYS = ["maxSteps", "maxRounds", "maxFilesPerTask", "investigate", "maxInvestigateSteps", "commands",
-  "askTimeoutSec", "maxRecoveries", "acceptanceTests"] as const;
+  "askTimeoutSec", "maxRecoveries", "acceptanceTests", "examples"] as const;
 const COMMAND_KEYS = ["argv", "description", "params", "timeoutSec"] as const;
 const PARAM_KINDS = ["path", "word"] as const;
 const NAME = /^[a-z][a-z0-9_]{0,39}$/;
@@ -43,6 +43,8 @@ export interface AgentSettings {
   maxRecoveries: number;
   /** a separate agent writes each task's test from the request before the code exists */
   acceptanceTests: boolean;
+  /** results are worked out from the request before the code exists, and checked when the agent finishes */
+  examples: boolean;
 }
 
 /** @throws ParseError */
@@ -60,6 +62,7 @@ export function parseAgentSettings(raw: unknown = {}): AgentSettings {
     askTimeoutSec: parse.int(get("askTimeoutSec", 900), "agent.askTimeoutSec", 0),
     maxRecoveries: parse.int(get("maxRecoveries", 3), "agent.maxRecoveries", 0),
     acceptanceTests: parse.bool(get("acceptanceTests", false), "agent.acceptanceTests"),
+    examples: parse.bool(get("examples", true), "agent.examples"),
   };
 }
 

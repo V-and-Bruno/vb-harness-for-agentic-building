@@ -1781,3 +1781,15 @@ Seen in 16 builds with a small model.
   says that its lock is no protection from code made to break it.
 - A try that went wrong counts: work whose last try failed is not taken as finished (1.15.1).
 - Not measured: whether more builds come out right, with a real model. Not tested: the packaged desktop app.
+
+## Expected results come from the request, before the code (1.17.0)
+
+- Eight small builds with a small model on 1.16.0: four right, and all four wrong ones were called done. The agent had `try_code` and used it, but in one build it compared its code with
+  the same wrong formula, and in the others it printed results and did not see what was wrong with them.
+- **Who writes the code does not say what is right.** `roles.tester` names up to six calls and their results from the request before the code exists, and a second conversation works out the
+  results again without seeing the first. Only what both agree on is used: a small model's slip in a sum is rarely made twice in the same way.
+- **The harness makes the calls,** not the agent, behind the lock of `try_code`. An example is data: a file of the task, an exported name, arguments and a result, all JSON. The harness writes the module.
+- **The kind of value counts:** "23.00" is not 23. The order of keys does not, and no result is the same as `null`.
+- **An example never blocks (I8).** It goes back to the agent at most twice, and only once when nothing changed. What still differs is shown with the points the build could not confirm.
+- **Not tried, and not held against the code:** code that Node alone cannot load (a framework's imports), and a function the request does not name.
+- On by default (`agent.examples`), in agent mode; not for VB Scoot, repairs, or a task whose acceptance test was written apart.

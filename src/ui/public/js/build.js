@@ -447,7 +447,7 @@ function details(card, facts) {
   return [
     card.run.error && el("p", { text: card.run.error }),
     uncheckedIn(card.run) && el("details", {}, el("summary", {}, icon("right"), `Not tested automatically (${card.run.unchecked.count})`),
-      el("p", { class: "faint", text: `The review was not sure of these, and could not test them: ${card.run.unchecked.why}.` }), el("ul", { class: "wrong" }, card.run.unchecked.items.map((u) => el("li", { text: u.problem, title: u.file })))),
+      el("p", { class: "faint", text: `The build could not confirm these: ${card.run.unchecked.why}.` }), el("ul", { class: "wrong" }, card.run.unchecked.items.map((u) => el("li", { text: u.problem, title: u.file })))),
     el("p", { class: "faint", text: [`${facts.kept} answers of the model were used, ${facts.caught.length} were caught by the checks`, facts.tokens > 0 ? `${facts.tokens.toLocaleString()} tokens` : "", reuseNote(facts.use), card.run.branch].filter(Boolean).join(" · ") }),
     ...[...reasons].sort((a, b) => b[1].length - a[1].length).map(([text, items]) => el("details", {}, el("summary", {}, icon("right"), `${text} (${items.length})`),
       items.slice(-20).map((e) => el("pre", { text: [e.task, e.subject, e.detail].filter(Boolean).join(" · ") })))),

@@ -11,11 +11,13 @@ import { isFile, join, writeAtomic } from "../fsx.ts";
 import type { Role } from "../model/profiles.ts";
 import { tokensOf } from "../model/usage.ts";
 import { acceptanceTests, deletable, readonlyTests, writable, writtenTests } from "../plan/plan.ts";
+import { isFollowUp } from "../review/defects.ts";
 import { isScoot } from "../scoot/stack.ts";
 import { ScootTools } from "../scoot/tools.ts";
 import { renderPrompt } from "../prompts.ts";
 import type { Stage } from "../state/events.ts";
 import { type Attempt, Blocked, type Failing } from "./attempt.ts";
+import { type Example, type Mismatch, OPEN_EXAMPLES, callText, callable, deriveExamples, exampleLines, mismatchLines, tryExamples } from "./examples.ts";
 
 const STOPPED_WHY = {
   silent: "It stopped calling tools without calling finish.",
@@ -29,6 +31,9 @@ const NEVER_INVENT = "Do not make the answer up. Leave this out if the question 
 /** How much of the last attempt a recovery try is shown. */
 const RESUME_CALLS = 10;
 const RESUME_DIFF_CHARS = 6000;
+/** How often the agent is told about results that do not match. An example can be wrong too. */
+const MAX_EXAMPLE_NOTES = 2;
+const EXAMPLE_CODE_CHARS = 8000;
 
 /**
  * Agent mode: the task as an agent's work. It reads, edits and runs checks itself until it calls finish. Its finish is a
@@ -49,6 +54,9 @@ export class AgentWork {
   /** the last stretch passed every check, the locked tests included, without calling finish */
   #proven = false;
   #testReviewed = false;
+  #examples: Example[] = [];
+  /** what did not match when the agent was last told */
+  #told: string[] = [];
 
   constructor(attempt: Attempt) {
     const { store, events, config } = attempt.ctx;
@@ -73,16 +81,22 @@ export class AgentWork {
         reserved: a.reserved, tryCode: !this.#scoot, ask: this.#mailbox.asker, runner: a.ctx.runner, figma: a.ctx.figma ?? null,
         scoot: this.#scoot ? new ScootTools({ root: a.ctx.worktree.root, runner: a.ctx.runner, protectedPaths: a.ctx.stack.protectedPaths }) : null });
       if (this.#scoot) await a.started();
+      if (this.#settings.examples && !isFollowUp(a.task.id) && this.#locked.length === 0 && this.#toolbox.canTryCode) this.#examples = await this.#workOutExamples();
       this.#session = this.#newSession("implementer", "agent");
       const room = (await a.ctx.client.capabilities("implementer")).contextTokens;
-      let result = await this.#stretch(this.#scoot ? renderPrompt("agent_scoot_user", { request: a.requestText(room) }) : renderPrompt("agent_task_user", { task: a.taskText(), request: a.requestText(room), done: a.done }), maxSteps);
+      let result = await this.#stretch(this.#scoot ? renderPrompt("agent_scoot_user", { request: a.requestText(room) }) : renderPrompt("agent_task_user", { task: a.taskText(), request: a.requestText(room), done: a.done, examples: this.#exampleText() }), maxSteps);
       for (;;) {
         const failing = this.#proven ? [] : await a.runGates();
         let note: string;
         if (failing.length === 0) {
-          if (await a.hasChanges()) return;
-          a.requireAnotherRound(maxRounds);
-          note = this.#noChangesNote();
+          if (await a.hasChanges()) {
+            const wrong = await this.#checkExamples(maxRounds);
+            if (wrong === null) return;
+            note = wrong;
+          } else {
+            a.requireAnotherRound(maxRounds);
+            note = this.#noChangesNote();
+          }
         } else {
           if (await this.#reviewTests(failing, result)) continue;
           if (a.fixRounds >= maxRounds) {
@@ -229,6 +243,51 @@ export class AgentWork {
     }
     a.emit("task.implement", "accepted", { subject: changed ? "acceptance test corrected" : "acceptance test kept", detail: toolbox.finished ?? "" });
     return changed;
+  }
+
+  // --- results the request asks for ---
+
+  async #workOutExamples(): Promise<Example[]> {
+    const a = this.#a;
+    const files = callable(writable(a.task));
+    const request = a.requestText();
+    if (files.length === 0 || request === null) return [];
+    const code = files.map((f) => `${f}:\n${a.read(f)?.toString("utf8") ?? "(does not exist yet)"}`).join("\n\n");
+    const shown = code.length > EXAMPLE_CODE_CHARS ? `${code.slice(0, EXAMPLE_CODE_CHARS)}\n[code cut at ${EXAMPLE_CODE_CHARS} characters]` : code;
+    const { examples, disagreed } = await deriveExamples({ client: a.ctx.client, label: a.task.id, request, task: a.taskText(), code: a.fence(shown), files });
+    a.emit("task.implement", "accepted", { subject: `worked out ${examples.length} expected results`, ...(disagreed === 0 ? {} : { detail: `${disagreed} left out: two readings of the request did not agree` }) });
+    return examples;
+  }
+
+  #exampleText(): string | null { return this.#examples.length === 0 ? null : this.#a.fence(exampleLines(this.#examples)); }
+
+  // Passing checks say nothing about a wrong sum. What does not match goes back to the agent. An example is a model's word
+  // too, so it never blocks the task: what stays open after that is shown as not confirmed.
+  // @returns what to tell the agent, or null when the work is taken as it is
+  async #checkExamples(maxRounds: number): Promise<string | null> {
+    const a = this.#a;
+    if (this.#examples.length === 0) return null;
+    const { runner, worktree, stack, store } = a.ctx;
+    const tried = await tryExamples({ runner, root: worktree.root, examples: this.#examples, protectedPaths: stack.protectedPaths, request: store.readRequest() ?? "" });
+    if (tried.skipped !== null) {
+      a.emit("task.gates", "skipped", { subject: "expected results", detail: `could not be tried: ${tried.skipped}` });
+      return null;
+    }
+    const lines = mismatchLines(tried.mismatches);
+    this.#saveOpen(tried.mismatches);
+    if (tried.mismatches.length === 0) {
+      a.emit("task.gates", "accepted", { subject: "expected results", detail: `${tried.matched} match` });
+      return null;
+    }
+    a.emit("task.gates", "rejected", { subject: "expected results", reason: "agent.example_mismatch", detail: lines });
+    if (this.#told.length >= MAX_EXAMPLE_NOTES || this.#told.includes(lines) || a.fixRounds >= maxRounds) return null;
+    this.#told.push(lines);
+    return "The project's checks pass, but the harness made the calls below and the results are not what the request asks for. Read the request again and work each result out by hand. " +
+      `If the code is wrong, fix it, then call finish. If an example contradicts the request, leave the code as it is and say so in finish.\n${a.fence(lines)}`;
+  }
+
+  #saveOpen(open: readonly Mismatch[]): void {
+    this.#a.ctx.store.writeTaskFile(this.#a.task.id, OPEN_EXAMPLES, open.map((m) => ({ file: m.example.file, problem: `${callText(m.example)}: ${mismatchLines([m]).split(" must give ").at(-1)}` })));
   }
 
   // A test agent that fails costs the task nothing: the work goes on without its test, or with the test unchanged.

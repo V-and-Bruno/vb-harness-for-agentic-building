@@ -74,9 +74,9 @@ export const NO_FINDINGS = ok(JSON.stringify({ summary: "A change.", findings: [
 const STEPS: [string, string][] = [
   ["You summarize", "summary"], ["You are a careful code reviewer", "review"], ["You are a second, independent code reviewer", "review"], ["You are an independent verifier", "verify"],
   ["You are the author of the code", "challenge"], ["You check whether a documentation passage", "support"], ["You write one automated test", "confirm"], ["You compare a code change", "request"],
-  ["You plan", "plan"], ["You are a careful software engineer", "agent"], ["You write acceptance tests", "tester"], ["You investigate a code repository", "investigate"],
+  ["You plan", "plan"], ["You are a careful software engineer", "agent"], ["You write acceptance tests", "tester"], ["You work out which results", "examples"], ["You work out the result of some", "examples again"], ["You investigate a code repository", "investigate"],
 ];
-const DEFAULTS: Script = { summary: ok("A source file."), review: NO_FINDINGS, request: ok(JSON.stringify({ items: [] })) };
+const DEFAULTS: Script = { summary: ok("A source file."), review: NO_FINDINGS, request: ok(JSON.stringify({ items: [] })), examples: ok(JSON.stringify({ examples: [] })) };
 
 export const systemOf = (b: ChatBody): string => String(b.messages[0]?.content);
 export const lastOf = (b: ChatBody): string => String(b.messages.at(-1)?.content);

@@ -5,7 +5,6 @@ import { writeAtomic } from "../fsx.ts";
 import { isObject } from "../parse.ts";
 import { count } from "../text.ts";
 import type { GateResult } from "../gates/runner.ts";
-import { shownUnchecked } from "../review/defects.ts";
 import type { ClaimRecord } from "../review/reviewer.ts";
 import { reasonText } from "../state/reasons.ts";
 import type { RunStore } from "../state/run-store.ts";
@@ -58,9 +57,9 @@ export function plainSummary(data: RunFiles): PlainSummary {
   const open = all.filter((t) => !isDone(t.id)).map((t) => `${t.title} (${plainState(data.states.get(t.id))})`);
   const noPlan = status === "dry_run" ? "Nothing was started: this was a dry run." : status === "failed" ? "The build ended before a plan was made." : status === "done" ? "Nothing was built: the plan had no pieces." : "No plan has been made yet.";
   const wrong = shown(run["defects"]).map((d) => `Still wrong, and a test shows it: ${d}`);
-  const unchecked = shownUnchecked(data.final);
+  const { unchecked } = data;
   const notChecked = unchecked.count === 0 ? [] : [
-    `The review is not sure that ${count(unchecked.count, "point")} of the request ${unchecked.count === 1 ? "is" : "are"} done, and could not test it (${unchecked.why})..`,
+    `The build could not confirm that ${count(unchecked.count, "point")} of the request ${unchecked.count === 1 ? "is" : "are"} done (${unchecked.why}).`,
     ...unchecked.items.map((u) => `Not checked (${u.file}:${u.line}): ${u.problem}`),
   ];
   const left = all.length === 0 ? [noPlan] : open.length + wrong.length + notChecked.length === 0 ? ["Nothing: every piece of the plan is finished."] : [...open, ...wrong, ...notChecked];
