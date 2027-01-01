@@ -5,9 +5,8 @@ import * as fs from "node:fs";
 import { ParseError, PathError } from "../errors.ts";
 import { isDir, isFile, join, readJson, writeJson } from "../fsx.ts";
 import { type Json, isObject } from "../parse.ts";
-import { isProtected, normalizePath, resolveInWorktree } from "../repo/paths.ts";
+import { SECRETS, isProtected, normalizePath, resolveInWorktree } from "../repo/paths.ts";
 import { inkOn } from "./appearance.ts";
-import { SECRETS } from "./chat-tools.ts";
 import {
   CSS_VAR_NAME,
   type CssToken,

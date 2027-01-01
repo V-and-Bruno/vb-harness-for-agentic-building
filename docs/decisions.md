@@ -1767,3 +1767,17 @@ Seen in 16 builds with a small model.
 - Everything else goes to the recovery ladder as before: nothing changed, a check that fails, or an edit that was still being tried.
 - **What it cannot see:** with weak checks, half of a change can look complete. The review is what is left to notice it.
 - Still open: a way for the agent to run its own code.
+
+## The agent can see its code run (1.16.0)
+
+- Three field builds had finished work and no way to try it. A fourth turned 0 degrees Celsius into 0.32 Fahrenheit: several steps of the review read the line and the last called it
+  right. One example, run once, would have shown it.
+- **`try_code` runs a short module in the harness's own Node.** It is offered in agent builds of a project with JavaScript, TypeScript or a page. The agent is told to
+  work out the right result from the request first, and then to compare.
+- **No command and no file:** the code goes in through standard input, so the model still writes no command line (I3) and nothing is left in the project.
+- **Locked by Node's permission model:** it reads the project's open files and `node_modules`; protected paths, links and everything outside stay closed, and so do `.env` and key files, whatever the stack's settings say.
+  It cannot write, start programs or workers. It stops after 20 seconds.
+- **What the lock does not do:** Node 22 and 24 cannot close the network with it. Nothing secret is readable, so there is little to send. Node itself
+  says that its lock is no protection from code made to break it.
+- A try that went wrong counts: work whose last try failed is not taken as finished (1.15.1).
+- Not measured: whether more builds come out right, with a real model. Not tested: the packaged desktop app.

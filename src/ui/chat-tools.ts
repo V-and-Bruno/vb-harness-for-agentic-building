@@ -10,6 +10,7 @@ import type { Git } from "../repo/git.ts";
 import { fence } from "../untrusted.ts";
 import type { ReadStep } from "./chats.ts";
 import { inspectDesignState } from "./design.ts";
+import { SECRETS } from "../repo/paths.ts";
 
 const READING = ["read_file", "list_dir", "search", "find_symbol", "read_design"];
 const READ_DESIGN_DEF: ToolDefinition = {
@@ -20,9 +21,6 @@ const READ_DESIGN_DEF: ToolDefinition = {
     parameters: { type: "object", properties: {}, required: [] },
   },
 };
-/** Never shown, even when tracked by mistake. */
-export const SECRETS = [".env*", "**/.env*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/id_rsa*", "**/id_ed25519*", "**/.npmrc", "**/.netrc", "**/.pypirc",
-  "**/credentials*", "**/*.keystore", "**/*.tfstate*"];
 export const MAX_LOOKUPS = 12;
 
 /**
