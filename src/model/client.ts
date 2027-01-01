@@ -83,6 +83,8 @@ interface Bad {
   answer: string | null;
   /** what the model thought before the reply ended, for the retry */
   reasoning: string | null;
+  /** the server could not read what the model wrote, so nobody has seen it */
+  unread: boolean;
 }
 type Outcome = Good | Bad;
 
@@ -90,7 +92,7 @@ type Outcome = Good | Bad;
  * A server answers with an HTTP error for these, but the model's reply is at fault, not the server: a tool call cut off
  * by the output limit cannot be parsed. Treated as an outage, that stopped a whole eval run.
  */
-const BAD_OUTPUT = /structured output was incomplete|did not return valid JSON|could not validate structured output|failed to parse tool call/i;
+const BAD_OUTPUT = /structured output was incomplete|did not return valid JSON|could not validate structured output|failed to parse (?:tool call|input at pos)|(?:produced|generated) output that does not match/i;
 const OVERFLOW = /context (?:size|length|window)[^.]{0,40}exceed|exceed[^.]{0,40}context|too many tokens|n_ctx/i;
 const AT_MOST = /(?:max[_ ]?tokens|completion|output|tokens?)[^.\n]{0,40}?\bat most (\d+)\b|\bat most (\d+)\s*(?:completion|output)?\s*tokens\b/i;
 const CONTEXT_DETAIL = /maximum context length is (\d+) tokens?[\s\S]*?\((\d+) in the messages,\s*\d+ in the completion\)/i;
@@ -100,6 +102,8 @@ const CUT_OFF = /incomplete|finish_reason=length/i;
 const BUSY = [429, 503];
 const TRIES = 3;
 const BACKOFF_MS = [1000, 2000];
+/** How often a reply the server could not read is asked for again: the next one is often fine. */
+const UNREAD_RETRIES = 2;
 const MAX_RETRY_AFTER_MS = 60_000;
 const MIN_CONTINUE_TOKENS = 16;
 /** A label that starts with a task id ("T1.implement", "T1R1.fix2") names that task in log lines. */
@@ -126,8 +130,8 @@ const CARRY_NOTE = `Your previous reply ran out of output room while you were st
 const CARRY_NOTE_OTHER = `Your previous reply could not be used. ${CARRY_REST}`;
 
 /**
- * The robust caller (DESIGN.md 4.4): fit the request, send, classify, retry once with thinking off, and record every
- * request.
+ * The robust caller (DESIGN.md 4.4): fit the request, send, classify, retry once with thinking off (twice when the server
+ * could not read the reply), and record every request.
  */
 export class Client {
   /**
@@ -193,10 +197,12 @@ export class Client {
     if (!first.ok && first.answer?.trim() && caps.continuation !== "none") first = await this.#continue(call, body, usage, parser, first);
     let outcome = first;
     let retried = false;
+    let again = body;
     if (!first.ok) {
       const plain = wire.thinkingOff(body, caps.thinkingControl);
       const retry = withReasoning(call, plain, first);
       const carried = retry !== plain;
+      again = retry;
       // The same request at temperature 0 would only give the same reply.
       if (thinking || carried || body["temperature"] !== 0) {
         retried = true;
@@ -206,6 +212,13 @@ export class Client {
         // Thinking that ran out of room cost nothing extra when the retry built on it and answered.
         if (thinking && first.reason === "model.thinking_exhausted" && !(carried && outcome.ok)) this.#strike(call);
       }
+    }
+    for (let asked = retried ? 1 : 0; !outcome.ok && outcome.unread && asked < UNREAD_RETRIES; asked += 1) {
+      // At temperature 0 the same request would only give the same reply, so the server's own setting is used.
+      if (again["temperature"] === 0) again = wire.without(again, "temperature");
+      retried = true;
+      this.onDiscard?.({ role, label, reason: outcome.reason, message: `${outcome.message.slice(0, 200)}; asked again` });
+      [outcome] = await once(again);
     }
     if (!outcome.ok) {
       if (first.ok || !OUT_OF_ROOM.includes(first.reason)) throw new ModelOutputError(`${label}: ${outcome.message}`, outcome.reason);
@@ -403,7 +416,7 @@ function taskOf(call: Call): string {
 }
 
 function bad(reason: string, message: string, extra: Partial<Bad> = {}): Bad {
-  return { ok: false, reason, message, answer: null, reasoning: null, ...extra };
+  return { ok: false, reason, message, answer: null, reasoning: null, unread: false, ...extra };
 }
 
 function firstText(json: unknown): string | null {
@@ -474,7 +487,8 @@ function classify(call: Call, res: HttpResponse, json: boolean, parser: ((v: unk
   const text = redact(errorText(res)).slice(0, 200);
   if (!isOk(res)) {
     if (!BAD_OUTPUT.test(errorText(res))) throw new ModelUnavailableError(`${call.label}: HTTP ${res.status}: ${text}`);
-    return bad(/incomplete/i.test(errorText(res)) ? "model.truncated" : "model.invalid_json", `the server rejected the output: ${text}`);
+    const cutOff = CUT_OFF.test(errorText(res));
+    return bad(cutOff ? "model.truncated" : "model.invalid_json", `the server rejected the output: ${text}`, { unread: !cutOff });
   }
   if (isObject(res.json) && res.json["error"] && !("choices" in res.json)) throw new ModelUnavailableError(`${call.label}: HTTP ${res.status}: ${text}`);
   const message = wire.firstMessage(res.json);
