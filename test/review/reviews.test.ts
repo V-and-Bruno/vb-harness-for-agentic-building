@@ -144,7 +144,7 @@ test("open request.gap claims record unchecked on run.json while keeping defects
   assert.deepEqual(run.outcome?.defects, []);
   assert.equal(run.outcome?.unchecked.count, 1);
   assert.equal((store.readRun()["unchecked"] as { count?: number } | undefined)?.count, 1);
-  assert.match(renderReport(loadRun(store)), /not sure that 1 point of the request is done, and could not test it/);
+  assert.match(renderReport(loadRun(store)), /The build could not confirm that 1 point of the request is done \(no check test could be written\)/);
   assert.ok(!f.llm.chats.filter((b) => stepOf(b) === "request").every((b) => !lastOf(b).includes("full file,")), "request check receives full changed file context");
 }));
 
