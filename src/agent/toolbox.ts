@@ -20,6 +20,7 @@ import { SCOOT_WRITES, ScootTools } from "../scoot/tools.ts";
 import { type Edit, applyEdits } from "../task/edits.ts";
 import { linesOf } from "../text.ts";
 import { fence } from "../untrusted.ts";
+import { TRY_CODE_CHARS, tryCode } from "./try-code.ts";
 import type { AgentCommand, AgentSettings } from "./settings.ts";
 
 const READ_LINES = 200;
@@ -53,7 +54,7 @@ const CHECK_CONFIG = [
 const OPTIONAL_NOTE = "This check is optional: it never blocks the task. Fix it only when the fix is small and certain; otherwise leave it and go on.";
 
 const WRITE_TOOLS = ["edit_file", "write_file", "append_file", "delete_file", "figma_image", ...SCOOT_WRITES];
-export const CHECK_TOOLS = ["run_gate", "run_command", "scoot_check"];
+export const CHECK_TOOLS = ["run_gate", "run_command", "scoot_check", "try_code"];
 /** @returns whether a call was a check that passed */
 export const isPassedCheck = (tool: string, ok: boolean, outcome: string): boolean => CHECK_TOOLS.includes(tool) && ok && /: passed(?: |$)/.test(outcome);
 
@@ -108,6 +109,8 @@ export interface ToolboxOptions {
   figma?: FigmaTools | null;
   /** a VB Scoot project: its own tools take the place of every tool that reads or writes files or runs checks */
   scoot?: ScootTools | null;
+  /** offers try_code, in a project with code that Node can run */
+  tryCode?: boolean;
   helpers?: { names: readonly string[]; ask: (name: string, question: string) => Promise<string> } | null;
 }
 
@@ -120,7 +123,7 @@ class ToolError extends Error {}
 /**
  * The tools an agent works with. Reading: read_file, list_dir, search, find_symbol. Writing (task agents only):
  * edit_file, write_file, append_file, delete_file. Checking: run_gate (the stack's gates) and run_command (commands
- * declared in config, I3). Plus view_diff, ask_user and finish. Every write goes through applyEdits, so I2 and
+ * declared in config, I3), and try_code (a model's own code, locked in: see try-code.ts). Plus view_diff, ask_user and finish. Every write goes through applyEdits, so I2 and
  * protectedPaths hold; every result is fenced as untrusted (I9); no tool runs a command string a model wrote.
  */
 export class Toolbox {
@@ -139,6 +142,7 @@ export class Toolbox {
   readonly #reserved: Map<string, string>;
   readonly #visible: Set<string> | null;
   readonly #visibleDirs: Set<string>;
+  #hasNodeFiles = false;
 
   constructor(options: ToolboxOptions) {
     const names = (list: readonly string[] | undefined): Set<string> => new Set((list ?? []).flatMap((p) => normalizedOrNull(p) ?? []));
@@ -192,6 +196,8 @@ export class Toolbox {
         tool("view_diff", "Show your changes so far as a diff.", {}),
       ] : []),
       ...(runner ? [tool("run_gate", `Run one of the project's checks on your changes: ${gates}. Returns pass or fail, the problems found and the end of the output.`, { name: STR })] : []),
+      ...(this.canTryCode ? [tool("try_code", "Run a short JavaScript module in Node to see what your code really does. Import the project's files with paths from the top folder, such as " +
+        "\"./src/a.js\", and print results with console.log, or compare them with node:assert. It can read the project's files; it cannot write files, start programs or open a browser.", { code: STR })] : []),
       ...(runner && commands !== "" ? [tool("run_command", `Run a command the project allows: ${commands}. Give its name and its parameters.`,
         { name: STR, params: { type: "object" } }, ["name"])] : []),
       ...design,
@@ -209,7 +215,9 @@ export class Toolbox {
    */
   get isSettled(): boolean {
     const last = this.calls.findLastIndex((c) => isWriteTool(c.tool));
-    return last >= 0 && this.calls[last]?.ok === true && this.calls.slice(last + 1).filter((c) => isPassedCheck(c.tool, c.ok, c.outcome)).length > 1;
+    const checks = this.calls.slice(last + 1).filter((c) => isPassedCheck(c.tool, c.ok, c.outcome) || /: (?:failed|timeout)\b/.test(c.outcome));
+    const latest = checks.at(-1);
+    return last >= 0 && this.calls[last]?.ok === true && checks.length > 1 && latest !== undefined && isPassedCheck(latest.tool, latest.ok, latest.outcome);
   }
 
   /** Run one tool call. Unknown tools and bad arguments get an error text, never an exception. @returns the result, fenced except for the user's own answers */
@@ -262,6 +270,7 @@ export class Toolbox {
       case "delete_file": return this.#delete(path);
       case "view_diff": return this.#viewDiff();
       case "run_gate": return this.#runGate(textOf(a["name"]));
+      case "try_code": return this.#tryCode(textOf(a["code"]));
       case "run_command": return this.#runCommand(textOf(a["name"]), a["params"]);
       case "ask_user": return this.#ask(textOf(a["question"]).trim());
       case "ask_model": return this.#askModel(textOf(a["model"]), textOf(a["question"]).trim());
@@ -504,6 +513,20 @@ export class Toolbox {
     const { result, output } = await runner.runWithOutput(gate, { files, tests });
     const text = describe(result, output, ` [${gate.blocking ? "blocking" : "optional"}, scope: ${gate.scope}]`);
     return !gate.blocking && result.status !== "passed" ? `${text}\n${OPTIONAL_NOTE}` : text;
+  }
+
+  /** whether try_code is offered: there is code, or a page, that Node can read */
+  get canTryCode(): boolean {
+    this.#hasNodeFiles ||= this.#o.tryCode === true && !!this.#o.runner && [...this.#planned, ...this.#files("")].some((f) => /\.(?:[cm]?[jt]s|html?)$/i.test(f));
+    return this.#hasNodeFiles;
+  }
+
+  async #tryCode(code: string): Promise<string> {
+    const { runner, stack } = this.#o;
+    if (!runner || !this.canTryCode) throw new ToolError("code cannot be tried here; use the project's checks");
+    if (code.trim() === "") throw new ToolError("give the code to run");
+    if (code.length > TRY_CODE_CHARS) throw new ToolError(`the code is too long (${code.length} characters; at most ${TRY_CODE_CHARS})`);
+    return tryCode(runner, this.root, code, stack.protectedPaths);
   }
 
   async #runCommand(name: string, rawParams: unknown): Promise<string> {

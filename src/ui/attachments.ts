@@ -6,7 +6,7 @@ import { type Json, isObject } from "../parse.ts";
 import { globMatch } from "../repo/glob.ts";
 import { asciiUpcase, count } from "../text.ts";
 import { fence } from "../untrusted.ts";
-import { SECRETS } from "./chat-tools.ts";
+import { SECRETS } from "../repo/paths.ts";
 import type { AttachedFile } from "./chats.ts";
 
 // Files attached to a chat message: tables, PDFs, and text of any kind (documents too, whose words the page took out). The

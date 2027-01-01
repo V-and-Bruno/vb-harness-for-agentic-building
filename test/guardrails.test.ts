@@ -60,6 +60,17 @@ test("I3: the scanner detects ways around exec.ts", () => {
   noHits(scan.shellHits('const role = "system"; await exec.run(argv, o); re.exec(text);', "src/x.ts"), "false positive");
 });
 
+test("I3: code a model wrote runs only behind Node's lock, and reaches Node through standard input", () => {
+  const src = read("src/gates/runner.ts");
+  const locked = /async runLocked\([\s\S]*?\n  \}\n/.exec(src)?.[0] ?? "";
+  assert.match(locked, /\[process\.execPath, "--permission", /);
+  assert.match(locked, /input: code/);
+  assert.match(locked, /NODE_OPTIONS/);
+  const all = scan.filesIn(ROOT, ["src"]).filter((f) => f.endsWith(".ts")).map(read).join("\n");
+  assert.doesNotMatch(all, /--allow-(?:fs-write|child-process|worker|addons|wasi|net)/, "nothing opens the lock further");
+  assert.equal(all.match(/--input-type/g)?.length, 1, "no second way in");
+});
+
 // --- I4: no push, remote write, merge or gh call in any code path ---
 
 // Processes start in thirteen places only (docs/decisions.md, M8, the project picker, "Getting a first build through"

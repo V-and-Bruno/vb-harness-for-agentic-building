@@ -22,7 +22,7 @@ const STAGES = {
   integration: "Running all checks together", final_review: "Looking for mistakes", "review.discover": "Looking for mistakes", "review.reconcile": "Looking for mistakes", "review.verify": "Checking what it found", report: "Writing the summary",
 };
 const OVER = ["done", "failed", "stopped", "plan_rejected"];
-const TOOL = /^(read_file|list_dir|search|find_symbol|edit_file|write_file|append_file|view_diff|run_gate|run_command|ask_user|ask_model|finish|figma_\w+|scoot_\w+)\b|^note from the user|^agent question/;
+const TOOL = /^(read_file|list_dir|search|find_symbol|edit_file|write_file|append_file|view_diff|run_gate|run_command|try_code|ask_user|ask_model|finish|figma_\w+|scoot_\w+)\b|^note from the user|^agent question/;
 /** What the server calls the project of a demo. */
 export const DEMO = "demo (scripted model)";
 const cards = new Map();

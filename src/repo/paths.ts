@@ -16,6 +16,9 @@ export const PROTECTED = "edit.protected_path";
  * run (I3), and node_modules, which may be hard links into the user's checkout (I11).
  */
 const ALWAYS_PROTECTED = [".git", ".husky", "node_modules"];
+/** Never shown, even when tracked by mistake. */
+export const SECRETS = [".env*", "**/.env*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/id_rsa*", "**/id_ed25519*", "**/.npmrc", "**/.netrc", "**/.pypirc",
+  "**/credentials*", "**/*.keystore", "**/*.tfstate*"];
 /** Files made to hold keys and nothing else: never read or written, in any folder and any stack. */
 const SECRET_FILE = /(?:^|\/)\.dev\.vars[^/]*(?:\/|$)/i;
 

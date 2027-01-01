@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 V and Bruno LLC
 
+import * as path from "node:path";
 import { CommandNotFoundError, PathError, UnsafeArgumentError } from "../errors.ts";
 import * as exec from "../exec.ts";
 import * as parse from "../parse.ts";
 import { type Json } from "../parse.ts";
 import { normalizePath } from "../repo/paths.ts";
+import { sameName } from "../text.ts";
 import type { Diagnostic, Gate } from "./gate.ts";
 import { ANSI, parseDiagnostics } from "./parsers.ts";
 
@@ -104,6 +106,17 @@ export class Runner {
     return process.versions["electron"] === undefined ? this : new Runner(this.#root, { ...this.#env, ELECTRON_RUN_AS_NODE: "1" }, this.#maxOutput, this.#signal);
   }
 
+  /**
+   * Run a model's own code in the harness's Node, behind Node's permission lock: it reads the given paths, writes
+   * nothing and starts no process. The code goes in through standard input, never on the command line (I3).
+   */
+  async runLocked(cwd: string, code: string, readable: readonly string[], timeoutSec: number): Promise<{ passed: boolean; timedOut: boolean; output: string }> {
+    const argv = [process.execPath, "--permission", ...readable.map((p) => `--allow-fs-read=${path.normalize(p)}`), "--max-old-space-size=512", "--input-type=module", "-"];
+    const env = Object.fromEntries(Object.entries(this.asNode().#env).filter(([name]) => !sameName(name, "NODE_OPTIONS"))); // could open the lock
+    const r = await this.#start(argv, { cwd, env, timeoutSec, input: code });
+    return { passed: r.success, timedOut: r.timedOut, output: shorten(`${r.stdout}\n${r.stderr}`.trim()) };
+  }
+
   async run(gate: Gate, which: GateFiles = {}): Promise<GateResult> {
     return (await this.runWithOutput(gate, which)).result;
   }
@@ -114,7 +127,7 @@ export class Runner {
     try {
       argv = expand(gate, files, tests);
       if (argv === null) return { result: skipped(gate, "no files to check", gate.argv), output: "" };
-      const r = await exec.run(argv, { cwd: this.#root, env: this.#env, timeoutSec: gate.timeoutSec, maxOutput: this.#maxOutput, signal: this.#signal });
+      const r = await this.#start(argv, { cwd: this.#root, env: this.#env, timeoutSec: gate.timeoutSec });
       const output = shorten(`${r.stdout}\n${r.stderr}`.trim());
       return { output, result: this.#judge(gate, argv, r, output, tests.length > 0) };
     } catch (error) {
@@ -124,6 +137,10 @@ export class Runner {
       if (error instanceof UnsafeArgumentError || error instanceof PathError) return { result: skipped(gate, error.message, argv ?? gate.argv), output: "" };
       throw error;
     }
+  }
+
+  #start(argv: readonly string[], o: exec.ExecOptions): Promise<exec.ExecResult> {
+    return exec.run(argv, { maxOutput: this.#maxOutput, signal: this.#signal, ...o });
   }
 
   #judge(gate: Gate, argv: readonly string[], r: exec.ExecResult, shown: string, namedTests: boolean): GateResult {

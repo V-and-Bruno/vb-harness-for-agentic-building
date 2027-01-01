@@ -240,3 +240,12 @@ test("work that is not complete by what the harness sees is still not taken as d
   assert.deepEqual(await reason(thenAgain(DOUBLE, RECHECK, edit("not there", "x"))), stuck, "it was still trying to change something");
   assert.deepEqual(await reason(thenAgain(DOUBLE, RECHECK), task("T1", "Double the price", [PRICE], { files: { modify: [PRICE], create: ["src/lib/tax2.ts"] } })), stuck, "a planned file is missing");
 });
+
+test("a building agent can try its code, and sees a wrong result before it finishes", () => withRun([T1], { top: agent(), chat: thenAgain(edit("  return n;", "  return n * 20;"),
+  toolReply("try_code", { code: 'import { price } from "./src/lib/price.ts"; console.log("3 doubled is", price(3));' }), edit("  return n * 20;", "  return n * 2;"), finish()) }, (r) => {
+  assert.equal(r.tasks[0]?.status, "done", r.tasks[0]?.detail ?? "");
+  const first = r.asked("agent")[0]!;
+  assert.match(systemOf(first), /see it work with try_code before you finish/);
+  assert.ok(r.asked("agent").some((b) => b.messages.some((m) => m.role === "tool" && textOf(m).includes("3 doubled is 60"))));
+  assert.ok(r.events.some((e) => e.stage === "task.gates" && e.subject === "try_code: try_code: passed"));
+}));

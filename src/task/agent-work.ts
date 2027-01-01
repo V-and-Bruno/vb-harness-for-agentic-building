@@ -70,7 +70,7 @@ export class AgentWork {
       if (this.#settings.acceptanceTests) this.#locked = await this.#writeTests();
       const free = (list: readonly string[]): string[] => list.filter((p) => !this.#locked.includes(p));
       this.#toolbox = this.#makeToolbox({ tests: acceptanceTests(a.task), planned: free([...writable(a.task), ...a.task.files.delete]), deletable: free(deletable(a.task)),
-        reserved: a.reserved, ask: this.#mailbox.asker, runner: a.ctx.runner, figma: a.ctx.figma ?? null,
+        reserved: a.reserved, tryCode: !this.#scoot, ask: this.#mailbox.asker, runner: a.ctx.runner, figma: a.ctx.figma ?? null,
         scoot: this.#scoot ? new ScootTools({ root: a.ctx.worktree.root, runner: a.ctx.runner, protectedPaths: a.ctx.stack.protectedPaths }) : null });
       if (this.#scoot) await a.started();
       this.#session = this.#newSession("implementer", "agent");
@@ -266,7 +266,7 @@ export class AgentWork {
 
   #newSession(role: Role, name: string): Session {
     const { client, stack } = this.#a.ctx;
-    const system = this.#scoot ? renderPrompt("agent_scoot_system") : renderPrompt("agent_task_system", { rules: this.#rules(), gates: [...stack.gates.keys()].join(", "), notes: stack.reviewNotes });
+    const system = this.#scoot ? renderPrompt("agent_scoot_system") : renderPrompt("agent_task_system", { rules: this.#rules(), gates: [...stack.gates.keys()].join(", "), tryCode: this.#toolbox.canTryCode, notes: stack.reviewNotes });
     return new Session({ client, role, system, toolbox: this.#toolbox, label: `${this.#a.task.id}.${name}`, onStep: (s) => this.#emitStep(s, this.#toolbox), inbox: this.#mailbox });
   }
 
